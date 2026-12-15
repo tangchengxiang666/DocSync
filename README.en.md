@@ -1,0 +1,239 @@
+# DocSync
+
+[简体中文](./README.md) | English
+
+[![Release](https://img.shields.io/github/v/release/tangchengxiang666/DocSync)](https://github.com/tangchengxiang666/DocSync/releases)
+[![CI](https://github.com/tangchengxiang666/DocSync/actions/workflows/ci.yml/badge.svg)](https://github.com/tangchengxiang666/DocSync/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+
+**Zero-runtime API spec drift detector & sync tool** — statically scan your source code without starting the server, detect every drift between code and OpenAPI / Swagger / Apifox specs, block breaking changes in CI, and sync updates via CLI or AI Agent (MCP).
+
+## Key Features
+
+- **Pure Go, zero CGO**: declarative static analysis for **Spring Boot (Java)**, **Gin (Go)**, **FastAPI (Python)**, and **NestJS (TypeScript)** with automatic framework detection (`--lang auto`)
+- **Multiple Spec Sources**: load OpenAPI 3.0 (JSON / YAML) from local files, remote HTTP(S) URLs, or Apifox projects
+- **Structured Drift Classification**:
+  - `BREAKING`: removed response fields, type changes, newly required request fields/parameters, optional-to-required changes
+  - `WARNING`: undocumented endpoints, newly added optional request fields or response fields, path parameter name mismatches
+  - `ZOMBIE`: stale endpoints that exist in docs but were removed from code
+- **Incremental `git diff` Mode**: `--git-diff` / `--git-staged` scans only changed controllers and controllers transitively affected by modified DTOs/VOs
+- **Incremental OpenAPI Patch (`patch`)**: generate OpenAPI 3.0.3 patches containing only drifted endpoints and safely sync back to Apifox without touching untouched endpoints
+- **Native MCP Server (`mcp`)**: stdio MCP server exposing `check_api_drift`, `generate_openapi_patch`, and `sync_to_apifox` for Cursor / Claude / Codex
+- **Flexible Rules & Reports**: `.docsyncrc.yaml` ignore rules & severity overrides; `text` / `markdown` / `json` outputs with configurable `--fail-on` exit codes
+
+## Example Output
+
+```text
+DocSync Report — Checked 4 endpoints (3 drifted, 1 breaking, 1 warning, 1 zombie)
+
+[BREAKING] POST /social/report/page
+  ~ requestBody.startTime: type changed (integer -> string)
+  + response.200.data.list[].auditorAvatarId (missing in doc)
+
+[WARNING]  POST /social/report/export
+  + endpoint exists in code, missing in OpenAPI spec
+
+[ZOMBIE]   DELETE /social/report/legacy
+  - endpoint exists in doc, not found in code
+```
+
+## Installation (No Source Code Required)
+
+### Option 1: One-Line Prebuilt Binary Install (Recommended)
+
+```bash
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/tangchengxiang666/DocSync/main/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/tangchengxiang666/DocSync/main/install.ps1 | iex
+```
+
+You can also download prebuilt archives directly from [GitHub Releases](https://github.com/tangchengxiang666/DocSync/releases).
+
+### Option 2: Go Install
+
+```bash
+go install github.com/tangchengxiang666/DocSync/cmd/docsync@latest
+```
+
+### Option 3: Docker
+
+```bash
+docker run --rm -v "$PWD:/work" -w /work \
+  ghcr.io/tangchengxiang666/docsync:latest check \
+  --src ./src/main/java --spec ./openapi.yaml
+```
+
+### Verify Installation
+
+```bash
+docsync --version
+```
+
+## 10-Second Demo
+
+```bash
+docsync check \
+  --src examples/spring-boot-demo/src/main/java \
+  --spec examples/spring-boot-demo/openapi.yaml \
+  --format text --no-color
+```
+
+The demo project intentionally includes 1 Breaking change, 1 Warning, 1 Zombie endpoint, and 1 fully matching endpoint.
+
+## CLI Reference
+
+```text
+docsync check  --src <dir> (--spec | --spec-url | --apifox-project) [flags]
+docsync patch  --src <dir> (--spec | --spec-url | --apifox-project) [flags]
+docsync mcp    # Start MCP server over stdio
+```
+
+### Shared Flags (`check` / `patch`)
+
+| Flag | Description |
+|------|-------------|
+| `--src` | Source root directory (optional when set in `.docsyncrc.yaml`) |
+| `--lang` | Parser: `auto` (default), `spring-boot`, `gin`, `fastapi`, `nestjs` |
+| `--config` | Explicit path to `.docsyncrc.yaml` (auto-discovered upward by default) |
+| `--spec` | Local OpenAPI 3.0 file (mutually exclusive with `--spec-url` / `--apifox-project`) |
+| `--spec-url` | Remote OpenAPI HTTP(S) URL |
+| `--spec-header` | Extra HTTP header for `--spec-url` (`Key:Value`, repeatable) |
+| `--apifox-project` | Apifox project ID |
+| `--apifox-token` | Apifox access token (or `APIFOX_ACCESS_TOKEN` env var) |
+| `--apifox-base-url` | Apifox API base URL (default `https://api.apifox.com`) |
+| `--git-diff` | Incremental scan against a git base ref (e.g. `origin/main`) |
+| `--git-staged` | Scan staged git changes only |
+
+### `check` Flags
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--format` | `text` | Output format: `text`, `markdown`, `json` |
+| `--fail-on` | `breaking` | Fail threshold: `breaking`, `warning`, `none` |
+| `--no-color` | `false` | Disable ANSI colors |
+
+**Exit codes**: `0` passed; `1` threshold exceeded (`--fail-on`); `2` invalid flags or runtime error.
+
+### `patch` Flags
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--output` | stdout | Output file path for generated OpenAPI patch |
+| `--format` | `json` | Patch format: `json` or `yaml` |
+| `--endpoints` | all drifted | Filter specific endpoints, e.g. `POST /social/report/page` |
+| `--sync-apifox` | `false` | Import incremental patch into Apifox |
+| `--target-folder` | | Target Apifox folder ID |
+| `--dry-run` | `false` | Preview Apifox import without writing |
+
+## Apifox & Incremental Patch
+
+```bash
+export APIFOX_ACCESS_TOKEN="APS-xxxxxxxx"
+
+# Compare source code against an Apifox project
+docsync check --src ./src/main/java --apifox-project YOUR_PROJECT_ID
+
+# Generate an incremental patch and preview Apifox import (no remote write)
+docsync patch --src ./src/main/java --spec ./openapi.yaml --sync-apifox \
+  --apifox-project YOUR_PROJECT_ID --dry-run
+```
+
+## Incremental `git diff` Mode
+
+```bash
+docsync check --src ./src/main/java --spec ./openapi.yaml --git-diff origin/main
+docsync check --src ./src/main/java --spec ./openapi.yaml --git-staged
+```
+
+## Configuration (`.docsyncrc.yaml`)
+
+Place `.docsyncrc.yaml` in your repository root to run `docsync check` with zero flags:
+
+```yaml
+parser: auto            # auto | spring-boot | gin | fastapi | nestjs
+src: ./examples/spring-boot-demo/src/main/java
+spec: ./examples/spring-boot-demo/openapi.yaml
+format: text
+fail_on: breaking
+rules:
+  ignore_paths:
+    - /internal/**
+  ignore_endpoints:
+    - "DELETE /social/report/legacy"
+  ignore_fields:
+    - "*.traceId"
+  ignore_zombies: false
+  severity_overrides:
+    type_changed: warning
+```
+
+**Precedence**: explicit CLI flags > config file > built-in defaults. Relative `src` and `spec` paths are resolved relative to the config file directory.
+
+## MCP Server (Cursor / Claude / Codex)
+
+Add DocSync to your MCP client configuration:
+
+```json
+{
+  "mcpServers": {
+    "docsync": {
+      "command": "docsync",
+      "args": ["mcp"],
+      "env": {
+        "APIFOX_ACCESS_TOKEN": "APS-xxxxxxxx"
+      }
+    }
+  }
+}
+```
+
+Exposed MCP tools:
+- `check_api_drift`: detect drift between source code and OpenAPI / URL / Apifox
+- `generate_openapi_patch`: generate an OpenAPI 3.0.3 patch for drifted endpoints only
+- `sync_to_apifox`: safely sync incremental patches to Apifox (`dry_run` defaults to `true`)
+
+## GitHub Action
+
+```yaml
+name: API DocSync Check
+on: [pull_request]
+
+jobs:
+  docsync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: tangchengxiang666/DocSync/action@v0.3.0
+        with:
+          src: ./src/main/java
+          spec: ./openapi.yaml
+          git-diff: origin/${{ github.base_ref }}
+          fail-on: breaking
+```
+
+`action/action.yml` automatically downloads the prebuilt release binary for fast CI execution and supports `spec-url`, `apifox-project`, `apifox-token`, `git-diff`, `lang`, `config`, and `version`.
+
+## Architecture
+
+```text
+cmd/docsync          CLI (cobra) + check / patch / mcp subcommands
+internal/parser      Multi-language static parsers (Spring Boot / Gin / FastAPI / NestJS) -> IR
+internal/config      .docsyncrc.yaml discovery, loading & validation
+internal/diff        IR drift engine (including CompareScoped) & rule filter
+internal/adapter     OpenAPI file / HTTP(S) URL / Apifox -> IR
+internal/patch       Incremental OpenAPI 3.0.3 patch generator
+internal/gitdiff     Safe git changed-files enumeration
+internal/mcp         Pure Go stdio MCP server (JSON-RPC 2.0)
+internal/reporter    text / markdown / json report formatters
+internal/ir          Unified API contract intermediate representation
+```
+
+## License
+
+[MIT](./LICENSE)
