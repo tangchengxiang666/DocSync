@@ -6,15 +6,17 @@ import (
 	"io"
 	"os"
 
-	"github.com/docsync/docsync/internal/adapter/apifox"
-	"github.com/docsync/docsync/internal/config"
-	"github.com/docsync/docsync/internal/diff"
-	"github.com/docsync/docsync/internal/mcp"
-	"github.com/docsync/docsync/internal/patch"
-	"github.com/docsync/docsync/internal/reporter"
-	"github.com/docsync/docsync/internal/runner"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/apifox"
+	"github.com/tangchengxiang666/DocSync/internal/config"
+	"github.com/tangchengxiang666/DocSync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/mcp"
+	"github.com/tangchengxiang666/DocSync/internal/patch"
+	"github.com/tangchengxiang666/DocSync/internal/reporter"
+	"github.com/tangchengxiang666/DocSync/internal/runner"
 	"github.com/spf13/cobra"
 )
+
+var version = "dev"
 
 func main() {
 	if err := newRoot().Execute(); err != nil {
@@ -24,8 +26,9 @@ func main() {
 
 func newRoot() *cobra.Command {
 	root := &cobra.Command{
-		Use:   "docsync",
-		Short: "API documentation vs code consistency checker",
+		Use:     "docsync",
+		Short:   "API documentation vs code consistency checker",
+		Version: version,
 	}
 	root.AddCommand(newCheck(), newPatch(), newMCP())
 	return root

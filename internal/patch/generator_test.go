@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/docsync/docsync/internal/adapter/openapi"
-	"github.com/docsync/docsync/internal/diff"
-	"github.com/docsync/docsync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/openapi"
+	"github.com/tangchengxiang666/DocSync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
 
 func sampleCode() *ir.Contract {

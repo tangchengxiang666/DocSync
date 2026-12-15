@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/docsync/docsync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/diff"
 	"gopkg.in/yaml.v3"
 )
 

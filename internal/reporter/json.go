@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"io"
 
-	"github.com/docsync/docsync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/diff"
 )
 
 func WriteJSON(w io.Writer, report *diff.Report) error {

@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/docsync/docsync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
 
 type endpointKey struct {

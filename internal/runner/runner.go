@@ -5,14 +5,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docsync/docsync/internal/adapter/apifox"
-	"github.com/docsync/docsync/internal/adapter/openapi"
-	"github.com/docsync/docsync/internal/adapter/url"
-	"github.com/docsync/docsync/internal/diff"
-	"github.com/docsync/docsync/internal/gitdiff"
-	"github.com/docsync/docsync/internal/ir"
-	"github.com/docsync/docsync/internal/parser"
-	"github.com/docsync/docsync/internal/patch"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/apifox"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/openapi"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/url"
+	"github.com/tangchengxiang666/DocSync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/gitdiff"
+	"github.com/tangchengxiang666/DocSync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/parser"
+	"github.com/tangchengxiang666/DocSync/internal/patch"
 )
 
 // DocSource selects exactly one OpenAPI document origin.

@@ -5,7 +5,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/docsync/docsync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/diff"
 )
 
 func WriteMarkdown(w io.Writer, report *diff.Report) {

@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/docsync/docsync/internal/parser/fastapi"
-	"github.com/docsync/docsync/internal/parser/gin"
-	"github.com/docsync/docsync/internal/parser/nestjs"
-	"github.com/docsync/docsync/internal/parser/springboot"
+	"github.com/tangchengxiang666/DocSync/internal/parser/fastapi"
+	"github.com/tangchengxiang666/DocSync/internal/parser/gin"
+	"github.com/tangchengxiang666/DocSync/internal/parser/nestjs"
+	"github.com/tangchengxiang666/DocSync/internal/parser/springboot"
 )
 
 var skipDirs = map[string]bool{

@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/docsync/docsync/internal/diff"
-	"github.com/docsync/docsync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/ir"
 	"gopkg.in/yaml.v3"
 )
 

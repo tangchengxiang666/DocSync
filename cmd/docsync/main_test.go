@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/docsync/docsync/internal/config"
+	"github.com/tangchengxiang666/DocSync/internal/config"
 	"github.com/spf13/cobra"
 )
 

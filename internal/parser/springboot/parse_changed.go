@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/docsync/docsync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
 
 // ParseChanged extracts endpoints from controllers affected by changed Java files.

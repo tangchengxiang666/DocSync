@@ -1,4 +1,4 @@
-module github.com/docsync/docsync
+module github.com/tangchengxiang666/DocSync
 
 go 1.22
 

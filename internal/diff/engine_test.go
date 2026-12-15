@@ -3,7 +3,7 @@ package diff
 import (
 	"testing"
 
-	"github.com/docsync/docsync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
 
 func TestCompareScopedSkipsUnscannedZombie(t *testing.T) {

@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/docsync/docsync/internal/adapter/openapi"
-	"github.com/docsync/docsync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/openapi"
+	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
 
 const maxResponseBody = 32 << 20
