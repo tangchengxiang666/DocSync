@@ -17,6 +17,7 @@ type FieldDecl struct {
 	Type      JavaType
 	Name      string
 	Anns      []Annotation
+	Doc       string
 	Line      int
 }
 
@@ -33,6 +34,7 @@ type MethodDecl struct {
 	ReturnType JavaType
 	Name       string
 	Params     []ParamDecl
+	Doc        string
 	Line       int
 }
 
@@ -95,6 +97,7 @@ func ParseFile(src, defaultPkg string) (*TypeDecl, []TypeDecl, error) {
 	if len(types) == 0 {
 		return nil, nil, nil
 	}
+	attachComments(src, types)
 	main := types[0]
 	return &main, types[1:], nil
 }

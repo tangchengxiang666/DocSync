@@ -29,6 +29,7 @@ type structField struct {
 	omit     bool
 	required bool
 	typ      string
+	doc      string
 	embed    bool
 }
 
@@ -503,6 +504,12 @@ func collectTypes(f *ast.File, path string, pi *pkgIndex) {
 			}
 			for _, fld := range st.Fields.List {
 				sf := structField{typ: typeString(fld.Type)}
+				if fld.Doc != nil {
+					sf.doc = strings.TrimSpace(fld.Doc.Text())
+				}
+				if sf.doc == "" && fld.Comment != nil {
+					sf.doc = strings.TrimSpace(fld.Comment.Text())
+				}
 				if len(fld.Names) == 0 {
 					sf.embed = true
 					sf.name = sf.typ
@@ -650,6 +657,9 @@ func structToSchema(idx *fileIndex, pi *pkgIndex, ti *typeInfo, visited map[stri
 			prop = primitiveSchema(f.typ)
 		}
 		prop.Required = f.required
+		if f.doc != "" && prop.Description == "" {
+			prop.Description = f.doc
+		}
 		out.Properties[key] = prop
 	}
 	return out

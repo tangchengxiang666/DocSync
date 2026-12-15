@@ -115,12 +115,18 @@ func CompareWithRules(code, doc *ir.Contract, scoped bool, rules diff.FilterRule
 // Patch generates an OpenAPI patch for drifted endpoints.
 func Patch(code, doc *ir.Contract, scoped bool, po patch.Options) ([]byte, *patch.PatchSummary, error) {
 	rep := Compare(code, doc, scoped)
+	if po.ExistingDoc == nil {
+		po.ExistingDoc = doc
+	}
 	return patch.Generate(code, rep, po)
 }
 
 // PatchWithRules generates patch using filter rules.
 func PatchWithRules(code, doc *ir.Contract, scoped bool, rules diff.FilterRules, po patch.Options) ([]byte, *patch.PatchSummary, error) {
 	rep := CompareWithRules(code, doc, scoped, rules)
+	if po.ExistingDoc == nil {
+		po.ExistingDoc = doc
+	}
 	return patch.Generate(code, rep, po)
 }
 

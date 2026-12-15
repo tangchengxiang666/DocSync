@@ -175,6 +175,7 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 			path := ir.JoinPaths(base, sp)
 			ep := ir.Endpoint{
 				Method: method, Path: path,
+				Summary:    methodSummary(m),
 				SourceFile: file, Line: m.Line,
 			}
 			for _, p := range m.Params {
@@ -284,7 +285,8 @@ func paramToIR(p ParamDecl, pkg string, resolver *Resolver, imports map[string]s
 		return nil
 	}
 	sch := resolver.JavaTypeToSchema(p.Type, pkg, imports, star, nil, 0)
-	return &ir.Parameter{Name: name, In: in, Required: required, Schema: sch}
+	desc := paramDescription(p.Anns)
+	return &ir.Parameter{Name: name, In: in, Required: required, Schema: sch, Description: desc}
 }
 
 func annParamName(ann Annotation, fallback string) string {

@@ -13,16 +13,19 @@ import (
 
 // Options configures patch generation.
 type Options struct {
-	Format    string
-	Endpoints []string
-	Title     string
-	Version   string
+	Format            string
+	Endpoints         []string
+	Title             string
+	Version           string
+	ExistingDoc       *ir.Contract
+	FieldDescriptions map[string]string
 }
 
 // PatchSummary describes generated patch metadata.
 type PatchSummary struct {
-	Endpoints []string
-	Count     int
+	Endpoints           []string
+	Count               int
+	MissingDescriptions []string
 }
 
 // Generate builds a minimal OpenAPI 3.0.3 patch for drifted endpoints.
@@ -84,7 +87,10 @@ func Generate(code *ir.Contract, report *diff.Report, opts Options) ([]byte, *Pa
 
 	paths := map[string]any{}
 	var keys []string
+	missingDescs := map[string]bool{}
 	for _, ep := range selected {
+		ep = enrichEndpoint(ep, findExistingEndpoint(opts.ExistingDoc, ep), opts.FieldDescriptions)
+		collectMissingDescriptions(ep, missingDescs)
 		key := endpointKey(ep.Method, ep.Path)
 		keys = append(keys, key)
 		pathItem, ok := paths[ep.Path].(map[string]any)
@@ -148,7 +154,11 @@ func Generate(code *ir.Contract, report *diff.Report, opts Options) ([]byte, *Pa
 	if err != nil {
 		return nil, nil, err
 	}
-	sum := &PatchSummary{Endpoints: keys, Count: len(keys)}
+	sum := &PatchSummary{
+		Endpoints:           keys,
+		Count:               len(keys),
+		MissingDescriptions: sortedMapKeys(missingDescs),
+	}
 	return out, sum, nil
 }
 
@@ -223,6 +233,9 @@ func schemaToOAS(s *ir.Schema, visited map[*ir.Schema]bool) map[string]any {
 	}
 	if s.Description != "" {
 		m["description"] = s.Description
+		if !strings.Contains(s.Description, "\n") && len([]rune(s.Description)) <= 24 {
+			m["title"] = s.Description
+		}
 	}
 	if s.Nullable {
 		m["nullable"] = true
