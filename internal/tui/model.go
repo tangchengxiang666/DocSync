@@ -1,0 +1,511 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/apifox"
+	"github.com/tangchengxiang666/DocSync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/i18n"
+	"github.com/tangchengxiang666/DocSync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/patch"
+	"github.com/tangchengxiang666/DocSync/internal/reporter"
+)
+
+// Options configures the interactive TUI session.
+type Options struct {
+	Version       string
+	Code          *ir.Contract
+	Report        *diff.Report
+	Lang          i18n.Lang
+	ApifoxProject string
+	ApifoxToken   string
+	ApifoxBaseURL string
+	ExportPath    string
+}
+
+type filterMode int
+
+const (
+	filterAll filterMode = iota
+	filterBreaking
+	filterWarning
+	filterZombie
+)
+
+type syncResultMsg struct {
+	count int
+	err   error
+}
+
+// Model implements tea.Model for DocSync interactive drift explorer.
+type Model struct {
+	opts          Options
+	lang          i18n.Lang
+	width         int
+	height        int
+	cursor        int
+	filter        filterMode
+	searching     bool
+	searchQuery   string
+	showPatch     bool
+	confirmSync   bool
+	selected      map[string]bool
+	statusMsg     string
+	statusIsError bool
+}
+
+// NewModel creates a new Bubble Tea model.
+func NewModel(opts Options) Model {
+	if opts.Report == nil {
+		opts.Report = &diff.Report{}
+	}
+	if opts.Code == nil {
+		opts.Code = &ir.Contract{}
+	}
+	if opts.Lang == "" {
+		opts.Lang = i18n.LangEN
+	}
+	if opts.ExportPath == "" {
+		opts.ExportPath = "docsync-patch.json"
+	}
+	return Model{
+		opts:     opts,
+		lang:     opts.Lang,
+		width:    110,
+		height:   30,
+		selected: map[string]bool{},
+	}
+}
+
+// Run launches the interactive full-screen TUI.
+func Run(opts Options) error {
+	p := tea.NewProgram(NewModel(opts), tea.WithAltScreen())
+	_, err := p.Run()
+	return err
+}
+
+func (m Model) Init() tea.Cmd { return nil }
+
+func endpointKey(ed diff.EndpointDrift) string {
+	return ed.Method + " " + ed.Path
+}
+
+func (m Model) visibleEndpoints() []diff.EndpointDrift {
+	q := strings.ToLower(strings.TrimSpace(m.searchQuery))
+	var out []diff.EndpointDrift
+	for _, ed := range m.opts.Report.Endpoints {
+		switch m.filter {
+		case filterBreaking:
+			if ed.Severity != diff.SeverityBreaking {
+				continue
+			}
+		case filterWarning:
+			if ed.Severity != diff.SeverityWarning {
+				continue
+			}
+		case filterZombie:
+			if ed.Severity != diff.SeverityZombie {
+				continue
+			}
+		}
+		if q != "" && !strings.Contains(strings.ToLower(ed.Method+" "+ed.Path), q) {
+			continue
+		}
+		out = append(out, ed)
+	}
+	return out
+}
+
+func (m Model) selectedKeys() []string {
+	var keys []string
+	for _, ed := range m.opts.Report.Endpoints {
+		if ed.Severity == diff.SeverityZombie {
+			continue
+		}
+		k := endpointKey(ed)
+		if m.selected[k] {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+		return m, nil
+
+	case syncResultMsg:
+		if msg.err != nil {
+			m.statusMsg = i18n.T(m.lang, "tui.sync_err", msg.err)
+			m.statusIsError = true
+		} else {
+			m.statusMsg = i18n.T(m.lang, "tui.sync_ok", msg.count)
+			m.statusIsError = false
+		}
+		return m, nil
+
+	case tea.KeyMsg:
+		key := msg.String()
+
+		// Confirm Apifox sync modal
+		if m.confirmSync {
+			switch key {
+			case "y", "Y", "enter":
+				m.confirmSync = false
+				keys := m.selectedKeys()
+				return m, m.runApifoxSync(keys)
+			case "n", "N", "esc":
+				m.confirmSync = false
+				m.statusMsg = i18n.T(m.lang, "tui.sync_cancelled")
+				m.statusIsError = false
+			}
+			return m, nil
+		}
+
+		// Search input mode
+		if m.searching {
+			switch key {
+			case "enter":
+				m.searching = false
+			case "esc":
+				m.searching = false
+				m.searchQuery = ""
+				m.cursor = 0
+			case "backspace":
+				if len(m.searchQuery) > 0 {
+					r := []rune(m.searchQuery)
+					m.searchQuery = string(r[:len(r)-1])
+					m.cursor = 0
+				}
+			default:
+				if len(msg.Runes) > 0 {
+					m.searchQuery += string(msg.Runes)
+					m.cursor = 0
+				}
+			}
+			return m, nil
+		}
+
+		vis := m.visibleEndpoints()
+		switch key {
+		case "q", "ctrl+c":
+			return m, tea.Quit
+		case "up", "k":
+			if m.cursor > 0 {
+				m.cursor--
+			}
+		case "down", "j":
+			if m.cursor < len(vis)-1 {
+				m.cursor++
+			}
+		case "0":
+			m.filter = filterAll
+			m.cursor = 0
+		case "1":
+			m.filter = filterBreaking
+			m.cursor = 0
+		case "2":
+			m.filter = filterWarning
+			m.cursor = 0
+		case "3":
+			m.filter = filterZombie
+			m.cursor = 0
+		case "/":
+			m.searching = true
+		case "l":
+			if m.lang == i18n.LangZH {
+				m.lang = i18n.LangEN
+			} else {
+				m.lang = i18n.LangZH
+			}
+		case "p":
+			m.showPatch = !m.showPatch
+		case " ":
+			if m.cursor >= 0 && m.cursor < len(vis) {
+				ed := vis[m.cursor]
+				if ed.Severity != diff.SeverityZombie {
+					k := endpointKey(ed)
+					if m.selected[k] {
+						delete(m.selected, k)
+					} else {
+						m.selected[k] = true
+					}
+				}
+			}
+		case "a":
+			// Toggle select all syncable visible endpoints
+			allSelected := true
+			syncable := 0
+			for _, ed := range vis {
+				if ed.Severity == diff.SeverityZombie {
+					continue
+				}
+				syncable++
+				if !m.selected[endpointKey(ed)] {
+					allSelected = false
+				}
+			}
+			if syncable > 0 {
+				for _, ed := range vis {
+					if ed.Severity == diff.SeverityZombie {
+						continue
+					}
+					k := endpointKey(ed)
+					if allSelected {
+						delete(m.selected, k)
+					} else {
+						m.selected[k] = true
+					}
+				}
+			}
+		case "w":
+			keys := m.selectedKeys()
+			if len(keys) == 0 {
+				m.statusMsg = i18n.T(m.lang, "tui.nothing_selected")
+				m.statusIsError = true
+				return m, nil
+			}
+			raw, sum, err := patch.Generate(m.opts.Code, m.opts.Report, patch.Options{
+				Format:    "json",
+				Endpoints: keys,
+			})
+			if err != nil {
+				m.statusMsg = err.Error()
+				m.statusIsError = true
+				return m, nil
+			}
+			if err := os.WriteFile(m.opts.ExportPath, raw, 0o644); err != nil {
+				m.statusMsg = err.Error()
+				m.statusIsError = true
+				return m, nil
+			}
+			m.statusMsg = i18n.T(m.lang, "tui.exported", sum.Count, m.opts.ExportPath)
+			m.statusIsError = false
+		case "s":
+			if m.opts.ApifoxProject == "" {
+				m.statusMsg = i18n.T(m.lang, "tui.apifox_not_configured")
+				m.statusIsError = true
+				return m, nil
+			}
+			keys := m.selectedKeys()
+			if len(keys) == 0 {
+				m.statusMsg = i18n.T(m.lang, "tui.nothing_selected")
+				m.statusIsError = true
+				return m, nil
+			}
+			m.confirmSync = true
+			m.statusMsg = i18n.T(m.lang, "tui.confirm_sync", len(keys), m.opts.ApifoxProject)
+			m.statusIsError = false
+		}
+	}
+	return m, nil
+}
+
+func (m Model) runApifoxSync(keys []string) tea.Cmd {
+	return func() tea.Msg {
+		raw, sum, err := patch.Generate(m.opts.Code, m.opts.Report, patch.Options{
+			Format:    "json",
+			Endpoints: keys,
+		})
+		if err != nil {
+			return syncResultMsg{err: err}
+		}
+		client := &apifox.Client{
+			ProjectID: m.opts.ApifoxProject,
+			Token:     m.opts.ApifoxToken,
+			BaseURL:   m.opts.ApifoxBaseURL,
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if _, err := client.ImportOpenAPI(ctx, raw, apifox.ImportOptions{DryRun: false}); err != nil {
+			return syncResultMsg{err: err}
+		}
+		return syncResultMsg{count: sum.Count}
+	}
+}
+
+func (m Model) View() string {
+	var (
+		titleStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#10B981"))
+		dimStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#94A3B8"))
+		brStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FB7185"))
+		wnStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FBBF24"))
+		zmStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#C084FC"))
+		okStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#34D399"))
+		selBg      = lipgloss.NewStyle().Background(lipgloss.Color("#1E293B")).Bold(true)
+		boxStyle   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#3F3F46")).Padding(0, 1)
+	)
+
+	w := m.width
+	if w < 60 {
+		w = 80
+	}
+	h := m.height
+	if h < 16 {
+		h = 24
+	}
+
+	// Header
+	rep := m.opts.Report
+	filterLabel := map[filterMode]string{
+		filterAll:      i18n.T(m.lang, "tui.filter_all"),
+		filterBreaking: i18n.T(m.lang, "tui.filter_breaking"),
+		filterWarning:  i18n.T(m.lang, "tui.filter_warning"),
+		filterZombie:   i18n.T(m.lang, "tui.filter_zombie"),
+	}[m.filter]
+	ver := m.opts.Version
+	if ver == "" {
+		ver = "dev"
+	}
+	headerLine := fmt.Sprintf("%s %s  %s  [%s]  [%s]",
+		titleStyle.Render(i18n.T(m.lang, "tui.title")),
+		dimStyle.Render(ver),
+		i18n.T(m.lang, "tui.stats", rep.CheckedEndpoints, rep.DriftedEndpoints, rep.BreakingCount, rep.WarningCount, rep.ZombieCount),
+		filterLabel,
+		strings.ToUpper(string(m.lang)),
+	)
+
+	// Two-column pane sizes
+	leftW := w*42/100 - 4
+	if leftW < 28 {
+		leftW = 28
+	}
+	rightW := w - leftW - 8
+	if rightW < 30 {
+		rightW = 30
+	}
+	paneH := h - 7
+	if paneH < 8 {
+		paneH = 8
+	}
+
+	vis := m.visibleEndpoints()
+	if m.cursor >= len(vis) && len(vis) > 0 {
+		m.cursor = len(vis) - 1
+	}
+
+	// Left pane: endpoints list
+	var leftLines []string
+	leftTitle := titleStyle.Render(i18n.T(m.lang, "tui.endpoints", len(vis), len(m.selectedKeys())))
+	leftLines = append(leftLines, leftTitle)
+	if m.searching || m.searchQuery != "" {
+		leftLines = append(leftLines, dimStyle.Render(i18n.T(m.lang, "tui.search_prompt")+m.searchQuery))
+	}
+	leftLines = append(leftLines, "")
+
+	if len(vis) == 0 {
+		leftLines = append(leftLines, dimStyle.Render(i18n.T(m.lang, "tui.no_endpoints")))
+	} else {
+		maxRows := paneH - 3
+		if maxRows < 3 {
+			maxRows = 3
+		}
+		start := 0
+		if m.cursor >= maxRows {
+			start = m.cursor - maxRows + 1
+		}
+		end := start + maxRows
+		if end > len(vis) {
+			end = len(vis)
+		}
+		for i := start; i < end; i++ {
+			ed := vis[i]
+			badge := wnStyle.Render("WARN")
+			switch ed.Severity {
+			case diff.SeverityBreaking:
+				badge = brStyle.Render("BRK ")
+			case diff.SeverityZombie:
+				badge = zmStyle.Render("ZMB ")
+			}
+			check := "[ ]"
+			if ed.Severity == diff.SeverityZombie {
+				check = " - "
+			} else if m.selected[endpointKey(ed)] {
+				check = okStyle.Render("[x]")
+			}
+			pointer := " "
+			if i == m.cursor {
+				pointer = "❯"
+			}
+			label := fmt.Sprintf("%s %s %s %s %s", pointer, check, badge, ed.Method, ed.Path)
+			if i == m.cursor {
+				label = selBg.Render(label)
+			}
+			leftLines = append(leftLines, label)
+		}
+	}
+
+	// Right pane: details or patch preview
+	var rightLines []string
+	if m.showPatch {
+		rightLines = append(rightLines, titleStyle.Render(i18n.T(m.lang, "tui.patch_preview")), "")
+		keys := m.selectedKeys()
+		if len(keys) == 0 {
+			rightLines = append(rightLines, dimStyle.Render(i18n.T(m.lang, "tui.no_selection_patch")))
+		} else {
+			raw, _, err := patch.Generate(m.opts.Code, m.opts.Report, patch.Options{
+				Format:    "json",
+				Endpoints: keys,
+			})
+			if err != nil {
+				rightLines = append(rightLines, brStyle.Render(err.Error()))
+			} else {
+				lines := strings.Split(string(raw), "\n")
+				maxLines := paneH - 3
+				if len(lines) > maxLines {
+					lines = append(lines[:maxLines-1], dimStyle.Render("... (truncated, press 'w' to export full JSON)"))
+				}
+				rightLines = append(rightLines, lines...)
+			}
+		}
+	} else {
+		rightLines = append(rightLines, titleStyle.Render(i18n.T(m.lang, "tui.details")), "")
+		if len(vis) == 0 || m.cursor < 0 || m.cursor >= len(vis) {
+			rightLines = append(rightLines, dimStyle.Render(i18n.T(m.lang, "tui.no_endpoints")))
+		} else {
+			ed := vis[m.cursor]
+			sevRender := wnStyle.Render(string(ed.Severity))
+			if ed.Severity == diff.SeverityBreaking {
+				sevRender = brStyle.Render(string(ed.Severity))
+			} else if ed.Severity == diff.SeverityZombie {
+				sevRender = zmStyle.Render(string(ed.Severity))
+			}
+			rightLines = append(rightLines, fmt.Sprintf("[%s] %s %s", sevRender, ed.Method, ed.Path), "")
+			for _, it := range ed.Items {
+				rightLines = append(rightLines, "  "+reporter.FormatItemLocalized(it, m.lang))
+			}
+		}
+	}
+
+	leftPane := boxStyle.Width(leftW).Height(paneH).Render(strings.Join(leftLines, "\n"))
+	rightPane := boxStyle.Width(rightW).Height(paneH).Render(strings.Join(rightLines, "\n"))
+	body := lipgloss.JoinHorizontal(lipgloss.Top, leftPane, " ", rightPane)
+
+	// Footer status + help
+	statusLine := ""
+	if m.statusMsg != "" {
+		if m.statusIsError {
+			statusLine = brStyle.Render(m.statusMsg)
+		} else {
+			statusLine = okStyle.Render(m.statusMsg)
+		}
+	}
+	helpLine := dimStyle.Render(i18n.T(m.lang, "tui.help_bar"))
+
+	var out []string
+	out = append(out, headerLine, body)
+	if statusLine != "" {
+		out = append(out, statusLine)
+	}
+	out = append(out, helpLine)
+	return strings.Join(out, "\n")
+}

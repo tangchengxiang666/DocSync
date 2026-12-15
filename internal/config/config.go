@@ -21,6 +21,7 @@ type Config struct {
 	ApifoxBaseURL string `yaml:"apifox_base_url"`
 	Format        string `yaml:"format"`
 	FailOn        string `yaml:"fail_on"`
+	UILang        string `yaml:"ui_lang"`
 	Rules         Rules  `yaml:"rules"`
 
 	BaseDir string `yaml:"-"`
@@ -45,6 +46,7 @@ var validParsers = map[string]bool{
 var validFailOn = map[string]bool{"breaking": true, "warning": true, "none": true}
 var validFormat = map[string]bool{"text": true, "markdown": true, "json": true}
 var validSeverity = map[string]bool{"breaking": true, "warning": true, "ignore": true}
+var validUILang = map[string]bool{"auto": true, "zh": true, "zh-cn": true, "en": true, "en-us": true}
 
 var validChangeTypes = map[string]bool{
 	"added": true, "removed": true, "type_changed": true, "required_changed": true,
@@ -89,6 +91,12 @@ func (c *Config) validate() error {
 	}
 	if c.FailOn != "" && !validFailOn[c.FailOn] {
 		return fmt.Errorf("invalid fail_on %q", c.FailOn)
+	}
+	if c.UILang != "" {
+		ul := strings.ToLower(strings.TrimSpace(c.UILang))
+		if !validUILang[ul] {
+			return fmt.Errorf("invalid ui_lang %q", c.UILang)
+		}
 	}
 	for k, v := range c.Rules.SeverityOverrides {
 		if !validChangeTypes[k] {

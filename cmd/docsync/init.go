@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tangchengxiang666/DocSync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/i18n"
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 	"github.com/tangchengxiang666/DocSync/internal/parser"
 	"github.com/tangchengxiang666/DocSync/internal/patch"
@@ -23,6 +24,7 @@ type initOptions struct {
 	apifoxProject string
 	output        string
 	force         bool
+	uiLang        string
 }
 
 var candidateSrcDirs = []string{
@@ -54,6 +56,7 @@ func newInit() *cobra.Command {
 		Short:        "Generate a .docsyncrc.yaml config file in the current project",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.uiLang, _ = cmd.Flags().GetString("ui-lang")
 			return runInit(opts, os.Stdout)
 		},
 	}
@@ -68,6 +71,11 @@ func newInit() *cobra.Command {
 }
 
 func runInit(opts initOptions, out io.Writer) error {
+	uiLang, err := i18n.Resolve(opts.uiLang)
+	if err != nil {
+		return err
+	}
+
 	workDir := opts.workDir
 	if workDir == "" {
 		wd, err := os.Getwd()
@@ -191,15 +199,15 @@ func runInit(opts initOptions, out io.Writer) error {
 	if displayPath == "" {
 		displayPath = ".docsyncrc.yaml"
 	}
-	_, _ = fmt.Fprintf(out, "Created %s (parser: %s, src: %s)\n", displayPath, resolvedLang, srcVal)
+	_, _ = fmt.Fprintln(out, i18n.T(uiLang, "init.created", displayPath, resolvedLang, srcVal))
 	if createdSpec != "" {
 		if createdFromCode > 0 {
-			_, _ = fmt.Fprintf(out, "Generated baseline OpenAPI spec %s (%d endpoints extracted from source code)\n", createdSpec, createdFromCode)
+			_, _ = fmt.Fprintln(out, i18n.T(uiLang, "init.spec_baseline", createdSpec, createdFromCode))
 		} else {
-			_, _ = fmt.Fprintf(out, "Generated OpenAPI 3.0.3 template %s\n", createdSpec)
+			_, _ = fmt.Fprintln(out, i18n.T(uiLang, "init.spec_template", createdSpec))
 		}
 	}
-	_, _ = fmt.Fprintln(out, "Next: run 'docsync check' (or 'docsync check --git-diff origin/main' for incremental PR scan)")
+	_, _ = fmt.Fprintln(out, i18n.T(uiLang, "init.next"))
 	return nil
 }
 
