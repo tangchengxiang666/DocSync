@@ -86,6 +86,7 @@ docsync check \
 ## 命令
 
 ```text
+docsync init   # 自动探测项目框架与文档，生成 .docsyncrc.yaml
 docsync check  --src <目录> (--spec | --spec-url | --apifox-project) [选项]
 docsync patch  --src <目录> (--spec | --spec-url | --apifox-project) [选项]
 docsync mcp    # 启动 MCP Server（stdio）
@@ -150,7 +151,14 @@ docsync check --src ./src/main/java --spec ./openapi.yaml --git-staged
 
 ## `.docsyncrc.yaml`
 
-在项目根放置配置文件后，可直接运行 `docsync check`（无需重复传入 `--src` / `--spec`）：
+在已有项目根目录运行 `docsync init` 即可自动探测框架与 OpenAPI 文件并生成 `.docsyncrc.yaml`（也支持 `docsync init --apifox-project YOUR_PROJECT_ID`）：
+
+```bash
+docsync init
+docsync check
+```
+
+配置示例：
 
 ```yaml
 parser: auto            # auto | spring-boot | gin | fastapi | nestjs
