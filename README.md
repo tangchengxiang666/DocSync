@@ -86,7 +86,7 @@ docsync check \
 ## 命令
 
 ```text
-docsync init   # 自动探测项目框架与文档，生成 .docsyncrc.yaml 与初始 openapi.yaml
+docsync init   # 自动探测项目框架与已有文档，仅生成 .docsyncrc.yaml
 docsync check  --src <目录> (--spec | --spec-url | --apifox-project) [选项]
 docsync patch  --src <目录> (--spec | --spec-url | --apifox-project) [选项]
 docsync ui     # 启动交互式终端界面 (TUI)：筛选/搜索漂移、预览补丁与一键同步 Apifox

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tangchengxiang666/DocSync/internal/adapter/openapi"
 	"github.com/tangchengxiang666/DocSync/internal/config"
 )
 
@@ -113,67 +112,24 @@ func TestInitValidationErrors(t *testing.T) {
 	}
 }
 
-func TestInitGeneratesOpenAPITemplateWhenNoSpecExists(t *testing.T) {
+func TestInitDoesNotCreateOpenAPIWhenNoSpecExists(t *testing.T) {
 	dir := t.TempDir()
 	var out bytes.Buffer
-	if err := runInit(initOptions{workDir: dir}, &out); err != nil {
+	if err := runInit(initOptions{workDir: dir, uiLang: "zh"}, &out); err != nil {
 		t.Fatalf("runInit: %v", err)
 	}
-
-	specPath := filepath.Join(dir, "openapi.yaml")
-	if _, err := os.Stat(specPath); err != nil {
-		t.Fatalf("expected openapi.yaml template to be generated: %v", err)
+	if !strings.Contains(out.String(), "已生成配置文件") {
+		t.Fatalf("expected Chinese output, got: %s", out.String())
 	}
-	contract, err := openapi.NewLoader(specPath).Load()
+
+	if _, err := os.Stat(filepath.Join(dir, "openapi.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("expected openapi.yaml NOT to be auto-created, err=%v", err)
+	}
+	cfg, err := config.Load(filepath.Join(dir, ".docsyncrc.yaml"))
 	if err != nil {
-		t.Fatalf("generated openapi.yaml failed to load: %v", err)
+		t.Fatalf("generated config failed config.Load: %v", err)
 	}
-	if len(contract.Endpoints) == 0 {
-		t.Fatal("expected example endpoint in generated template")
-	}
-}
-
-func TestInitGeneratesBaselineOpenAPIFromSourceCode(t *testing.T) {
-	dir := t.TempDir()
-	javaDir := filepath.Join(dir, "src", "main", "java", "com", "demo")
-	if err := os.MkdirAll(javaDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	src := `package com.demo;
-@RestController
-@RequestMapping("/api/users")
-public class UserController {
-    @GetMapping("/{id}")
-    public String getUser(@PathVariable("id") String id) { return id; }
-}
-`
-	if err := os.WriteFile(filepath.Join(javaDir, "UserController.java"), []byte(src), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-	if err := runInit(initOptions{workDir: dir, uiLang: "en"}, &out); err != nil {
-		t.Fatalf("runInit: %v", err)
-	}
-	if !strings.Contains(out.String(), "Generated baseline OpenAPI spec") {
-		t.Fatalf("expected baseline spec message, got: %s", out.String())
-	}
-
-	specPath := filepath.Join(dir, "openapi.yaml")
-	contract, err := openapi.NewLoader(specPath).Load()
-	if err != nil {
-		t.Fatalf("load generated baseline spec: %v", err)
-	}
-	if len(contract.Endpoints) != 1 || contract.Endpoints[0].Path != "/api/users/{id}" {
-		t.Fatalf("unexpected baseline endpoints: %+v", contract.Endpoints)
-	}
-
-	// Verify Chinese localized output explicitly
-	var zhOut bytes.Buffer
-	if err := runInit(initOptions{workDir: dir, force: true, uiLang: "zh"}, &zhOut); err != nil {
-		t.Fatalf("runInit zh: %v", err)
-	}
-	if !strings.Contains(zhOut.String(), "已生成配置文件") {
-		t.Fatalf("expected Chinese output, got: %s", zhOut.String())
+	if cfg.Parser != "auto" {
+		t.Fatalf("expected parser auto, got %q", cfg.Parser)
 	}
 }
