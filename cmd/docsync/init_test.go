@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tangchengxiang666/DocSync/internal/adapter/openapi"
 	"github.com/tangchengxiang666/DocSync/internal/config"
 )
 
@@ -109,5 +110,61 @@ func TestInitValidationErrors(t *testing.T) {
 		lang:    "ruby-rails",
 	}, &out); err == nil {
 		t.Fatal("expected error for unknown parser")
+	}
+}
+
+func TestInitGeneratesOpenAPITemplateWhenNoSpecExists(t *testing.T) {
+	dir := t.TempDir()
+	var out bytes.Buffer
+	if err := runInit(initOptions{workDir: dir}, &out); err != nil {
+		t.Fatalf("runInit: %v", err)
+	}
+
+	specPath := filepath.Join(dir, "openapi.yaml")
+	if _, err := os.Stat(specPath); err != nil {
+		t.Fatalf("expected openapi.yaml template to be generated: %v", err)
+	}
+	contract, err := openapi.NewLoader(specPath).Load()
+	if err != nil {
+		t.Fatalf("generated openapi.yaml failed to load: %v", err)
+	}
+	if len(contract.Endpoints) == 0 {
+		t.Fatal("expected example endpoint in generated template")
+	}
+}
+
+func TestInitGeneratesBaselineOpenAPIFromSourceCode(t *testing.T) {
+	dir := t.TempDir()
+	javaDir := filepath.Join(dir, "src", "main", "java", "com", "demo")
+	if err := os.MkdirAll(javaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := `package com.demo;
+@RestController
+@RequestMapping("/api/users")
+public class UserController {
+    @GetMapping("/{id}")
+    public String getUser(@PathVariable("id") String id) { return id; }
+}
+`
+	if err := os.WriteFile(filepath.Join(javaDir, "UserController.java"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if err := runInit(initOptions{workDir: dir}, &out); err != nil {
+		t.Fatalf("runInit: %v", err)
+	}
+	if !strings.Contains(out.String(), "Generated baseline OpenAPI spec") {
+		t.Fatalf("expected baseline spec message, got: %s", out.String())
+	}
+
+	specPath := filepath.Join(dir, "openapi.yaml")
+	contract, err := openapi.NewLoader(specPath).Load()
+	if err != nil {
+		t.Fatalf("load generated baseline spec: %v", err)
+	}
+	if len(contract.Endpoints) != 1 || contract.Endpoints[0].Path != "/api/users/{id}" {
+		t.Fatalf("unexpected baseline endpoints: %+v", contract.Endpoints)
 	}
 }
