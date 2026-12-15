@@ -1,18 +1,21 @@
 # DocSync
 
-DocSync 是面向 Spring Boot 与 OpenAPI 3.0 的 **API 文档与代码一致性** 静态检测 CLI。它在 CI 或本地对比控制器/DTO 与规格说明，尽早发现契约漂移（Breaking / Warning / 僵尸接口）。
+DocSync 是面向 Spring Boot 与 OpenAPI 3.0 的 **API 文档与代码一致性** 静态检测 CLI（v0.2）。它在 CI 或本地对比控制器/DTO 与规格说明，支持增量 git diff 扫描、OpenAPI 补丁生成、Apifox 同步与 MCP Server。
 
 ## 核心能力
 
 - 纯 Go 实现 Spring Boot **声明级** Java 解析（零 CGO）
-- 加载本地 OpenAPI 3.0（JSON / YAML），解析 `$ref`、`allOf`、嵌套 schema
+- 本地 / URL / Apifox 项目导出加载 OpenAPI 3.0（JSON / YAML）
 - 端点按 `Method + 路径模板` 匹配，递归对比请求体与 200 响应字段
+- **增量模式**：`--git-diff` / `--git-staged` 仅扫描受影响 Controller
+- **`patch`**：生成 OpenAPI 3.0.3 增量补丁（仅含漂移端点）
+- **`mcp`**：stdio MCP Server，供 Cursor / Claude / Codex 调用
 - 输出 **text / markdown / json**，可配置 `--fail-on` 控制退出码
 
 ## 10 秒体验
 
 ```bash
-go build -o docsync ./cmd/docsync
+CGO_ENABLED=0 go build -o docsync ./cmd/docsync
 ./docsync check \
   --src examples/spring-boot-demo/src/main/java \
   --spec examples/spring-boot-demo/openapi.yaml \
@@ -24,33 +27,98 @@ go build -o docsync ./cmd/docsync
 ## 命令
 
 ```text
-docsync check --src <目录> --spec <openapi文件> [选项]
+docsync check  --src <目录> (--spec | --spec-url | --apifox-project) [选项]
+docsync patch  --src <目录> (--spec | --spec-url | --apifox-project) [选项]
+docsync mcp    # 启动 MCP Server（stdio）
 ```
+
+### check / patch 共用参数
+
+| 参数 | 说明 |
+|------|------|
+| `--src` | Java 源码根目录（必填） |
+| `--spec` | 本地 OpenAPI 文件（与 `--spec-url` / `--apifox-project` 三选一） |
+| `--spec-url` | 远程 OpenAPI URL（http/https） |
+| `--spec-header` | 拉取 URL 时附加 Header（`Key:Value`，可重复） |
+| `--apifox-project` | Apifox 项目 ID |
+| `--apifox-token` | Apifox Token（或环境变量 `APIFOX_ACCESS_TOKEN`） |
+| `--apifox-base-url` | Apifox API 基址（默认 `https://api.apifox.com`） |
+| `--git-diff` | 与指定 git ref 对比的增量扫描 |
+| `--git-staged` | 仅扫描暂存区变更 |
+
+### patch 专用
 
 | 参数 | 默认 | 说明 |
 |------|------|------|
-| `--src` | （必填） | Java 源码根目录 |
-| `--spec` | （必填） | OpenAPI 3.0 文件 |
+| `--output` | stdout | 补丁输出路径 |
+| `--format` | `json` | `json` / `yaml` |
+| `--endpoints` | 全部漂移 | 过滤端点，如 `POST /social/report/page` |
+| `--sync-apifox` | `false` | 将补丁导入 Apifox |
+| `--target-folder` | | Apifox 目标目录 ID |
+| `--dry-run` | `false` | 仅预览 Apifox 导入 |
+
+### check 专用
+
+| 参数 | 默认 | 说明 |
+|------|------|------|
 | `--format` | `text` | `text` / `markdown` / `json` |
 | `--fail-on` | `breaking` | `breaking` / `warning` / `none` |
 | `--no-color` | `false` | 关闭终端彩色输出 |
 
 **退出码**：`0` 未触发阈值；`1` 触发 `--fail-on`；`2` 参数或运行错误。
 
+## Apifox 与增量补丁
+
+```bash
+# 对比（从 Apifox 导出 OpenAPI）
+./docsync check --src ./src/main/java --apifox-project YOUR_PROJECT_ID
+
+# 生成增量补丁并预览导入（不写入）
+./docsync patch --src ./src/main/java --spec ./openapi.yaml --sync-apifox \
+  --apifox-project YOUR_PROJECT_ID --dry-run
+```
+
+## 增量 git diff
+
+```bash
+./docsync check --src ./src/main/java --spec ./openapi.yaml --git-diff origin/main
+./docsync check --src ./src/main/java --spec ./openapi.yaml --git-staged
+```
+
+## MCP 配置示例
+
+在 Cursor / Claude Desktop / Codex 的 MCP 配置中加入：
+
+```json
+{
+  "mcpServers": {
+    "docsync": {
+      "command": "docsync",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+或指定二进制绝对路径。工具：`check_api_drift`、`generate_openapi_patch`、`sync_to_apifox`（`dry_run` 默认为 `true`）。
+
 ## 架构
 
 ```text
-cmd/docsync          CLI (cobra)
+cmd/docsync          CLI (cobra) + mcp 子命令
 internal/parser      Java Spring Boot 静态解析 → IR
-internal/adapter     OpenAPI 3.0 → IR
-internal/diff        IR 对比引擎
+internal/adapter     OpenAPI / URL / Apifox → IR
+internal/diff        IR 对比引擎（含 CompareScoped）
+internal/patch       增量 OpenAPI 3.0.3 补丁
+internal/gitdiff     安全 git 变更文件枚举
+internal/mcp         stdio MCP Server
 internal/reporter    text / markdown / json 报告
 internal/ir          统一契约中间模型
 ```
 
 ## GitHub Action
 
-仓库内 `action/action.yml` 为 Composite Action，在 Workflow 中引用后可编译运行 `docsync check`，并将 Markdown 报告写入 Job Summary。
+仓库内 `action/action.yml` 支持 `spec-url`、`apifox-project`、`apifox-token`、`git-diff` 等可选输入，经 `env:` 传入 CLI。
 
 ## 许可
 

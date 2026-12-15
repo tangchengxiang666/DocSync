@@ -3,6 +3,7 @@ package springboot
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -205,9 +206,49 @@ public class Outer { private Profile profile; }`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_ = r.ScanDir(dir)
-	sch2 := r.JavaTypeToSchema(JavaType{Name: "Outer"}, "com.demo", map[string]string{"Profile": "com.other.Profile", "UserDTO": "com.other.UserDTO"}, nil, nil, 0)
-	if sch2.Properties["profile"] == nil || sch2.Properties["profile"].Type != "object" {
+	sch2 := r.JavaTypeToSchema(JavaType{Name: "Outer"}, "com.demo", nil, nil, nil, 0)
+	if sch2.Properties["profile"] == nil || sch2.Properties["profile"].Properties["bio"] == nil {
 		t.Fatalf("%+v", sch2)
+	}
+}
+
+func TestParseAnnotationNestedParens(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "X.java")
+	src := `package p;
+public class X {
+  @RequestMapping(path = prefix(suffix("a")))
+  public void m() {}
+}`
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	main, _, err := ParseFile(src, "p")
+	if err != nil || main == nil {
+		t.Fatalf("err=%v main=%v", err, main)
+	}
+	if len(main.Methods) == 0 || main.Methods[0].Anns[0].Args["path"] == "" {
+		t.Fatalf("%+v", main.Methods)
+	}
+}
+
+func TestParseAnnotationUnclosedAtEOF(t *testing.T) {
+	lex := NewLexer(`@Ann(v = foo(bar`)
+	toks := []Token{}
+	for {
+		t := lex.Next()
+		toks = append(toks, t)
+		if t.Kind == TokenEOF {
+			break
+		}
+	}
+	p := &astParser{toks: toks, pos: 0}
+	p.next() // @
+	p.next() // Ann
+	p.next() // (
+	val := p.parseAnnotationValue()
+	if val == "" || !strings.Contains(val, "foo") {
+		t.Fatalf("val=%q", val)
 	}
 }
 

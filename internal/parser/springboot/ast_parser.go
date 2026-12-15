@@ -579,14 +579,15 @@ func (p *astParser) parseAnnotationValue() string {
 	default:
 		var b strings.Builder
 		depth := 0
-		for p.peek().Kind != TokenComma && p.peek().Kind != TokenRParen && p.peek().Kind != TokenEOF {
-			if p.peek().Kind == TokenLParen {
+		for {
+			k := p.peek().Kind
+			if k == TokenEOF || (depth == 0 && (k == TokenComma || k == TokenRParen)) {
+				break
+			}
+			if k == TokenLParen {
 				depth++
 			}
-			if p.peek().Kind == TokenRParen {
-				if depth == 0 {
-					break
-				}
+			if k == TokenRParen {
 				depth--
 			}
 			b.WriteString(p.next().Lex)

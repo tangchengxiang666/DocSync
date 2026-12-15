@@ -6,6 +6,27 @@ import (
 	"github.com/docsync/docsync/internal/ir"
 )
 
+func TestCompareScopedSkipsUnscannedZombie(t *testing.T) {
+	code := &ir.Contract{Endpoints: []ir.Endpoint{
+		{Method: "POST", Path: "/a", RequestBody: &ir.Schema{Type: "string"}},
+	}}
+	doc := &ir.Contract{Endpoints: []ir.Endpoint{
+		{Method: "POST", Path: "/a", RequestBody: &ir.Schema{Type: "integer"}},
+		{Method: "DELETE", Path: "/zombie-only"},
+	}}
+	full := Compare(code, doc)
+	if full.ZombieCount != 1 {
+		t.Fatalf("full zombie=%d", full.ZombieCount)
+	}
+	scoped := CompareScoped(code, doc)
+	if scoped.ZombieCount != 0 {
+		t.Fatalf("scoped zombie=%d", scoped.ZombieCount)
+	}
+	if scoped.BreakingCount == 0 {
+		t.Fatalf("expected breaking drift %+v", scoped.Endpoints)
+	}
+}
+
 func TestCompareZombieAndMissing(t *testing.T) {
 	code := &ir.Contract{Endpoints: []ir.Endpoint{
 		{Method: "POST", Path: "/a"},

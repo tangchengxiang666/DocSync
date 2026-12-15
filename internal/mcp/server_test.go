@@ -1,0 +1,225 @@
+package mcp
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func demoPaths(t *testing.T) (src, spec string) {
+	t.Helper()
+	root, _ := os.Getwd()
+	root = filepath.Join(root, "..", "..")
+	return filepath.Join(root, "examples", "spring-boot-demo", "src", "main", "java"),
+		filepath.Join(root, "examples", "spring-boot-demo", "openapi.yaml")
+}
+
+func TestMCPE2E(t *testing.T) {
+	src, spec := demoPaths(t)
+	var stdin bytes.Buffer
+	writeReq := func(method string, id int, params any) {
+		b, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0", "id": id, "method": method, "params": params,
+		})
+		stdin.Write(b)
+		stdin.WriteByte('\n')
+	}
+	writeReq("initialize", 1, map[string]any{"protocolVersion": protocolVersion})
+	stdin.WriteString(`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n")
+	writeReq("tools/list", 2, map[string]any{})
+	writeReq("tools/call", 3, map[string]any{
+		"name": "check_api_drift",
+		"arguments": map[string]any{"src": src, "spec": spec},
+	})
+	writeReq("tools/call", 4, map[string]any{
+		"name": "generate_openapi_patch",
+		"arguments": map[string]any{"src": src, "spec": spec, "format": "json"},
+	})
+	var stdout bytes.Buffer
+	if err := NewServer().Serve(&stdin, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
+		var resp jsonRPCResponse
+		if err := json.Unmarshal([]byte(line), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.Error != nil {
+			t.Fatalf("rpc error: %+v line=%s", resp.Error, line)
+		}
+	}
+}
+
+func TestToolCallUnknown(t *testing.T) {
+	var stdin, stdout bytes.Buffer
+	b, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "nope", "arguments": map[string]any{}},
+	})
+	stdin.Write(append(b, '\n'))
+	if err := NewServer().Serve(&stdin, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout.String(), "isError") {
+		t.Fatalf("%s", stdout.String())
+	}
+}
+
+func TestNotificationNoResponse(t *testing.T) {
+	var stdin, stdout bytes.Buffer
+	stdin.WriteString(`{"jsonrpc":"2.0","method":"notifications/foo","params":{}}` + "\n")
+	if err := NewServer().Serve(&stdin, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("expected no stdout, got %q", stdout.String())
+	}
+}
+
+func TestGeneratePatchReturnsValidJSON(t *testing.T) {
+	src, spec := demoPaths(t)
+	var stdin, stdout bytes.Buffer
+	b, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{
+			"name": "generate_openapi_patch",
+			"arguments": map[string]any{"src": src, "spec": spec, "format": "json"},
+		},
+	})
+	stdin.Write(append(b, '\n'))
+	if err := NewServer().Serve(&stdin, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	var resp struct {
+		Result toolResult `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout.String())), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Result.Content) < 2 {
+		t.Fatal("expected summary and patch content blocks")
+	}
+	if !json.Valid([]byte(resp.Result.Content[1].Text)) {
+		t.Fatalf("invalid json patch: %s", resp.Result.Content[1].Text)
+	}
+}
+
+func TestCheckDriftJSONFormatNotToolError(t *testing.T) {
+	src, spec := demoPaths(t)
+	var stdin, stdout bytes.Buffer
+	b, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{
+			"name":      "check_api_drift",
+			"arguments": map[string]any{"src": src, "spec": spec, "format": "json"},
+		},
+	})
+	stdin.Write(append(b, '\n'))
+	if err := NewServer().Serve(&stdin, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	var resp struct {
+		Result toolResult `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout.String())), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Result.IsError {
+		t.Fatalf("isError=true with json format")
+	}
+	if !strings.Contains(resp.Result.Content[0].Text, "breakingCount") {
+		t.Fatalf("%s", resp.Result.Content[0].Text)
+	}
+}
+
+func TestSyncApifoxDefaultDryRunTrue(t *testing.T) {
+	var importHits int32
+	exportBody := `{"data":{"openapi":"3.0.3","paths":{"/social/report/page":{"post":{"responses":{"200":{"description":"ok"}}}}}}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "import-openapi") {
+			atomic.AddInt32(&importHits, 1)
+		}
+		if strings.Contains(r.URL.Path, "export-openapi") {
+			_, _ = io.WriteString(w, exportBody)
+		}
+	}))
+	defer srv.Close()
+
+	src, _ := demoPaths(t)
+	var stdin, stdout bytes.Buffer
+	b, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{
+			"name": "sync_to_apifox",
+			"arguments": map[string]any{
+				"src": src, "apifox_project_id": "p1", "apifox_token": "tok", "apifox_base_url": srv.URL,
+			},
+		},
+	})
+	stdin.Write(append(b, '\n'))
+	if err := NewServer().Serve(&stdin, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	if atomic.LoadInt32(&importHits) != 0 {
+		t.Fatalf("import hits=%d", importHits)
+	}
+}
+
+func TestSyncApifoxDryRunFalse(t *testing.T) {
+	var importHits int32
+	exportBody := `{"data":{"openapi":"3.0.3","paths":{"/social/report/page":{"post":{"responses":{"200":{"description":"ok"}}}}}}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "import-openapi") {
+			atomic.AddInt32(&importHits, 1)
+			_, _ = io.WriteString(w, `{"ok":true}`)
+			return
+		}
+		if strings.Contains(r.URL.Path, "export-openapi") {
+			_, _ = io.WriteString(w, exportBody)
+		}
+	}))
+	defer srv.Close()
+
+	src, _ := demoPaths(t)
+	dry := false
+	var stdin, stdout bytes.Buffer
+	b, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{
+			"name": "sync_to_apifox",
+			"arguments": map[string]any{
+				"src": src, "apifox_project_id": "p1", "apifox_token": "tok",
+				"apifox_base_url": srv.URL, "dry_run": dry,
+			},
+		},
+	})
+	stdin.Write(append(b, '\n'))
+	if err := NewServer().Serve(&stdin, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	if atomic.LoadInt32(&importHits) != 1 {
+		t.Fatalf("import hits=%d", importHits)
+	}
+}
+
+func TestReadLargeMessage(t *testing.T) {
+	var stdin, stdout bytes.Buffer
+	big := strings.Repeat("a", 70*1024)
+	line, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "ping", "params": map[string]any{"x": big},
+	})
+	stdin.Write(append(line, '\n'))
+	if err := NewServer().Serve(&stdin, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout.String(), `"result"`) {
+		t.Fatalf("%s", stdout.String())
+	}
+}

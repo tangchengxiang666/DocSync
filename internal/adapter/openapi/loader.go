@@ -52,18 +52,32 @@ func (l *Loader) Load() (*ir.Contract, error) {
 		return nil, fmt.Errorf("read spec: %w", err)
 	}
 	ext := strings.ToLower(filepath.Ext(l.path))
-	var doc map[string]any
 	switch ext {
 	case ".yaml", ".yml":
-		if err := yaml.Unmarshal(data, &doc); err != nil {
-			return nil, fmt.Errorf("parse yaml: %w", err)
-		}
+		return LoadBytes(data, false)
 	case ".json":
-		if err := json.Unmarshal(data, &doc); err != nil {
-			return nil, fmt.Errorf("parse json: %w", err)
-		}
+		return LoadBytes(data, true)
 	default:
 		return nil, fmt.Errorf("unsupported spec format %q", ext)
+	}
+}
+
+// LoadBytes parses OpenAPI JSON or YAML bytes into a Contract.
+func LoadBytes(data []byte, isJSON bool) (*ir.Contract, error) {
+	l := &Loader{}
+	var doc map[string]any
+	var err error
+	if isJSON {
+		err = json.Unmarshal(data, &doc)
+		if err != nil {
+			return nil, fmt.Errorf("parse json: %w", err)
+		}
+	} else {
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			if err2 := json.Unmarshal(data, &doc); err2 != nil {
+				return nil, fmt.Errorf("parse yaml/json: %w", err)
+			}
+		}
 	}
 	if doc == nil {
 		return nil, fmt.Errorf("empty OpenAPI document")

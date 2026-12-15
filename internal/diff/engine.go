@@ -13,7 +13,17 @@ type endpointKey struct {
 	tmpl   string
 }
 
+// CompareScoped is like Compare but skips ZOMBIE detection for doc-only endpoints
+// (incremental scans may omit controllers that still exist in the full codebase).
+func CompareScoped(code, doc *ir.Contract) *Report {
+	return compareInternal(code, doc, true)
+}
+
 func Compare(code, doc *ir.Contract) *Report {
+	return compareInternal(code, doc, false)
+}
+
+func compareInternal(code, doc *ir.Contract, scoped bool) *Report {
 	if code == nil {
 		code = &ir.Contract{}
 	}
@@ -57,6 +67,9 @@ func Compare(code, doc *ir.Contract) *Report {
 		ce := codeMap[k]
 		de := docMap[k]
 		if len(ce) == 0 && len(de) > 0 {
+			if scoped {
+				continue
+			}
 			for _, ep := range de {
 				checked++
 				drifts = append(drifts, EndpointDrift{
