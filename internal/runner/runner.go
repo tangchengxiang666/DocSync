@@ -21,6 +21,7 @@ type DocSource struct {
 	SpecURL           string
 	SpecHeaders       map[string]string
 	ApifoxProjectID   string
+	ApifoxModuleID    int
 	ApifoxToken       string
 	ApifoxBaseURL     string
 }
@@ -60,8 +61,9 @@ func LoadDoc(src DocSource) (*ir.Contract, error) {
 	}
 	return (&apifox.Client{
 		ProjectID: src.ApifoxProjectID,
-		Token:      src.ApifoxToken,
-		BaseURL:    src.ApifoxBaseURL,
+		ModuleID:  src.ApifoxModuleID,
+		Token:     src.ApifoxToken,
+		BaseURL:   src.ApifoxBaseURL,
 	}).Load()
 }
 

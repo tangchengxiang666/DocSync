@@ -173,6 +173,7 @@ func toolDefinitions() []map[string]any {
 			"endpoints":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			"target_folder_id":  map[string]any{"type": "integer"},
 			"dry_run":           map[string]any{"type": "boolean", "default": true},
+			"apifox_module_id":  map[string]any{"type": "integer"},
 			"lang":              map[string]any{"type": "string"},
 			"config":            map[string]any{"type": "string"},
 		},
@@ -189,6 +190,7 @@ type toolArgs struct {
 	Spec            string   `json:"spec"`
 	SpecURL         string   `json:"spec_url"`
 	ApifoxProjectID string   `json:"apifox_project_id"`
+	ApifoxModuleID  int      `json:"apifox_module_id"`
 	ApifoxToken     string   `json:"apifox_token"`
 	ApifoxBaseURL   string   `json:"apifox_base_url"`
 	GitDiffBase     string   `json:"git_diff_base"`
@@ -289,7 +291,7 @@ func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error)
 			return nil, err
 		}
 		doc, err := runner.LoadDoc(runner.DocSource{
-			ApifoxProjectID: args.ApifoxProjectID, ApifoxToken: args.ApifoxToken, ApifoxBaseURL: args.ApifoxBaseURL,
+			ApifoxProjectID: args.ApifoxProjectID, ApifoxModuleID: args.ApifoxModuleID, ApifoxToken: args.ApifoxToken, ApifoxBaseURL: args.ApifoxBaseURL,
 		})
 		if err != nil {
 			return nil, err
@@ -302,8 +304,9 @@ func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error)
 			return &toolResult{Content: []contentBlock{{Type: "text", Text: "No drifted endpoints to sync."}}, IsError: false}, nil
 		}
 		res, err := (&apifox.Client{
-			ProjectID: args.ApifoxProjectID, Token: args.ApifoxToken, BaseURL: args.ApifoxBaseURL,
+			ProjectID: args.ApifoxProjectID, ModuleID: args.ApifoxModuleID, Token: args.ApifoxToken, BaseURL: args.ApifoxBaseURL,
 		}).ImportOpenAPI(context.Background(), b, apifox.ImportOptions{
+			ModuleID:       args.ApifoxModuleID,
 			TargetFolderID: args.TargetFolderID,
 			DryRun:         dryRun,
 		})

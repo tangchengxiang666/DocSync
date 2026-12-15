@@ -90,6 +90,11 @@ var messages = map[Lang]map[string]string{
 		"tui.sync_ok":              "Successfully synced %d endpoints to Apifox!",
 		"tui.sync_err":             "Apifox sync failed: %v",
 		"tui.not_tty":              "docsync ui requires an interactive terminal (TTY). Use 'docsync check' in CI or pipes.",
+
+		// Progress bar
+		"progress.parse":           "Scanning source code...",
+		"progress.load":            "Loading OpenAPI / Apifox spec...",
+		"progress.diff":            "Comparing API contracts...",
 	},
 	LangZH: {
 		// Reporter summary
@@ -141,6 +146,11 @@ var messages = map[Lang]map[string]string{
 		"tui.sync_ok":              "已成功同步 %d 个端点到 Apifox！",
 		"tui.sync_err":             "Apifox 同步失败：%v",
 		"tui.not_tty":              "docsync ui 需要在交互式终端 (TTY) 中运行；CI 或管道请使用 'docsync check'。",
+
+		// Progress bar
+		"progress.parse":           "正在静态扫描源码...",
+		"progress.load":            "正在加载 OpenAPI / Apifox 文档...",
+		"progress.diff":            "正在对比接口契约漂移...",
 	},
 }
 
