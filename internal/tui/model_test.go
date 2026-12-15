@@ -91,3 +91,61 @@ func TestTUINavigationFilterSelectAndExport(t *testing.T) {
 		t.Fatalf("expected zh TUI view after pressing 'l'")
 	}
 }
+
+func TestTUIEditApifoxModuleFolderAndSyncProgress(t *testing.T) {
+	m := sampleModel(t)
+	m.opts.ApifoxProject = "5875719"
+
+	// Select all ('a'), press 's' to enter confirm, press 'm' to edit module & folder
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	m = next.(Model)
+	if !m.confirmSync {
+		t.Fatal("expected confirmSync modal")
+	}
+
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = next.(Model)
+	if m.editTargetStep != 1 {
+		t.Fatalf("expected editTargetStep=1, got %d", m.editTargetStep)
+	}
+	// Type module ID "101" + Enter
+	for _, r := range "101" {
+		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = next.(Model)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(Model)
+	if m.editTargetStep != 2 {
+		t.Fatalf("expected editTargetStep=2, got %d", m.editTargetStep)
+	}
+	// Type folder ID "202" + Enter -> returns to confirmSync with updated module/folder
+	for _, r := range "202" {
+		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = next.(Model)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(Model)
+	if m.opts.ApifoxModuleID != 101 || m.opts.ApifoxTargetFolder != 202 || !m.confirmSync {
+		t.Fatalf("expected module=101 folder=202 confirmSync=true, got mod=%d dir=%d confirm=%v",
+			m.opts.ApifoxModuleID, m.opts.ApifoxTargetFolder, m.confirmSync)
+	}
+
+	// Confirm sync ('y') -> enters syncing progress bar state
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	m = next.(Model)
+	if !m.syncing {
+		t.Fatal("expected syncing=true after pressing 'y'")
+	}
+	if !strings.Contains(m.View(), "Syncing 2 endpoints") {
+		t.Fatalf("expected sync progress bar in view, got:\n%s", m.View())
+	}
+
+	// Finish sync
+	next, _ = m.Update(syncResultMsg{count: 2})
+	m = next.(Model)
+	if m.syncing || !strings.Contains(m.statusMsg, "2") {
+		t.Fatalf("expected completed sync status, got syncing=%v msg=%q", m.syncing, m.statusMsg)
+	}
+}

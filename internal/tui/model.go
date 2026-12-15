@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,21 +47,33 @@ type syncResultMsg struct {
 	err   error
 }
 
+type syncTickMsg time.Time
+
+var tuiSpinFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
 // Model implements tea.Model for DocSync interactive drift explorer.
 type Model struct {
-	opts          Options
-	lang          i18n.Lang
-	width         int
-	height        int
-	cursor        int
-	filter        filterMode
-	searching     bool
-	searchQuery   string
-	showPatch     bool
-	confirmSync   bool
-	selected      map[string]bool
-	statusMsg     string
-	statusIsError bool
+	opts           Options
+	lang           i18n.Lang
+	width          int
+	height         int
+	cursor         int
+	filter         filterMode
+	searching      bool
+	searchQuery    string
+	showPatch      bool
+	confirmSync    bool
+	syncing        bool
+	syncCount      int
+	syncFrame      int
+	syncStarted    time.Time
+	editTargetStep int // 0=none, 1=moduleId, 2=folderId
+	editInput      string
+	pendingModule  int
+	resumeConfirm  bool
+	selected       map[string]bool
+	statusMsg      string
+	statusIsError  bool
 }
 
 // NewModel creates a new Bubble Tea model.
@@ -146,7 +159,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		return m, nil
 
+	case syncTickMsg:
+		if !m.syncing {
+			return m, nil
+		}
+		m.syncFrame++
+		return m, syncTickCmd()
+
 	case syncResultMsg:
+		m.syncing = false
 		if msg.err != nil {
 			m.statusMsg = i18n.T(m.lang, "tui.sync_err", msg.err)
 			m.statusIsError = true
@@ -159,13 +180,93 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		key := msg.String()
 
+		if m.syncing {
+			if key == "ctrl+c" {
+				return m, tea.Quit
+			}
+			return m, nil
+		}
+
+		// Edit Apifox module / folder ID inline modal
+		if m.editTargetStep > 0 {
+			switch key {
+			case "esc":
+				m.editTargetStep = 0
+				m.editInput = ""
+				if m.resumeConfirm {
+					m.resumeConfirm = false
+					m.confirmSync = true
+					m.statusMsg = m.formatConfirmSyncMsg(len(m.selectedKeys()))
+					m.statusIsError = false
+				}
+			case "backspace":
+				if len(m.editInput) > 0 {
+					r := []rune(m.editInput)
+					m.editInput = string(r[:len(r)-1])
+				}
+			case "enter":
+				raw := strings.TrimSpace(m.editInput)
+				val := 0
+				if raw != "" {
+					n, err := strconv.Atoi(raw)
+					if err != nil || n < 0 {
+						m.statusMsg = i18n.T(m.lang, "tui.invalid_number", raw)
+						m.statusIsError = true
+						return m, nil
+					}
+					val = n
+				}
+				if m.editTargetStep == 1 {
+					m.pendingModule = val
+					m.editTargetStep = 2
+					if m.opts.ApifoxTargetFolder > 0 {
+						m.editInput = strconv.Itoa(m.opts.ApifoxTargetFolder)
+					} else {
+						m.editInput = ""
+					}
+					m.statusMsg = ""
+					m.statusIsError = false
+				} else {
+					m.opts.ApifoxModuleID = m.pendingModule
+					m.opts.ApifoxTargetFolder = val
+					m.editTargetStep = 0
+					m.editInput = ""
+					if m.resumeConfirm {
+						m.resumeConfirm = false
+						m.confirmSync = true
+						m.statusMsg = m.formatConfirmSyncMsg(len(m.selectedKeys()))
+					} else {
+						m.statusMsg = i18n.T(m.lang, "tui.target_updated", m.opts.ApifoxModuleID, m.opts.ApifoxTargetFolder)
+					}
+					m.statusIsError = false
+				}
+			default:
+				for _, r := range msg.Runes {
+					if r >= '0' && r <= '9' {
+						m.editInput += string(r)
+					}
+				}
+			}
+			return m, nil
+		}
+
 		// Confirm Apifox sync modal
 		if m.confirmSync {
 			switch key {
 			case "y", "Y", "enter":
 				m.confirmSync = false
 				keys := m.selectedKeys()
-				return m, m.runApifoxSync(keys)
+				m.syncing = true
+				m.syncCount = len(keys)
+				m.syncFrame = 0
+				m.syncStarted = time.Now()
+				m.statusMsg = ""
+				m.statusIsError = false
+				return m, tea.Batch(m.runApifoxSync(keys), syncTickCmd())
+			case "m", "M":
+				m.confirmSync = false
+				m.resumeConfirm = true
+				m.beginEditTarget()
 			case "n", "N", "esc":
 				m.confirmSync = false
 				m.statusMsg = i18n.T(m.lang, "tui.sync_cancelled")
@@ -294,6 +395,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.statusMsg = i18n.T(m.lang, "tui.exported", sum.Count, m.opts.ExportPath)
 			m.statusIsError = false
+		case "m":
+			if m.opts.ApifoxProject == "" {
+				m.statusMsg = i18n.T(m.lang, "tui.apifox_not_configured")
+				m.statusIsError = true
+				return m, nil
+			}
+			m.resumeConfirm = false
+			m.beginEditTarget()
 		case "s":
 			if m.opts.ApifoxProject == "" {
 				m.statusMsg = i18n.T(m.lang, "tui.apifox_not_configured")
@@ -307,14 +416,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.confirmSync = true
-			targetDesc := m.opts.ApifoxProject
-			if m.opts.ApifoxModuleID > 0 {
-				targetDesc += fmt.Sprintf(" (module=%d)", m.opts.ApifoxModuleID)
-			}
-			if m.opts.ApifoxTargetFolder > 0 {
-				targetDesc += fmt.Sprintf(" (folder=%d)", m.opts.ApifoxTargetFolder)
-			}
-			m.statusMsg = i18n.T(m.lang, "tui.confirm_sync", len(keys), targetDesc)
+			m.statusMsg = m.formatConfirmSyncMsg(len(keys))
 			m.statusIsError = false
 		}
 	}
@@ -383,12 +485,17 @@ func (m Model) View() string {
 	if ver == "" {
 		ver = "dev"
 	}
-	headerLine := fmt.Sprintf("%s %s  %s  [%s]  [%s]",
+	apifoxTag := ""
+	if m.opts.ApifoxProject != "" {
+		apifoxTag = fmt.Sprintf("  [Apifox:%s mod:%d dir:%d]", m.opts.ApifoxProject, m.opts.ApifoxModuleID, m.opts.ApifoxTargetFolder)
+	}
+	headerLine := fmt.Sprintf("%s %s  %s  [%s]  [%s]%s",
 		titleStyle.Render(i18n.T(m.lang, "tui.title")),
 		dimStyle.Render(ver),
 		i18n.T(m.lang, "tui.stats", rep.CheckedEndpoints, rep.DriftedEndpoints, rep.BreakingCount, rep.WarningCount, rep.ZombieCount),
 		filterLabel,
 		strings.ToUpper(string(m.lang)),
+		dimStyle.Render(apifoxTag),
 	)
 
 	// Two-column pane sizes
@@ -510,7 +617,13 @@ func (m Model) View() string {
 
 	// Footer status + help
 	statusLine := ""
-	if m.statusMsg != "" {
+	if m.syncing {
+		statusLine = okStyle.Render(m.renderSyncProgress())
+	} else if m.editTargetStep == 1 {
+		statusLine = wnStyle.Render(i18n.T(m.lang, "tui.edit_module_prompt") + m.editInput + "█")
+	} else if m.editTargetStep == 2 {
+		statusLine = wnStyle.Render(i18n.T(m.lang, "tui.edit_folder_prompt") + m.editInput + "█")
+	} else if m.statusMsg != "" {
 		if m.statusIsError {
 			statusLine = brStyle.Render(m.statusMsg)
 		} else {
@@ -526,4 +639,48 @@ func (m Model) View() string {
 	}
 	out = append(out, helpLine)
 	return strings.Join(out, "\n")
+}
+
+func syncTickCmd() tea.Cmd {
+	return tea.Tick(80*time.Millisecond, func(t time.Time) tea.Msg {
+		return syncTickMsg(t)
+	})
+}
+
+func (m *Model) beginEditTarget() {
+	m.editTargetStep = 1
+	if m.opts.ApifoxModuleID > 0 {
+		m.editInput = strconv.Itoa(m.opts.ApifoxModuleID)
+	} else {
+		m.editInput = ""
+	}
+	m.statusMsg = ""
+	m.statusIsError = false
+}
+
+func (m Model) formatConfirmSyncMsg(count int) string {
+	targetDesc := m.opts.ApifoxProject
+	if m.opts.ApifoxModuleID > 0 {
+		targetDesc += fmt.Sprintf(" (module=%d)", m.opts.ApifoxModuleID)
+	}
+	if m.opts.ApifoxTargetFolder > 0 {
+		targetDesc += fmt.Sprintf(" (folder=%d)", m.opts.ApifoxTargetFolder)
+	}
+	return i18n.T(m.lang, "tui.confirm_sync", count, targetDesc)
+}
+
+func (m Model) renderSyncProgress() string {
+	spin := tuiSpinFrames[m.syncFrame%len(tuiSpinFrames)]
+	const width = 12
+	pos := m.syncFrame % width
+	var bar strings.Builder
+	for i := 0; i < width; i++ {
+		if i == pos || i == (pos+1)%width || i == (pos+2)%width {
+			bar.WriteRune('█')
+		} else {
+			bar.WriteRune('░')
+		}
+	}
+	elapsed := time.Since(m.syncStarted).Seconds()
+	return fmt.Sprintf("%s [%s] %s (%.1fs)", spin, bar.String(), i18n.T(m.lang, "tui.syncing", m.syncCount), elapsed)
 }
