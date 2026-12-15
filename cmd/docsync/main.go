@@ -9,6 +9,7 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/adapter/apifox"
 	"github.com/tangchengxiang666/DocSync/internal/config"
 	"github.com/tangchengxiang666/DocSync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/i18n"
 	"github.com/tangchengxiang666/DocSync/internal/mcp"
 	"github.com/tangchengxiang666/DocSync/internal/patch"
 	"github.com/tangchengxiang666/DocSync/internal/reporter"
@@ -30,7 +31,8 @@ func newRoot() *cobra.Command {
 		Short:   "API documentation vs code consistency checker",
 		Version: version,
 	}
-	root.AddCommand(newCheck(), newPatch(), newMCP(), newInit())
+	root.PersistentFlags().String("ui-lang", "", "output language: auto, zh, en (default: detect system language)")
+	root.AddCommand(newCheck(), newPatch(), newMCP(), newInit(), newUI())
 	return root
 }
 
@@ -142,6 +144,7 @@ func compareDocSource(src runner.DocSource) runner.DocSource {
 type checkOpts struct {
 	lang       string
 	configPath string
+	uiLang     string
 	rules      diff.FilterRules
 }
 
@@ -209,13 +212,17 @@ func runCheck(sf sourceFlags, co checkOpts, format, failOn string, noColor bool,
 	if err != nil {
 		return 2, fmt.Errorf("load spec: %w", err)
 	}
+	uiLang, err := i18n.Resolve(co.uiLang)
+	if err != nil {
+		return 2, err
+	}
 	report := runner.CompareWithRules(code, doc, scoped, co.rules)
 
 	switch format {
 	case "text":
-		reporter.WriteText(out, report, noColor)
+		reporter.WriteTextLocalized(out, report, noColor, uiLang)
 	case "markdown":
-		reporter.WriteMarkdown(out, report)
+		reporter.WriteMarkdownLocalized(out, report, uiLang)
 	case "json":
 		if err := reporter.WriteJSON(out, report); err != nil {
 			return 2, err
@@ -384,6 +391,7 @@ func mergeCheckOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang, fo
 		return checkOpts{}, format, failOn, err
 	}
 	co := checkOpts{lang: lang, rules: diff.FilterRules{}}
+	uiLangFlag, _ := cmd.Flags().GetString("ui-lang")
 	if cfg != nil {
 		co = applyConfigToFlags(cmd, sf, cfg, false)
 		if cmd.Flags().Changed("lang") {
@@ -395,8 +403,14 @@ func mergeCheckOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang, fo
 		if cfg.FailOn != "" && !cmd.Flags().Changed("fail-on") {
 			failOn = cfg.FailOn
 		}
+		if cfg.UILang != "" {
+			co.uiLang = cfg.UILang
+		}
 	} else if lang != "" {
 		co.lang = lang
+	}
+	if cmd.Flags().Changed("ui-lang") || uiLangFlag != "" {
+		co.uiLang = uiLangFlag
 	}
 	return co, format, failOn, nil
 }

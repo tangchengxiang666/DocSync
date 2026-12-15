@@ -29,7 +29,7 @@ func TestDemoDrift(t *testing.T) {
 	spec := filepath.Join(demo, "openapi.yaml")
 	src := filepath.Join(demo, "src", "main", "java")
 
-	cmd := exec.Command(bin, "check", "--src", src, "--spec", spec, "--format", "text", "--no-color")
+	cmd := exec.Command(bin, "check", "--src", src, "--spec", spec, "--format", "text", "--no-color", "--ui-lang", "en")
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()
 	if err != nil {

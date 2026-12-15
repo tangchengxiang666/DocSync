@@ -86,11 +86,14 @@ docsync check \
 ## 命令
 
 ```text
-docsync init   # 自动探测项目框架与文档，生成 .docsyncrc.yaml
+docsync init   # 自动探测项目框架与文档，生成 .docsyncrc.yaml 与初始 openapi.yaml
 docsync check  --src <目录> (--spec | --spec-url | --apifox-project) [选项]
 docsync patch  --src <目录> (--spec | --spec-url | --apifox-project) [选项]
+docsync ui     # 启动交互式终端界面 (TUI)：筛选/搜索漂移、预览补丁与一键同步 Apifox
 docsync mcp    # 启动 MCP Server（stdio）
 ```
+
+> **多语言输出**：所有命令均自动适配系统语言（中文 / 英文），也可通过全局参数 `--ui-lang zh|en` 或环境变量 `DOCSYNC_LANG=zh|en` 显式指定。
 
 ### check / patch 共用参数
 

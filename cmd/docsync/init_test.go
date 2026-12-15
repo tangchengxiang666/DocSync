@@ -152,7 +152,7 @@ public class UserController {
 	}
 
 	var out bytes.Buffer
-	if err := runInit(initOptions{workDir: dir}, &out); err != nil {
+	if err := runInit(initOptions{workDir: dir, uiLang: "en"}, &out); err != nil {
 		t.Fatalf("runInit: %v", err)
 	}
 	if !strings.Contains(out.String(), "Generated baseline OpenAPI spec") {
@@ -166,5 +166,14 @@ public class UserController {
 	}
 	if len(contract.Endpoints) != 1 || contract.Endpoints[0].Path != "/api/users/{id}" {
 		t.Fatalf("unexpected baseline endpoints: %+v", contract.Endpoints)
+	}
+
+	// Verify Chinese localized output explicitly
+	var zhOut bytes.Buffer
+	if err := runInit(initOptions{workDir: dir, force: true, uiLang: "zh"}, &zhOut); err != nil {
+		t.Fatalf("runInit zh: %v", err)
+	}
+	if !strings.Contains(zhOut.String(), "已生成配置文件") {
+		t.Fatalf("expected Chinese output, got: %s", zhOut.String())
 	}
 }

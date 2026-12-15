@@ -1,0 +1,164 @@
+package i18n
+
+import (
+	"fmt"
+	"os"
+	"strings"
+)
+
+// Lang represents a supported UI output language.
+type Lang string
+
+const (
+	LangZH Lang = "zh"
+	LangEN Lang = "en"
+)
+
+// Resolve determines the active output language.
+// Precedence: explicit flag/config > DOCSYNC_LANG env > OS system language > en.
+func Resolve(explicit string) (Lang, error) {
+	raw := strings.TrimSpace(explicit)
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("DOCSYNC_LANG"))
+	}
+	if raw == "" || strings.EqualFold(raw, "auto") {
+		return detectSystemLang(), nil
+	}
+	return Parse(raw)
+}
+
+// Parse normalizes an explicit language string.
+func Parse(raw string) (Lang, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "zh", "zh-cn", "zh_cn", "zh-tw", "zh_tw", "cn", "chinese":
+		return LangZH, nil
+	case "en", "en-us", "en_us", "en-gb", "english":
+		return LangEN, nil
+	default:
+		return "", fmt.Errorf("unknown ui-lang %q (supported: auto, zh, en)", raw)
+	}
+}
+
+var messages = map[Lang]map[string]string{
+	LangEN: {
+		// Reporter summary
+		"report.header":            "DocSync Report — Checked %d endpoints (%d drifted, %d breaking, %d warning, %d zombie)",
+		"report.no_drift":          "No API drift detected.",
+		"report.md_title":          "# DocSync Report",
+		"report.md_summary":        "Checked **%d** endpoints — **%d** drifted (**%d** breaking, **%d** warning, **%d** zombie)",
+		"report.md_col_severity":   "Severity",
+		"report.md_col_endpoint":   "Endpoint",
+		"report.md_col_path":       "Path",
+		"report.md_col_detail":     "Detail",
+		"report.type_changed":      "type changed (%s -> %s)",
+		"report.missing_in_doc":    "endpoint exists in code, missing in OpenAPI spec",
+		"report.missing_in_code":   "endpoint exists in doc, not found in code",
+		"report.missing_field_doc": "(missing in doc)",
+		"report.removed_from_code": "(removed from code)",
+		"report.path_param_name":   "path parameter renamed",
+
+		// CLI init
+		"init.created":             "Created %s (parser: %s, src: %s)",
+		"init.spec_baseline":       "Generated baseline OpenAPI spec %s (%d endpoints extracted from source code)",
+		"init.spec_template":       "Generated OpenAPI 3.0.3 template %s",
+		"init.next":                "Next: run 'docsync check' (or 'docsync ui' for interactive TUI)",
+
+		// CLI patch
+		"patch.no_drift_skip":      "No drifted endpoints found; skipping Apifox sync.",
+		"patch.apifox_dryrun":      "Apifox dry-run succeeded (%d endpoints in patch; no remote changes made)",
+		"patch.apifox_synced":      "Synced %d endpoints to Apifox successfully.",
+
+		// TUI
+		"tui.title":                "DocSync Interactive TUI",
+		"tui.stats":                "Checked %d  |  Drifted %d  |  BREAKING %d  |  WARNING %d  |  ZOMBIE %d",
+		"tui.filter_all":           "All",
+		"tui.filter_breaking":      "Breaking",
+		"tui.filter_warning":       "Warning",
+		"tui.filter_zombie":        "Zombie",
+		"tui.endpoints":            "Endpoints (%d) · Selected %d",
+		"tui.details":              "Drift Details",
+		"tui.patch_preview":        "OpenAPI 3.0.3 Patch Preview",
+		"tui.no_endpoints":         "No endpoints match the current filter.",
+		"tui.no_selection_patch":   "Press Space to select endpoints (or 'a' to select all syncable endpoints) to preview patch.",
+		"tui.search_prompt":        "Search path: ",
+		"tui.help_bar":             "↑/↓ move · 0/1/2/3 filter · / search · space/a select · p patch · w export · s sync · l EN/中文 · q quit",
+		"tui.exported":             "Exported patch (%d endpoints) to %s",
+		"tui.nothing_selected":     "Select at least one non-zombie endpoint first (press Space or 'a').",
+		"tui.apifox_not_configured": "Apifox sync requires --apifox-project (or apifox_project in .docsyncrc.yaml).",
+		"tui.confirm_sync":         "Sync %d selected endpoints to Apifox project %s? Press [y] to confirm or [n] to cancel.",
+		"tui.sync_cancelled":       "Apifox sync cancelled.",
+		"tui.sync_ok":              "Successfully synced %d endpoints to Apifox!",
+		"tui.sync_err":             "Apifox sync failed: %v",
+		"tui.not_tty":              "docsync ui requires an interactive terminal (TTY). Use 'docsync check' in CI or pipes.",
+	},
+	LangZH: {
+		// Reporter summary
+		"report.header":            "DocSync 漂移报告 — 共检测 %d 个端点（%d 处漂移，%d 破坏性，%d 警告，%d 僵尸接口）",
+		"report.no_drift":          "未检测到 API 漂移，代码与文档完全一致。",
+		"report.md_title":          "# DocSync 漂移报告",
+		"report.md_summary":        "共检测 **%d** 个端点 — **%d** 处漂移（**%d** 破坏性，**%d** 警告，**%d** 僵尸接口）",
+		"report.md_col_severity":   "级别",
+		"report.md_col_endpoint":   "端点",
+		"report.md_col_path":       "字段路径",
+		"report.md_col_detail":     "变更详情",
+		"report.type_changed":      "类型变更 (%s -> %s)",
+		"report.missing_in_doc":    "代码中新增接口，OpenAPI 文档缺失",
+		"report.missing_in_code":   "僵尸接口：文档中存在但代码中未找到",
+		"report.missing_field_doc": "（文档缺失）",
+		"report.removed_from_code": "（代码已删除）",
+		"report.path_param_name":   "路径参数名不一致",
+
+		// CLI init
+		"init.created":             "已生成配置文件 %s（解析器：%s，源码目录：%s）",
+		"init.spec_baseline":       "已从当前源码静态提取生成初始 OpenAPI 基线文档 %s（共 %d 个接口）",
+		"init.spec_template":       "已生成带中文注释的 OpenAPI 3.0.3 示例模板 %s",
+		"init.next":                "下一步：运行 'docsync check' 检测漂移，或运行 'docsync ui' 进入交互式 TUI 界面",
+
+		// CLI patch
+		"patch.no_drift_skip":      "未检测到漂移端点，已跳过 Apifox 同步。",
+		"patch.apifox_dryrun":      "Apifox 预览模式完成（补丁包含 %d 个端点，未执行远端写入）",
+		"patch.apifox_synced":      "已安全同步 %d 个变动端点到 Apifox。",
+
+		// TUI
+		"tui.title":                "DocSync 交互式终端 (TUI)",
+		"tui.stats":                "已检测 %d  |  漂移 %d  |  破坏性 %d  |  警告 %d  |  僵尸 %d",
+		"tui.filter_all":           "全部",
+		"tui.filter_breaking":      "破坏性",
+		"tui.filter_warning":       "警告",
+		"tui.filter_zombie":        "僵尸",
+		"tui.endpoints":            "端点列表 (%d) · 已勾选 %d",
+		"tui.details":              "字段漂移详情",
+		"tui.patch_preview":        "OpenAPI 3.0.3 增量补丁预览",
+		"tui.no_endpoints":         "当前筛选条件下没有匹配的端点。",
+		"tui.no_selection_patch":   "按空格键勾选端点（或按 'a' 全选可同步端点）即可实时预览增量补丁。",
+		"tui.search_prompt":        "搜索路径：",
+		"tui.help_bar":             "↑/↓ 移动 · 0/1/2/3 筛选 · / 搜索 · 空格/a 勾选 · p 补丁预览 · w 导出 · s 同步Apifox · l 切中英文 · q 退出",
+		"tui.exported":             "已导出增量补丁（%d 个端点）至 %s",
+		"tui.nothing_selected":     "请先勾选至少一个非僵尸端点（按空格键或 'a' 全选）。",
+		"tui.apifox_not_configured": "同步 Apifox 需配置 --apifox-project（或在 .docsyncrc.yaml 中填写 apifox_project）。",
+		"tui.confirm_sync":         "确认将已勾选的 %d 个端点安全增量同步到 Apifox 项目 %s？按 [y] 确认，[n] 取消。",
+		"tui.sync_cancelled":       "已取消 Apifox 同步。",
+		"tui.sync_ok":              "已成功同步 %d 个端点到 Apifox！",
+		"tui.sync_err":             "Apifox 同步失败：%v",
+		"tui.not_tty":              "docsync ui 需要在交互式终端 (TTY) 中运行；CI 或管道请使用 'docsync check'。",
+	},
+}
+
+// T formats a localized message by key.
+func T(lang Lang, key string, args ...any) string {
+	table, ok := messages[lang]
+	if !ok {
+		table = messages[LangEN]
+	}
+	tpl, ok := table[key]
+	if !ok {
+		tpl = messages[LangEN][key]
+		if tpl == "" {
+			return key
+		}
+	}
+	if len(args) == 0 {
+		return tpl
+	}
+	return fmt.Sprintf(tpl, args...)
+}

@@ -2,6 +2,13 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.4.0] - 2026-12-15
+
+### Added
+- **Interactive Terminal UI (`docsync ui`)**: pure Go Bubble Tea + Lip Gloss TUI with split-pane endpoint explorer, `0/1/2/3` severity filtering, `/` path search, `Space`/`a` endpoint selection, `p` live OpenAPI 3.0.3 patch preview, `w` JSON export, `s` confirmed Apifox incremental sync, and `l` live EN/中文 toggle
+- **Auto OS Locale Detection & `--ui-lang`**: pure Go zero-CGO language detection (Windows `GetUserDefaultUILanguage` + POSIX `LC_ALL`/`LANG`) with global `--ui-lang zh|en|auto`, `DOCSYNC_LANG`, and `.docsyncrc.yaml` `ui_lang` override
+- **Enhanced `docsync init`**: full Chinese comments for `.docsyncrc.yaml`, plus automatic generation of baseline `openapi.yaml` from source code (or a commented OpenAPI 3.0.3 template when no local spec exists)
+
 ## [v0.3.1] - 2026-12-15
 
 ### Added
