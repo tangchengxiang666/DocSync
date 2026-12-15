@@ -8,11 +8,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"github.com/tangchengxiang666/DocSync/internal/diff"
 	"github.com/tangchengxiang666/DocSync/internal/i18n"
-	"github.com/tangchengxiang666/DocSync/internal/ir"
 	"github.com/tangchengxiang666/DocSync/internal/parser"
-	"github.com/tangchengxiang666/DocSync/internal/patch"
 )
 
 type initOptions struct {
@@ -148,40 +145,13 @@ func runInit(opts initOptions, out io.Writer) error {
 		}
 	}
 
-	// Resolve spec source; when using local spec and none exists, generate an OpenAPI 3.0.3 template (or baseline from code)
+	// Resolve spec source (detect existing local OpenAPI file if none specified; never auto-create openapi.yaml)
 	specVal := strings.TrimSpace(opts.spec)
 	specURLVal := strings.TrimSpace(opts.specURL)
 	apifoxVal := strings.TrimSpace(opts.apifoxProject)
-	createdSpec := ""
-	createdFromCode := 0
 	if docCount == 0 {
 		if found := detectSpecFile(workDir); found != "" {
 			specVal = found
-		} else {
-			specVal = "./openapi.yaml"
-		}
-	}
-	if specURLVal == "" && apifoxVal == "" && specVal != "" {
-		specFullPath := specVal
-		if !filepath.IsAbs(specFullPath) {
-			specFullPath = filepath.Join(workDir, filepath.FromSlash(specFullPath))
-		}
-		if _, err := os.Stat(specFullPath); os.IsNotExist(err) {
-			probeSrc := srcVal
-			if !filepath.IsAbs(probeSrc) {
-				probeSrc = filepath.Join(workDir, filepath.FromSlash(probeSrc))
-			}
-			specContent, epCount := buildInitialSpec(workDir, probeSrc, resolvedLang)
-			if sdir := filepath.Dir(specFullPath); sdir != "" && sdir != "." {
-				if err := os.MkdirAll(sdir, 0o755); err != nil {
-					return fmt.Errorf("create spec directory: %w", err)
-				}
-			}
-			if err := os.WriteFile(specFullPath, []byte(specContent), 0o644); err != nil {
-				return fmt.Errorf("write spec template: %w", err)
-			}
-			createdSpec = specVal
-			createdFromCode = epCount
 		}
 	}
 
@@ -200,13 +170,6 @@ func runInit(opts initOptions, out io.Writer) error {
 		displayPath = ".docsyncrc.yaml"
 	}
 	_, _ = fmt.Fprintln(out, i18n.T(uiLang, "init.created", displayPath, resolvedLang, srcVal))
-	if createdSpec != "" {
-		if createdFromCode > 0 {
-			_, _ = fmt.Fprintln(out, i18n.T(uiLang, "init.spec_baseline", createdSpec, createdFromCode))
-		} else {
-			_, _ = fmt.Fprintln(out, i18n.T(uiLang, "init.spec_template", createdSpec))
-		}
-	}
 	_, _ = fmt.Fprintln(out, i18n.T(uiLang, "init.next"))
 	return nil
 }
@@ -336,73 +299,4 @@ func yamlQuoteIfNeeded(s string) string {
 		return fmt.Sprintf("%q", s)
 	}
 	return s
-}
-
-// buildInitialSpec generates an initial OpenAPI 3.0.3 YAML document.
-// If source code under srcDir yields endpoints, it generates a baseline spec from code;
-// otherwise it returns a well-commented OpenAPI 3.0.3 starter template.
-func buildInitialSpec(workDir, srcDir, lang string) (string, int) {
-	title := filepath.Base(workDir)
-	if title == "" || title == "." || title == string(filepath.Separator) {
-		title = "DocSync Project"
-	}
-	if info, err := os.Stat(srcDir); err == nil && info.IsDir() {
-		if p, _, err := parser.Resolve(lang, srcDir); err == nil {
-			if code, err := p.Parse(srcDir); err == nil && code != nil && len(code.Endpoints) > 0 {
-				rep := diff.Compare(code, &ir.Contract{})
-				if raw, sum, err := patch.Generate(code, rep, patch.Options{
-					Format:  "yaml",
-					Title:   title + " API",
-					Version: "1.0.0",
-				}); err == nil && sum != nil && sum.Count > 0 {
-					header := "# =============================================================================\n" +
-						"# 由 `docsync init` 根据当前源码静态扫描自动生成的初始 OpenAPI 3.0.3 基线文档\n" +
-						"# 共提取 " + fmt.Sprintf("%d", sum.Count) + " 个接口，后续改代码后可直接运行 `docsync check` 检测漂移\n" +
-						"# =============================================================================\n\n"
-					return header + string(raw), sum.Count
-				}
-			}
-		}
-	}
-	return renderOpenAPITemplate(title + " API"), 0
-}
-
-func renderOpenAPITemplate(title string) string {
-	return fmt.Sprintf(`# =============================================================================
-# OpenAPI 3.0.3 文档模板（由 docsync init 自动生成）
-# 说明：本地未检测到现有 OpenAPI / Swagger 文件，已生成标准示例模板供参考。
-# 请按你的实际接口修改 paths，或在 .docsyncrc.yaml 中切换为 spec_url / apifox_project。
-# =============================================================================
-
-openapi: 3.0.3
-info:
-  title: %s
-  version: 1.0.0
-  description: API specification managed with DocSync
-
-paths:
-  # 示例接口：可按实际路由与请求/响应结构替换或删除
-  /api/v1/example/{id}:
-    get:
-      summary: 示例查询接口
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: 资源 ID
-          schema:
-            type: string
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  code:
-                    type: integer
-                  message:
-                    type: string
-`, title)
 }

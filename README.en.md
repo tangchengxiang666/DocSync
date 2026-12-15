@@ -87,7 +87,7 @@ The demo project intentionally includes 1 Breaking change, 1 Warning, 1 Zombie e
 ## CLI Reference
 
 ```text
-docsync init   # Auto-detect framework & spec to generate .docsyncrc.yaml & baseline openapi.yaml
+docsync init   # Auto-detect framework & existing spec to generate .docsyncrc.yaml only
 docsync check  --src <dir> (--spec | --spec-url | --apifox-project) [flags]
 docsync patch  --src <dir> (--spec | --spec-url | --apifox-project) [flags]
 docsync ui     # Launch interactive terminal UI (TUI) to filter drifts, preview patches & sync Apifox
