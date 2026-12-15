@@ -1,0 +1,7 @@
+# Build artifacts
+docsync
+docsync.exe
+dist/
+
+# Private website source (deployed separately)
+website/
