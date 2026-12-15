@@ -1,9 +1,9 @@
 name: DocSync Check
-description: Compare Spring Boot code against OpenAPI specification
+description: Compare multi-language API code against OpenAPI specification
 inputs:
   src:
     description: Source directory
-    required: true
+    required: false
   spec:
     description: OpenAPI spec path
     required: false
@@ -22,11 +22,17 @@ inputs:
   format:
     description: Report format (text, markdown, json)
     required: false
-    default: markdown
+    default: ""
   fail-on:
     description: Fail threshold (breaking, warning, none)
     required: false
-    default: breaking
+    default: ""
+  lang:
+    description: Parser language (auto, spring-boot, gin, fastapi, nestjs)
+    required: false
+  config:
+    description: Path to .docsyncrc.yaml
+    required: false
 runs:
   using: composite
   steps:
@@ -49,10 +55,19 @@ runs:
         INPUT_GIT_DIFF: ${{ inputs.git-diff }}
         INPUT_FORMAT: ${{ inputs.format }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_LANG: ${{ inputs.lang }}
+        INPUT_CONFIG: ${{ inputs.config }}
         REPORT_PATH: ${{ runner.temp }}/docsync-report.md
       run: |
         set +e
-        ARGS=(check --src "$INPUT_SRC" --format "$INPUT_FORMAT" --fail-on "$INPUT_FAIL_ON" --no-color)
+        FMT="$INPUT_FORMAT"
+        if [ -z "$FMT" ] && [ -z "$INPUT_CONFIG" ] && [ ! -f .docsyncrc.yaml ] && [ ! -f .docsyncrc.yml ]; then FMT=markdown; fi
+        ARGS=(check --no-color)
+        if [ -n "$INPUT_SRC" ]; then ARGS+=(--src "$INPUT_SRC"); fi
+        if [ -n "$FMT" ]; then ARGS+=(--format "$FMT"); fi
+        if [ -n "$INPUT_FAIL_ON" ]; then ARGS+=(--fail-on "$INPUT_FAIL_ON"); fi
+        if [ -n "$INPUT_LANG" ]; then ARGS+=(--lang "$INPUT_LANG"); fi
+        if [ -n "$INPUT_CONFIG" ]; then ARGS+=(--config "$INPUT_CONFIG"); fi
         if [ -n "$INPUT_SPEC" ]; then ARGS+=(--spec "$INPUT_SPEC"); fi
         if [ -n "$INPUT_SPEC_URL" ]; then ARGS+=(--spec-url "$INPUT_SPEC_URL"); fi
         if [ -n "$INPUT_APIFOX_PROJECT" ]; then ARGS+=(--apifox-project "$INPUT_APIFOX_PROJECT"); fi

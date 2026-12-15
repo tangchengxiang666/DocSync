@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/docsync/docsync/internal/config"
+	"github.com/spf13/cobra"
 )
 
 func demoPaths(t *testing.T) (src, spec string) {
@@ -25,25 +28,25 @@ func demoPaths(t *testing.T) (src, spec string) {
 
 func TestRunCheckDemoExitCodes(t *testing.T) {
 	src, spec := demoPaths(t)
-	code, err := runCheck(sourceFlags{src: src, spec: spec}, "text", "breaking", true, ioDiscard{})
+	code, err := runCheck(sourceFlags{src: src, spec: spec}, checkOpts{}, "text", "breaking", true, ioDiscard{})
 	if err != nil || code != 1 {
 		t.Fatalf("code=%d err=%v", code, err)
 	}
-	code, err = runCheck(sourceFlags{src: src, spec: spec}, "json", "none", true, ioDiscard{})
+	code, err = runCheck(sourceFlags{src: src, spec: spec}, checkOpts{}, "json", "none", true, ioDiscard{})
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v", code, err)
 	}
 }
 
 func TestInvalidFailOn(t *testing.T) {
-	code, err := runCheck(sourceFlags{src: "x", spec: "y"}, "text", "bogus", true, ioDiscard{})
+	code, err := runCheck(sourceFlags{src: "x", spec: "y"}, checkOpts{}, "text", "bogus", true, ioDiscard{})
 	if err == nil || code != 2 {
 		t.Fatalf("code=%d err=%v", code, err)
 	}
 }
 
 func TestInvalidFormat(t *testing.T) {
-	code, err := runCheck(sourceFlags{src: "x", spec: "y"}, "xml", "none", true, ioDiscard{})
+	code, err := runCheck(sourceFlags{src: "x", spec: "y"}, checkOpts{}, "xml", "none", true, ioDiscard{})
 	if err == nil || code != 2 {
 		t.Fatalf("code=%d err=%v", code, err)
 	}
@@ -51,14 +54,14 @@ func TestInvalidFormat(t *testing.T) {
 
 func TestMissingRequiredFlags(t *testing.T) {
 	var buf bytes.Buffer
-	code, err := runCheck(sourceFlags{}, "text", "none", true, &buf)
+	code, err := runCheck(sourceFlags{}, checkOpts{}, "text", "none", true, &buf)
 	if err == nil || code != 2 {
 		t.Fatalf("code=%d err=%v", code, err)
 	}
 }
 
 func TestDocSourceMutualExclusion(t *testing.T) {
-	_, err := runCheck(sourceFlags{src: "s", spec: "a", specURL: "b"}, "text", "none", true, ioDiscard{})
+	_, err := runCheck(sourceFlags{src: "s", spec: "a", specURL: "b"}, checkOpts{}, "text", "none", true, ioDiscard{})
 	if err == nil {
 		t.Fatal("expected mutual exclusion error")
 	}
@@ -67,7 +70,7 @@ func TestDocSourceMutualExclusion(t *testing.T) {
 func TestPatchOutput(t *testing.T) {
 	src, spec := demoPaths(t)
 	var buf bytes.Buffer
-	err := runPatch(sourceFlags{src: src, spec: spec}, "", "json", nil, false, 0, false, &buf, ioDiscard{})
+	err := runPatch(sourceFlags{src: src, spec: spec}, checkOpts{}, "", "json", nil, false, 0, false, &buf, ioDiscard{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +88,7 @@ func TestPatchOutput(t *testing.T) {
 }
 
 func TestGitDiffAndStagedExclusive(t *testing.T) {
-	_, err := runCheck(sourceFlags{src: "s", spec: "x", gitDiff: "main", gitStaged: true}, "text", "none", true, ioDiscard{})
+	_, err := runCheck(sourceFlags{src: "s", spec: "x", gitDiff: "main", gitStaged: true}, checkOpts{}, "text", "none", true, ioDiscard{})
 	if err == nil {
 		t.Fatal("expected mutual exclusion")
 	}
@@ -97,7 +100,7 @@ func TestPatchSyncApifoxWithSpec(t *testing.T) {
 	var out, errOut bytes.Buffer
 	err := runPatch(sourceFlags{
 		src: src, spec: spec, apifoxProject: "12345",
-	}, "", "json", nil, true, 0, true, &out, &errOut)
+	}, checkOpts{}, "", "json", nil, true, 0, true, &out, &errOut)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +123,7 @@ func TestCheckSpecURL(t *testing.T) {
 	defer srv.Close()
 
 	var buf bytes.Buffer
-	code, err := runCheck(sourceFlags{src: src, specURL: srv.URL}, "json", "none", true, &buf)
+	code, err := runCheck(sourceFlags{src: src, specURL: srv.URL}, checkOpts{}, "json", "none", true, &buf)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v out=%s", code, err, buf.String())
 	}
@@ -132,3 +135,85 @@ func TestCheckSpecURL(t *testing.T) {
 type ioDiscard struct{}
 
 func (ioDiscard) Write(p []byte) (int, error) { return len(p), nil }
+
+func TestCheckFromDocsyncrcOnly(t *testing.T) {
+	src, spec := demoPaths(t)
+	dir := t.TempDir()
+	cfg := "src: " + yamlQuote(src) + "\nspec: " + yamlQuote(spec) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, ".docsyncrc.yaml"), []byte(cfg), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newCheck()
+	var sf sourceFlags
+	co, _, _, err := mergeCheckOptions(cmd, &sf, filepath.Join(dir, ".docsyncrc.yaml"), "", "json", "none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := runCheck(sf, co, "json", "none", true, ioDiscard{})
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+}
+
+func TestCLIPatchesSpecOverConfig(t *testing.T) {
+	src, spec := demoPaths(t)
+	dir := t.TempDir()
+	cfg := "src: " + yamlQuote(src) + "\nspec: " + yamlQuote(spec) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, ".docsyncrc.yaml"), []byte(cfg), 0644); err != nil {
+		t.Fatal(err)
+	}
+	specPath := filepath.Join(filepath.Dir(src), "..", "..", "openapi.yaml")
+	data, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/yaml")
+		_, _ = w.Write(data)
+	}))
+	defer srv.Close()
+
+	cmd := newCheck()
+	var sf sourceFlags
+	if _, _, _, err := mergeCheckOptions(cmd, &sf, filepath.Join(dir, ".docsyncrc.yaml"), "", "json", "none"); err != nil {
+		t.Fatal(err)
+	}
+	if sf.spec == "" {
+		t.Fatal("expected config spec")
+	}
+	sf.spec = ""
+	sf.specURL = srv.URL
+	if _, err := sf.docSourceForCompare(false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPatchSpecWithApifoxInConfigNoMutex(t *testing.T) {
+	src, spec := demoPaths(t)
+	dir := t.TempDir()
+	cfg := "src: " + yamlQuote(src) + "\napifox_project: \"12345\"\n"
+	if err := os.WriteFile(filepath.Join(dir, ".docsyncrc.yaml"), []byte(cfg), 0644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.Load(filepath.Join(dir, ".docsyncrc.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := &cobra.Command{}
+	cmd.Flags().String("spec", "", "")
+	if err := cmd.Flags().Parse([]string{"--spec", spec}); err != nil {
+		t.Fatal(err)
+	}
+	sf := sourceFlags{src: src, spec: spec}
+	applyConfigToFlags(cmd, &sf, loaded, false)
+	if sf.apifoxProject != "" {
+		t.Fatalf("apifox should not apply when --spec is explicit: %+v", sf)
+	}
+	if _, err := sf.docSourceForCompare(false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func yamlQuote(p string) string {
+	return "\"" + strings.ReplaceAll(filepath.ToSlash(p), "\\", "/") + "\""
+}

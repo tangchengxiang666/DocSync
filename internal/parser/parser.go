@@ -6,3 +6,9 @@ import "github.com/docsync/docsync/internal/ir"
 type CodeParser interface {
 	Parse(srcDir string) (*ir.Contract, error)
 }
+
+// IncrementalParser supports git-diff scoped parsing.
+type IncrementalParser interface {
+	CodeParser
+	ParseChanged(srcDir string, changedFiles []string) (*ir.Contract, error)
+}

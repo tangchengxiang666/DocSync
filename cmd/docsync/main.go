@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/docsync/docsync/internal/adapter/apifox"
+	"github.com/docsync/docsync/internal/config"
 	"github.com/docsync/docsync/internal/diff"
 	"github.com/docsync/docsync/internal/mcp"
 	"github.com/docsync/docsync/internal/patch"
@@ -43,7 +44,7 @@ type sourceFlags struct {
 }
 
 func (s *sourceFlags) bind(cmd *cobra.Command) {
-	cmd.Flags().StringVar(&s.src, "src", "", "source directory (required)")
+	cmd.Flags().StringVar(&s.src, "src", "", "source directory")
 	cmd.Flags().StringVar(&s.spec, "spec", "", "OpenAPI 3.0 spec file")
 	cmd.Flags().StringVar(&s.specURL, "spec-url", "", "OpenAPI 3.0 spec URL")
 	cmd.Flags().StringArrayVar(&s.specHeaders, "spec-header", nil, "HTTP header for spec-url (Key:Value), repeatable")
@@ -67,7 +68,7 @@ func (s *sourceFlags) headers() (map[string]string, error) {
 
 func (s *sourceFlags) docSourceForCompare(patchSync bool) (runner.DocSource, error) {
 	if s.src == "" {
-		return runner.DocSource{}, fmt.Errorf("--src is required")
+		return runner.DocSource{}, fmt.Errorf("src is required (flag --src or .docsyncrc.yaml)")
 	}
 	if err := s.validateGit(); err != nil {
 		return runner.DocSource{}, err
@@ -135,16 +136,27 @@ func compareDocSource(src runner.DocSource) runner.DocSource {
 	}
 }
 
+type checkOpts struct {
+	lang       string
+	configPath string
+	rules      diff.FilterRules
+}
+
 func newCheck() *cobra.Command {
 	var sf sourceFlags
 	var format, failOn string
 	var noColor bool
+	var lang, configPath string
 	cmd := &cobra.Command{
 		Use:          "check",
 		Short:        "Compare source code against OpenAPI spec",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			exitCode, err := runCheck(sf, format, failOn, noColor, os.Stdout)
+			co, format, failOn, err := mergeCheckOptions(cmd, &sf, configPath, lang, format, failOn)
+			if err != nil {
+				return err
+			}
+			exitCode, err := runCheck(sf, co, format, failOn, noColor, os.Stdout)
 			if err != nil {
 				return err
 			}
@@ -158,10 +170,12 @@ func newCheck() *cobra.Command {
 	cmd.Flags().StringVar(&format, "format", "text", "output format: text, markdown, json")
 	cmd.Flags().StringVar(&failOn, "fail-on", "breaking", "fail threshold: breaking, warning, none")
 	cmd.Flags().BoolVar(&noColor, "no-color", false, "disable ANSI colors")
+	cmd.Flags().StringVar(&lang, "lang", "", "parser language (auto, spring-boot, gin, fastapi, nestjs)")
+	cmd.Flags().StringVar(&configPath, "config", "", "path to .docsyncrc.yaml (default: discover upward)")
 	return cmd
 }
 
-func runCheck(sf sourceFlags, format, failOn string, noColor bool, out io.Writer) (int, error) {
+func runCheck(sf sourceFlags, co checkOpts, format, failOn string, noColor bool, out io.Writer) (int, error) {
 	docFlags, err := sf.docSourceForCompare(false)
 	if err != nil {
 		return 2, err
@@ -178,8 +192,12 @@ func runCheck(sf sourceFlags, format, failOn string, noColor bool, out io.Writer
 		return 2, fmt.Errorf("unknown fail-on %q", failOn)
 	}
 
+	lang := co.lang
+	if lang == "" {
+		lang = "auto"
+	}
 	code, scoped, err := runner.ParseCode(runner.ScanOptions{
-		Src: sf.src, GitDiffBase: sf.gitDiff, GitStaged: sf.gitStaged,
+		Src: sf.src, Lang: lang, GitDiffBase: sf.gitDiff, GitStaged: sf.gitStaged,
 	})
 	if err != nil {
 		return 2, fmt.Errorf("parse source: %w", err)
@@ -188,7 +206,7 @@ func runCheck(sf sourceFlags, format, failOn string, noColor bool, out io.Writer
 	if err != nil {
 		return 2, fmt.Errorf("load spec: %w", err)
 	}
-	report := runner.Compare(code, doc, scoped)
+	report := runner.CompareWithRules(code, doc, scoped, co.rules)
 
 	switch format {
 	case "text":
@@ -214,15 +232,22 @@ func newPatch() *cobra.Command {
 	var syncApifox bool
 	var targetFolder int
 	var dryRun bool
+	var lang, configPath string
 	cmd := &cobra.Command{
 		Use:          "patch",
 		Short:        "Generate incremental OpenAPI patch for drifted endpoints",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runPatch(sf, output, format, endpoints, syncApifox, targetFolder, dryRun, os.Stdout, os.Stderr)
+			co, err := mergePatchOptions(cmd, &sf, configPath, lang, syncApifox)
+			if err != nil {
+				return err
+			}
+			return runPatch(sf, co, output, format, endpoints, syncApifox, targetFolder, dryRun, os.Stdout, os.Stderr)
 		},
 	}
 	sf.bind(cmd)
+	cmd.Flags().StringVar(&lang, "lang", "", "parser language (auto, spring-boot, gin, fastapi, nestjs)")
+	cmd.Flags().StringVar(&configPath, "config", "", "path to .docsyncrc.yaml (default: discover upward)")
 	cmd.Flags().StringVar(&output, "output", "", "write patch to file (default stdout)")
 	cmd.Flags().StringVar(&format, "format", "json", "patch format: json or yaml")
 	cmd.Flags().StringArrayVar(&endpoints, "endpoints", nil, "filter endpoints (e.g. POST /api/foo)")
@@ -232,14 +257,18 @@ func newPatch() *cobra.Command {
 	return cmd
 }
 
-func runPatch(sf sourceFlags, output, format string, endpoints []string, syncApifox bool, targetFolder int, dryRun bool, out, errOut io.Writer) error {
+func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []string, syncApifox bool, targetFolder int, dryRun bool, out, errOut io.Writer) (err error) {
 	docFlags, err := sf.docSourceForCompare(syncApifox)
 	if err != nil {
 		return err
 	}
 	compareSrc := compareDocSource(docFlags)
+	lang := co.lang
+	if lang == "" {
+		lang = "auto"
+	}
 	code, scoped, err := runner.ParseCode(runner.ScanOptions{
-		Src: sf.src, GitDiffBase: sf.gitDiff, GitStaged: sf.gitStaged,
+		Src: sf.src, Lang: lang, GitDiffBase: sf.gitDiff, GitStaged: sf.gitStaged,
 	})
 	if err != nil {
 		return fmt.Errorf("parse source: %w", err)
@@ -248,7 +277,8 @@ func runPatch(sf sourceFlags, output, format string, endpoints []string, syncApi
 	if err != nil {
 		return fmt.Errorf("load spec: %w", err)
 	}
-	b, sum, err := runner.Patch(code, doc, scoped, patch.Options{Format: format, Endpoints: endpoints})
+	po := patch.Options{Format: format, Endpoints: endpoints}
+	b, sum, err := runner.PatchWithRules(code, doc, scoped, co.rules, po)
 	if err != nil {
 		return err
 	}
@@ -257,7 +287,7 @@ func runPatch(sf sourceFlags, output, format string, endpoints []string, syncApi
 		if sum.Count == 0 {
 			fmt.Fprintln(errOut, "No drifted endpoints; skipping Apifox import.")
 		} else {
-			importJSON, _, err := runner.Patch(code, doc, scoped, patch.Options{Format: "json", Endpoints: endpoints})
+			importJSON, _, err := runner.PatchWithRules(code, doc, scoped, co.rules, patch.Options{Format: "json", Endpoints: endpoints})
 			if err != nil {
 				return err
 			}
@@ -300,6 +330,89 @@ func newMCP() *cobra.Command {
 			return mcp.NewServer().Serve(os.Stdin, os.Stdout)
 		},
 	}
+}
+
+func loadConfigFile(explicit string) (*config.Config, error) {
+	path := explicit
+	if path == "" {
+		var err error
+		path, err = config.Discover(".")
+		if err != nil {
+			return nil, err
+		}
+		if path == "" {
+			return nil, nil
+		}
+	}
+	return config.Load(path)
+}
+
+func applyConfigToFlags(cmd *cobra.Command, sf *sourceFlags, cfg *config.Config, patchSync bool) checkOpts {
+	co := checkOpts{rules: cfg.Rules.ToFilterRules()}
+	if cfg.Parser != "" {
+		co.lang = cfg.Parser
+	}
+	if cfg.Src != "" && !cmd.Flags().Changed("src") {
+		sf.src = cfg.Src
+	}
+	explicitDoc := cmd.Flags().Changed("spec") || cmd.Flags().Changed("spec-url") || cmd.Flags().Changed("apifox-project")
+	if !explicitDoc {
+		if cfg.Spec != "" {
+			sf.spec = cfg.Spec
+		}
+		if cfg.SpecURL != "" {
+			sf.specURL = cfg.SpecURL
+		}
+		if cfg.ApifoxProject != "" {
+			sf.apifoxProject = cfg.ApifoxProject
+		}
+	} else if patchSync && cfg.ApifoxProject != "" && !cmd.Flags().Changed("apifox-project") {
+		sf.apifoxProject = cfg.ApifoxProject
+	}
+	if cfg.ApifoxBaseURL != "" && !cmd.Flags().Changed("apifox-base-url") {
+		sf.apifoxBaseURL = cfg.ApifoxBaseURL
+	}
+	return co
+}
+
+func mergeCheckOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang, format, failOn string) (checkOpts, string, string, error) {
+	cfg, err := loadConfigFile(configPath)
+	if err != nil {
+		return checkOpts{}, format, failOn, err
+	}
+	co := checkOpts{lang: lang, rules: diff.FilterRules{}}
+	if cfg != nil {
+		co = applyConfigToFlags(cmd, sf, cfg, false)
+		if cmd.Flags().Changed("lang") {
+			co.lang = lang
+		}
+		if cfg.Format != "" && !cmd.Flags().Changed("format") {
+			format = cfg.Format
+		}
+		if cfg.FailOn != "" && !cmd.Flags().Changed("fail-on") {
+			failOn = cfg.FailOn
+		}
+	} else if lang != "" {
+		co.lang = lang
+	}
+	return co, format, failOn, nil
+}
+
+func mergePatchOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang string, syncApifox bool) (checkOpts, error) {
+	cfg, err := loadConfigFile(configPath)
+	if err != nil {
+		return checkOpts{}, err
+	}
+	co := checkOpts{lang: lang, rules: diff.FilterRules{}}
+	if cfg != nil {
+		co = applyConfigToFlags(cmd, sf, cfg, syncApifox)
+		if cmd.Flags().Changed("lang") {
+			co.lang = lang
+		}
+	} else if lang != "" {
+		co.lang = lang
+	}
+	return co, nil
 }
 
 func shouldFail(report *diff.Report, failOn string) bool {

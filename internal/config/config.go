@@ -1,0 +1,154 @@
+package config
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/docsync/docsync/internal/diff"
+	"gopkg.in/yaml.v3"
+)
+
+// Config is the .docsyncrc.yaml schema.
+type Config struct {
+	Parser        string `yaml:"parser"`
+	Src           string `yaml:"src"`
+	Spec          string `yaml:"spec"`
+	SpecURL       string `yaml:"spec_url"`
+	ApifoxProject string `yaml:"apifox_project"`
+	ApifoxBaseURL string `yaml:"apifox_base_url"`
+	Format        string `yaml:"format"`
+	FailOn        string `yaml:"fail_on"`
+	Rules         Rules  `yaml:"rules"`
+
+	BaseDir string `yaml:"-"`
+}
+
+// Rules holds drift filter rules.
+type Rules struct {
+	IgnorePaths       []string          `yaml:"ignore_paths"`
+	IgnoreEndpoints   []string          `yaml:"ignore_endpoints"`
+	IgnoreFields      []string          `yaml:"ignore_fields"`
+	IgnoreZombies     bool              `yaml:"ignore_zombies"`
+	SeverityOverrides map[string]string `yaml:"severity_overrides"`
+}
+
+var validParsers = map[string]bool{
+	"auto": true, "spring-boot": true, "springboot": true, "java": true,
+	"gin": true, "go": true,
+	"fastapi": true, "python": true, "py": true,
+	"nestjs": true, "nest": true, "ts": true, "typescript": true,
+}
+
+var validFailOn = map[string]bool{"breaking": true, "warning": true, "none": true}
+var validFormat = map[string]bool{"text": true, "markdown": true, "json": true}
+var validSeverity = map[string]bool{"breaking": true, "warning": true, "ignore": true}
+
+var validChangeTypes = map[string]bool{
+	"added": true, "removed": true, "type_changed": true, "required_changed": true,
+	"missing_in_doc": true, "missing_in_code": true, "path_param_name": true,
+}
+
+// Load parses and validates a YAML config file.
+func Load(path string) (*Config, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return nil, err
+	}
+	var c Config
+	if len(strings.TrimSpace(string(data))) > 0 {
+		dec := yaml.NewDecoder(strings.NewReader(string(data)))
+		dec.KnownFields(true)
+		if err := dec.Decode(&c); err != nil && err != io.EOF {
+			return nil, fmt.Errorf("parse config: %w", err)
+		}
+	}
+	c.BaseDir = filepath.Dir(abs)
+	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	c.resolveRelativePaths()
+	return &c, nil
+}
+
+func (c *Config) validate() error {
+	if c.Parser != "" {
+		p := strings.ToLower(strings.TrimSpace(c.Parser))
+		if !validParsers[p] {
+			return fmt.Errorf("invalid parser %q", c.Parser)
+		}
+	}
+	if c.Format != "" && !validFormat[c.Format] {
+		return fmt.Errorf("invalid format %q", c.Format)
+	}
+	if c.FailOn != "" && !validFailOn[c.FailOn] {
+		return fmt.Errorf("invalid fail_on %q", c.FailOn)
+	}
+	for k, v := range c.Rules.SeverityOverrides {
+		if !validChangeTypes[k] {
+			return fmt.Errorf("invalid severity_overrides key %q", k)
+		}
+		if !validSeverity[v] {
+			return fmt.Errorf("invalid severity_overrides value %q for %q", v, k)
+		}
+	}
+	return nil
+}
+
+func (c *Config) resolveRelativePaths() {
+	if c.Src != "" && !filepath.IsAbs(c.Src) {
+		c.Src = filepath.Clean(filepath.Join(c.BaseDir, c.Src))
+	}
+	if c.Spec != "" && !filepath.IsAbs(c.Spec) {
+		c.Spec = filepath.Clean(filepath.Join(c.BaseDir, c.Spec))
+	}
+}
+
+// Discover walks up from startDir looking for a config file.
+func Discover(startDir string) (string, error) {
+	dir, err := filepath.Abs(startDir)
+	if err != nil {
+		return "", err
+	}
+	for {
+		for _, name := range []string{".docsyncrc.yaml", ".docsyncrc.yml"} {
+			p := filepath.Join(dir, name)
+			if info, err := os.Stat(p); err == nil && !info.IsDir() {
+				return p, nil
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", nil
+		}
+		dir = parent
+	}
+}
+
+// ToFilterRules converts config rules for the diff package.
+func (r Rules) ToFilterRules() diff.FilterRules {
+	return diff.FilterRules{
+		IgnorePaths:       append([]string(nil), r.IgnorePaths...),
+		IgnoreEndpoints:   append([]string(nil), r.IgnoreEndpoints...),
+		IgnoreFields:      append([]string(nil), r.IgnoreFields...),
+		IgnoreZombies:     r.IgnoreZombies,
+		SeverityOverrides: cloneStringMap(r.SeverityOverrides),
+	}
+}
+
+func cloneStringMap(m map[string]string) map[string]string {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}

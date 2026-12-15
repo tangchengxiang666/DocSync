@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/docsync/docsync/internal/adapter/apifox"
+	"github.com/docsync/docsync/internal/config"
+	"github.com/docsync/docsync/internal/diff"
 	"github.com/docsync/docsync/internal/patch"
 	"github.com/docsync/docsync/internal/reporter"
 	"github.com/docsync/docsync/internal/runner"
@@ -91,7 +93,7 @@ func (s *Server) dispatch(req jsonRPCRequest) (any, *jsonRPCError) {
 		return map[string]any{
 			"protocolVersion": protocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "docsync", "version": "0.2.0"},
+			"serverInfo":      map[string]any{"name": "docsync", "version": "0.3.0"},
 		}, nil
 	case "ping":
 		return map[string]any{}, nil
@@ -131,6 +133,8 @@ func toolDefinitions() []map[string]any {
 			"git_diff_base":     map[string]any{"type": "string"},
 			"git_staged":        map[string]any{"type": "boolean"},
 			"format":            map[string]any{"type": "string", "enum": []string{"text", "markdown", "json"}},
+			"lang":              map[string]any{"type": "string"},
+			"config":            map[string]any{"type": "string"},
 		},
 	}
 	patchSchema := map[string]any{
@@ -152,6 +156,8 @@ func toolDefinitions() []map[string]any {
 			"git_staged":        map[string]any{"type": "boolean"},
 			"format":            map[string]any{"type": "string", "enum": []string{"json", "yaml"}},
 			"endpoints":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"lang":              map[string]any{"type": "string"},
+			"config":            map[string]any{"type": "string"},
 		},
 	}
 	syncSchema := map[string]any{
@@ -167,10 +173,12 @@ func toolDefinitions() []map[string]any {
 			"endpoints":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			"target_folder_id":  map[string]any{"type": "integer"},
 			"dry_run":           map[string]any{"type": "boolean", "default": true},
+			"lang":              map[string]any{"type": "string"},
+			"config":            map[string]any{"type": "string"},
 		},
 	}
 	return []map[string]any{
-		{"name": "check_api_drift", "description": "Compare Spring Boot code vs OpenAPI", "inputSchema": checkSchema},
+		{"name": "check_api_drift", "description": "Compare API code vs OpenAPI", "inputSchema": checkSchema},
 		{"name": "generate_openapi_patch", "description": "Generate incremental OpenAPI patch", "inputSchema": patchSchema},
 		{"name": "sync_to_apifox", "description": "Sync drift patch to Apifox", "inputSchema": syncSchema},
 	}
@@ -185,6 +193,8 @@ type toolArgs struct {
 	ApifoxBaseURL   string   `json:"apifox_base_url"`
 	GitDiffBase     string   `json:"git_diff_base"`
 	GitStaged       bool     `json:"git_staged"`
+	Lang            string   `json:"lang"`
+	Config          string   `json:"config"`
 	Format          string   `json:"format"`
 	Endpoints       []string `json:"endpoints"`
 	TargetFolderID  int      `json:"target_folder_id"`
@@ -196,6 +206,10 @@ func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error)
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("invalid tool arguments")
 	}
+	lang, rules, err := mcpScanOptions(&args)
+	if err != nil {
+		return nil, err
+	}
 	if args.Src == "" {
 		return nil, fmt.Errorf("src is required")
 	}
@@ -205,7 +219,7 @@ func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error)
 	switch name {
 	case "check_api_drift":
 		code, scoped, err := runner.ParseCode(runner.ScanOptions{
-			Src: args.Src, GitDiffBase: args.GitDiffBase, GitStaged: args.GitStaged,
+			Src: args.Src, Lang: lang, GitDiffBase: args.GitDiffBase, GitStaged: args.GitStaged,
 		})
 		if err != nil {
 			return nil, err
@@ -217,7 +231,7 @@ func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error)
 		if err != nil {
 			return nil, err
 		}
-		rep := runner.Compare(code, doc, scoped)
+		rep := runner.CompareWithRules(code, doc, scoped, rules)
 		outFmt := args.Format
 		if outFmt == "" {
 			outFmt = "text"
@@ -236,7 +250,7 @@ func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error)
 		return &toolResult{Content: []contentBlock{{Type: "text", Text: buf.String()}}, IsError: false}, nil
 	case "generate_openapi_patch":
 		code, scoped, err := runner.ParseCode(runner.ScanOptions{
-			Src: args.Src, GitDiffBase: args.GitDiffBase, GitStaged: args.GitStaged,
+			Src: args.Src, Lang: lang, GitDiffBase: args.GitDiffBase, GitStaged: args.GitStaged,
 		})
 		if err != nil {
 			return nil, err
@@ -252,7 +266,7 @@ func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error)
 		if patchFormat == "" {
 			patchFormat = "json"
 		}
-		b, sum, err := runner.Patch(code, doc, scoped, patch.Options{Format: patchFormat, Endpoints: args.Endpoints})
+		b, sum, err := runner.PatchWithRules(code, doc, scoped, rules, patch.Options{Format: patchFormat, Endpoints: args.Endpoints})
 		if err != nil {
 			return nil, err
 		}
@@ -269,7 +283,7 @@ func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error)
 			dryRun = *args.DryRun
 		}
 		code, scoped, err := runner.ParseCode(runner.ScanOptions{
-			Src: args.Src, GitDiffBase: args.GitDiffBase, GitStaged: args.GitStaged,
+			Src: args.Src, Lang: lang, GitDiffBase: args.GitDiffBase, GitStaged: args.GitStaged,
 		})
 		if err != nil {
 			return nil, err
@@ -280,7 +294,7 @@ func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error)
 		if err != nil {
 			return nil, err
 		}
-		b, sum, err := runner.Patch(code, doc, scoped, patch.Options{Format: "json", Endpoints: args.Endpoints})
+		b, sum, err := runner.PatchWithRules(code, doc, scoped, rules, patch.Options{Format: "json", Endpoints: args.Endpoints})
 		if err != nil {
 			return nil, err
 		}
@@ -301,6 +315,58 @@ func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error)
 	default:
 		return nil, fmt.Errorf("unknown tool %q", name)
 	}
+}
+
+func mcpScanOptions(args *toolArgs) (lang string, rules diff.FilterRules, err error) {
+	lang = args.Lang
+	cfgPath := args.Config
+	if cfgPath == "" {
+		discoverFrom := "."
+		if args.Src != "" {
+			discoverFrom = args.Src
+		}
+		cfgPath, err = config.Discover(discoverFrom)
+		if err != nil {
+			return "", diff.FilterRules{}, err
+		}
+	}
+	if cfgPath == "" {
+		if lang == "" {
+			lang = "auto"
+		}
+		return lang, diff.FilterRules{}, nil
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return "", diff.FilterRules{}, err
+	}
+	rules = cfg.Rules.ToFilterRules()
+	if args.Src == "" && cfg.Src != "" {
+		args.Src = cfg.Src
+	}
+	if lang == "" && cfg.Parser != "" {
+		lang = cfg.Parser
+	}
+	if lang == "" {
+		lang = "auto"
+	}
+	if args.ApifoxBaseURL == "" && cfg.ApifoxBaseURL != "" {
+		args.ApifoxBaseURL = cfg.ApifoxBaseURL
+	}
+	explicitDoc := args.Spec != "" || args.SpecURL != "" || args.ApifoxProjectID != ""
+	if explicitDoc {
+		return lang, rules, nil
+	}
+	if cfg.Spec != "" {
+		args.Spec = cfg.Spec
+	}
+	if cfg.SpecURL != "" {
+		args.SpecURL = cfg.SpecURL
+	}
+	if args.ApifoxProjectID == "" {
+		args.ApifoxProjectID = cfg.ApifoxProject
+	}
+	return lang, rules, nil
 }
 
 func validateGitArgs(gitDiff string, gitStaged bool) error {
