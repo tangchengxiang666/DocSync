@@ -1,0 +1,47 @@
+name: DocSync Check
+description: Compare Spring Boot code against OpenAPI specification
+inputs:
+  src:
+    description: Source directory
+    required: true
+  spec:
+    description: OpenAPI spec path
+    required: true
+  format:
+    description: Report format (text, markdown, json)
+    required: false
+    default: markdown
+  fail-on:
+    description: Fail threshold (breaking, warning, none)
+    required: false
+    default: breaking
+runs:
+  using: composite
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: "1.22"
+    - name: Build DocSync
+      shell: bash
+      run: CGO_ENABLED=0 go build -o "${{ runner.temp }}/docsync" ./cmd/docsync
+      working-directory: ${{ github.action_path }}/..
+    - name: Run DocSync
+      shell: bash
+      env:
+        INPUT_SRC: ${{ inputs.src }}
+        INPUT_SPEC: ${{ inputs.spec }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set +e
+        "${{ runner.temp }}/docsync" check \
+          --src "$INPUT_SRC" \
+          --spec "$INPUT_SPEC" \
+          --format "$INPUT_FORMAT" \
+          --fail-on "$INPUT_FAIL_ON" \
+          --no-color > report.md
+        EXIT_CODE=$?
+        echo "## DocSync" >> "$GITHUB_STEP_SUMMARY"
+        cat report.md >> "$GITHUB_STEP_SUMMARY"
+        exit "$EXIT_CODE"

@@ -1,0 +1,97 @@
+openapi: 3.0.3
+info:
+  title: Social Report API
+  version: 1.0.0
+paths:
+  /social/report/page:
+    post:
+      summary: Page reports
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PageQueryDTO'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultPageReport'
+  /social/report/{id}:
+    get:
+      summary: Get report by id
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultReport'
+  /social/report/legacy:
+    delete:
+      summary: Removed legacy endpoint
+      responses:
+        '204':
+          description: No Content
+components:
+  schemas:
+    PageQueryDTO:
+      type: object
+      required:
+        - pageNo
+        - pageSize
+      properties:
+        pageNo:
+          type: integer
+          format: int32
+        pageSize:
+          type: integer
+          format: int32
+        startTime:
+          type: integer
+          format: int64
+    ReportVO:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        title:
+          type: string
+    PageVOReport:
+      type: object
+      properties:
+        list:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReportVO'
+        total:
+          type: integer
+          format: int64
+    ResultPageReport:
+      type: object
+      properties:
+        code:
+          type: integer
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/PageVOReport'
+    ResultReport:
+      type: object
+      properties:
+        code:
+          type: integer
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/ReportVO'

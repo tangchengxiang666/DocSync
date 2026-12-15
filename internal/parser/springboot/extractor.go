@@ -1,0 +1,318 @@
+package springboot
+
+import (
+	"strings"
+
+	"github.com/docsync/docsync/internal/ir"
+)
+
+var skipParamTypes = map[string]bool{
+	"HttpServletRequest": true, "HttpServletResponse": true,
+	"Principal": true, "MultipartFile": true,
+	"BindingResult": true, "Model": true, "ModelMap": true,
+}
+
+func extractContract(types []*TypeDecl, resolver *Resolver, file string) []ir.Endpoint {
+	var endpoints []ir.Endpoint
+	for _, td := range types {
+		mode, ok := detectControllerMode(td)
+		if !ok {
+			continue
+		}
+		basePaths := mappingPaths(classMappings(td))
+		if len(basePaths) == 0 {
+			basePaths = []string{""}
+		}
+		imports := td.Imports
+		star := td.StarImports
+		for _, m := range td.Methods {
+			if mode == ctrlMVC && !methodHasResponseBody(m) {
+				continue
+			}
+			for _, path := range basePaths {
+				eps := extractMethod(td, m, path, resolver, file, imports, star)
+				endpoints = append(endpoints, eps...)
+			}
+		}
+	}
+	return endpoints
+}
+
+type ctrlKind int
+
+const (
+	ctrlRest ctrlKind = iota
+	ctrlMVC
+)
+
+func detectControllerMode(td *TypeDecl) (ctrlKind, bool) {
+	for _, ann := range td.Anns {
+		if ann.Name == "RestController" {
+			return ctrlRest, true
+		}
+	}
+	for _, ann := range td.Anns {
+		if ann.Name == "Controller" {
+			for _, a := range td.Anns {
+				if a.Name == "ResponseBody" {
+					return ctrlRest, true
+				}
+			}
+			return ctrlMVC, true
+		}
+	}
+	return ctrlRest, false
+}
+
+func methodHasResponseBody(m MethodDecl) bool {
+	for _, ann := range m.Anns {
+		if ann.Name == "ResponseBody" {
+			return true
+		}
+	}
+	return false
+}
+
+func classMappings(td *TypeDecl) []Annotation {
+	var out []Annotation
+	for _, ann := range td.Anns {
+		if isMappingAnn(ann.Name) {
+			out = append(out, ann)
+		}
+	}
+	return out
+}
+
+func isMappingAnn(name string) bool {
+	switch name {
+	case "RequestMapping", "GetMapping", "PostMapping", "PutMapping", "DeleteMapping", "PatchMapping":
+		return true
+	}
+	return false
+}
+
+func mappingPaths(anns []Annotation) []string {
+	if len(anns) == 0 {
+		return nil
+	}
+	var paths []string
+	for _, ann := range anns {
+		paths = append(paths, annPaths(ann)...)
+	}
+	return paths
+}
+
+func annPaths(ann Annotation) []string {
+	if v, ok := ann.Args[""]; ok && v != "" {
+		return splitPathArray(v)
+	}
+	for _, k := range []string{"value", "path"} {
+		if v, ok := ann.Args[k]; ok {
+			return splitPathArray(v)
+		}
+	}
+	return []string{""}
+}
+
+func splitPathArray(v string) []string {
+	v = strings.TrimSpace(v)
+	if strings.HasPrefix(v, "{") {
+		inner := strings.TrimSpace(strings.TrimPrefix(strings.TrimSuffix(v, "}"), "{"))
+		var out []string
+		depth := 0
+		var cur strings.Builder
+		for _, r := range inner {
+			switch r {
+			case '{':
+				depth++
+				cur.WriteRune(r)
+			case '}':
+				depth--
+				cur.WriteRune(r)
+			case ',':
+				if depth == 0 {
+					p := trimQuotes(strings.TrimSpace(cur.String()))
+					if p != "" {
+						out = append(out, p)
+					}
+					cur.Reset()
+				} else {
+					cur.WriteRune(r)
+				}
+			default:
+				cur.WriteRune(r)
+			}
+		}
+		if s := trimQuotes(strings.TrimSpace(cur.String())); s != "" {
+			out = append(out, s)
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	return []string{trimQuotes(v)}
+}
+
+func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, file string, imports map[string]string, star []string) []ir.Endpoint {
+	var methods []string
+	var subPaths []string
+	for _, ann := range m.Anns {
+		if !isMappingAnn(ann.Name) {
+			continue
+		}
+		methods = append(methods, mappingHTTPMethods(ann.Name, ann.Args)...)
+		subPaths = append(subPaths, annPaths(ann)...)
+	}
+	if len(methods) == 0 {
+		return nil
+	}
+	if len(subPaths) == 0 {
+		subPaths = []string{""}
+	}
+	var eps []ir.Endpoint
+	for _, method := range methods {
+		for _, sp := range subPaths {
+			path := ir.JoinPaths(base, sp)
+			ep := ir.Endpoint{
+				Method: method, Path: path,
+				SourceFile: file, Line: m.Line,
+			}
+			for _, p := range m.Params {
+				if skipParam(p) {
+					continue
+				}
+				if par := paramToIR(p, td.Package, resolver, imports, star); par != nil {
+					ep.Parameters = append(ep.Parameters, *par)
+				}
+				if body := bodySchema(p, td.Package, resolver, imports, star); body != nil {
+					ep.RequestBody = body
+				}
+			}
+			rt := m.ReturnType
+			if !isVoid(rt) {
+				sch := resolver.JavaTypeToSchema(rt, td.Package, imports, star, nil, 0)
+				if ep.Responses == nil {
+					ep.Responses = map[string]*ir.Schema{}
+				}
+				ep.Responses["200"] = sch
+			}
+			eps = append(eps, ep)
+		}
+	}
+	return eps
+}
+
+func mappingHTTPMethods(annName string, args map[string]string) []string {
+	switch annName {
+	case "GetMapping":
+		return []string{"GET"}
+	case "PostMapping":
+		return []string{"POST"}
+	case "PutMapping":
+		return []string{"PUT"}
+	case "DeleteMapping":
+		return []string{"DELETE"}
+	case "PatchMapping":
+		return []string{"PATCH"}
+	case "RequestMapping":
+		if m, ok := args["method"]; ok {
+			return expandHTTPMethods(m)
+		}
+		return []string{"GET"}
+	}
+	return nil
+}
+
+func expandHTTPMethods(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "{") {
+		var out []string
+		for _, part := range splitPathArray(raw) {
+			part = strings.ToUpper(part)
+			if i := strings.LastIndex(part, "."); i >= 0 {
+				part = part[i+1:]
+			}
+			if part != "" {
+				out = append(out, part)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	m := strings.ToUpper(raw)
+	if i := strings.LastIndex(m, "."); i >= 0 {
+		m = m[i+1:]
+	}
+	if m == "" {
+		return []string{"GET"}
+	}
+	return []string{m}
+}
+
+func skipParam(p ParamDecl) bool {
+	return skipParamTypes[simpleTypeName(p.Type.Name)]
+}
+
+func paramToIR(p ParamDecl, pkg string, resolver *Resolver, imports map[string]string, star []string) *ir.Parameter {
+	var in string
+	var name string
+	required := true
+	for _, ann := range p.Anns {
+		switch ann.Name {
+		case "PathVariable":
+			in = "path"
+			name = annParamName(ann, p.Name)
+		case "RequestParam":
+			in = "query"
+			name = annParamName(ann, p.Name)
+			required = !annHas(ann, "defaultValue")
+			if v, ok := ann.Args["required"]; ok {
+				required = strings.EqualFold(trimQuotes(v), "true")
+			}
+		case "RequestHeader":
+			in = "header"
+			name = annParamName(ann, p.Name)
+			if v, ok := ann.Args["required"]; ok {
+				required = strings.EqualFold(trimQuotes(v), "true")
+			}
+		case "RequestBody":
+			return nil
+		}
+	}
+	if in == "" {
+		return nil
+	}
+	sch := resolver.JavaTypeToSchema(p.Type, pkg, imports, star, nil, 0)
+	return &ir.Parameter{Name: name, In: in, Required: required, Schema: sch}
+}
+
+func annParamName(ann Annotation, fallback string) string {
+	for _, k := range []string{"value", "name"} {
+		if v, ok := ann.Args[k]; ok && trimQuotes(v) != "" {
+			return trimQuotes(v)
+		}
+	}
+	if ann.Args[""] != "" && !strings.Contains(ann.Args[""], "=") {
+		return trimQuotes(ann.Args[""])
+	}
+	return fallback
+}
+
+func annHas(ann Annotation, key string) bool {
+	_, ok := ann.Args[key]
+	return ok
+}
+
+func bodySchema(p ParamDecl, pkg string, resolver *Resolver, imports map[string]string, star []string) *ir.Schema {
+	for _, ann := range p.Anns {
+		if ann.Name == "RequestBody" {
+			return resolver.JavaTypeToSchema(p.Type, pkg, imports, star, nil, 0)
+		}
+	}
+	return nil
+}
+
+func isVoid(jt JavaType) bool {
+	return simpleTypeName(jt.Name) == "void" || simpleTypeName(jt.Name) == "Void"
+}

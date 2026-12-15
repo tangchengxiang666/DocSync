@@ -1,0 +1,429 @@
+package springboot
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/docsync/docsync/internal/ir"
+)
+
+type TypeInfo struct {
+	Decl *TypeDecl
+	File string
+	FQCN string
+}
+
+type Resolver struct {
+	byFQCN     map[string]*TypeInfo
+	bySimple   map[string][]*TypeInfo
+	pkgByFile  map[string]string
+	fileTypes  map[string][]*TypeDecl
+	unwrap     map[string]int
+}
+
+func NewResolver() *Resolver {
+	return &Resolver{
+		byFQCN:    map[string]*TypeInfo{},
+		bySimple:  map[string][]*TypeInfo{},
+		pkgByFile: map[string]string{},
+		fileTypes: map[string][]*TypeDecl{},
+		unwrap: map[string]int{
+			"ResponseEntity": 0,
+		},
+	}
+}
+
+func (r *Resolver) ScanDir(srcDir string) error {
+	return filepath.Walk(srcDir, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() || !strings.HasSuffix(path, ".java") {
+			return err
+		}
+		types, err := r.parseFileCached(path)
+		if err != nil {
+			return nil
+		}
+		for _, td := range types {
+			fqcn := td.Package + "." + td.Name
+			if td.Package == "" {
+				fqcn = td.Name
+			}
+			ti := &TypeInfo{Decl: td, File: path, FQCN: fqcn}
+			r.byFQCN[fqcn] = ti
+			r.bySimple[td.Name] = append(r.bySimple[td.Name], ti)
+			r.pkgByFile[path] = td.Package
+		}
+		return nil
+	})
+}
+
+func (r *Resolver) parseFileCached(path string) ([]*TypeDecl, error) {
+	if cached, ok := r.fileTypes[path]; ok {
+		return cached, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	main, rest, err := ParseFile(string(data), "")
+	if err != nil {
+		return nil, err
+	}
+	var out []*TypeDecl
+	if main != nil {
+		td := *main
+		out = append(out, &td)
+	}
+	for i := range rest {
+		td := rest[i]
+		out = append(out, &td)
+	}
+	r.fileTypes[path] = out
+	return out, nil
+}
+
+func (r *Resolver) TypesForFile(path string) ([]*TypeDecl, error) {
+	return r.parseFileCached(path)
+}
+
+func (r *Resolver) ResolveSimple(name string, ctxPkg string, imports map[string]string, star []string) *TypeInfo {
+	base := simpleTypeName(name)
+	if imp, ok := imports[base]; ok {
+		if ti := r.byFQCN[imp]; ti != nil {
+			return ti
+		}
+	}
+	for _, pkg := range star {
+		if ti := r.byFQCN[pkg+"."+base]; ti != nil {
+			return ti
+		}
+	}
+	if ctxPkg != "" {
+		if ti := r.byFQCN[ctxPkg+"."+base]; ti != nil {
+			return ti
+		}
+	}
+	if list := r.bySimple[base]; len(list) == 1 {
+		return list[0]
+	}
+	for _, ti := range r.bySimple[base] {
+		if ti.Decl.Package == ctxPkg {
+			return ti
+		}
+	}
+	if len(r.bySimple[base]) > 0 {
+		return r.bySimple[base][0]
+	}
+	return nil
+}
+
+func simpleTypeName(name string) string {
+	if idx := strings.LastIndex(name, "."); idx >= 0 {
+		return name[idx+1:]
+	}
+	return name
+}
+
+func (r *Resolver) JavaTypeToSchema(jt JavaType, ctxPkg string, imports map[string]string, star []string, visited map[string]bool, depth int) *ir.Schema {
+	if depth > 32 {
+		return &ir.Schema{Type: "object"}
+	}
+	if visited == nil {
+		visited = map[string]bool{}
+	}
+	jt = r.unwrapGenerics(jt)
+	if jt.ArrayDims > 0 {
+		inner := jt
+		inner.ArrayDims--
+		return &ir.Schema{Type: "array", Items: r.JavaTypeToSchema(inner, ctxPkg, imports, star, visited, depth+1)}
+	}
+	if isArrayType(jt.Name) {
+		if len(jt.Args) == 0 {
+			return &ir.Schema{Type: "array", Items: &ir.Schema{Type: "any"}}
+		}
+		return &ir.Schema{Type: "array", Items: r.JavaTypeToSchema(jt.Args[0], ctxPkg, imports, star, copyVisited(visited), depth+1)}
+	}
+	if simpleTypeName(jt.Name) == "any" {
+		return &ir.Schema{Type: "any"}
+	}
+	if ti := r.ResolveSimple(jt.Name, ctxPkg, imports, star); ti != nil && ti.Decl.Kind == "enum" {
+		return &ir.Schema{Type: "string"}
+	}
+	switch mapPrimitive(jt.Name) {
+	case "string":
+		return &ir.Schema{Type: "string", Format: stringFormat(jt.Name)}
+	case "integer":
+		return &ir.Schema{Type: "integer", Format: intFormat(jt.Name)}
+	case "number":
+		return &ir.Schema{Type: "number"}
+	case "boolean":
+		return &ir.Schema{Type: "boolean"}
+	case "object":
+		if isMapOrObject(jt.Name) {
+			return &ir.Schema{Type: "object"}
+		}
+	}
+	ti := r.ResolveSimple(jt.Name, ctxPkg, imports, star)
+	if ti == nil {
+		return &ir.Schema{Type: "object", Description: jt.Raw}
+	}
+	key := ti.FQCN
+	if visited[key] {
+		return &ir.Schema{Type: "object", Description: ti.FQCN}
+	}
+	visited[key] = true
+	defer delete(visited, key)
+
+	subst := map[string]JavaType{}
+	if len(jt.Args) > 0 && len(ti.Decl.TypeParams) > 0 {
+		for i, tp := range ti.Decl.TypeParams {
+			if i < len(jt.Args) {
+				subst[tp] = jt.Args[i]
+			}
+		}
+	}
+
+	props := map[string]*ir.Schema{}
+	var required []string
+	effImports := mergeImportMaps(ti.Decl.Imports, imports)
+	effStar := mergeStarImports(ti.Decl.StarImports, star)
+	fields := r.collectFields(ti, subst, effImports, effStar, visited, depth+1)
+	for _, fd := range fields {
+		propName := fieldJSONName(fd)
+		sch := r.JavaTypeToSchema(fd.Type, ti.Decl.Package, effImports, effStar, copyVisited(visited), depth+1)
+		sch.Description = annotationString(fd.Anns, "Schema", "description")
+		sch.Required = fieldRequired(fd)
+		props[propName] = sch
+		if sch.Required {
+			required = append(required, propName)
+		}
+	}
+	for _, n := range required {
+		if p, ok := props[n]; ok {
+			p.Required = true
+		}
+	}
+	return &ir.Schema{Type: "object", Properties: props}
+}
+
+func isMapOrObject(name string) bool {
+	switch simpleTypeName(name) {
+	case "Map", "Object":
+		return true
+	}
+	return name == "java.lang.Object"
+}
+
+func copyVisited(v map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(v))
+	for k, val := range v {
+		out[k] = val
+	}
+	return out
+}
+
+func substituteType(jt JavaType, subst map[string]JavaType) JavaType {
+	if t, ok := subst[jt.Name]; ok && len(jt.Args) == 0 {
+		t.ArrayDims += jt.ArrayDims
+		return t
+	}
+	if len(jt.Args) == 0 {
+		return jt
+	}
+	var args []JavaType
+	for _, a := range jt.Args {
+		args = append(args, substituteType(a, subst))
+	}
+	jt.Args = args
+	return jt
+}
+
+func mergeImportMaps(decl, caller map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range caller {
+		out[k] = v
+	}
+	for k, v := range decl {
+		out[k] = v
+	}
+	return out
+}
+
+func mergeStarImports(decl, caller []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range decl {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	for _, p := range caller {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (r *Resolver) collectFields(ti *TypeInfo, subst map[string]JavaType, imports map[string]string, star []string, visited map[string]bool, depth int) map[string]FieldDecl {
+	out := map[string]FieldDecl{}
+	effImports := mergeImportMaps(ti.Decl.Imports, imports)
+	effStar := mergeStarImports(ti.Decl.StarImports, star)
+	if ti.Decl.Extends.Name != "" {
+		parentJT := substituteType(ti.Decl.Extends, subst)
+		parent := r.ResolveSimple(parentJT.Name, ti.Decl.Package, effImports, effStar)
+		if parent != nil && depth < 32 {
+			parentSubst := map[string]JavaType{}
+			if len(parentJT.Args) > 0 && len(parent.Decl.TypeParams) > 0 {
+				for i, tp := range parent.Decl.TypeParams {
+					if i < len(parentJT.Args) {
+						parentSubst[tp] = parentJT.Args[i]
+					}
+				}
+			}
+			pImports := mergeImportMaps(parent.Decl.Imports, effImports)
+			pStar := mergeStarImports(parent.Decl.StarImports, effStar)
+			pKey := parent.FQCN
+			if !visited[pKey] {
+				visited[pKey] = true
+				for k, v := range r.collectFields(parent, parentSubst, pImports, pStar, visited, depth+1) {
+					out[k] = v
+				}
+				delete(visited, pKey)
+			}
+		}
+	}
+	for _, f := range ti.Decl.Fields {
+		if containsMod(f.Modifiers, "static") || containsMod(f.Modifiers, "transient") {
+			continue
+		}
+		f.Type = substituteType(f.Type, subst)
+		out[f.Name] = f
+	}
+	return out
+}
+
+func (r *Resolver) unwrapGenerics(jt JavaType) JavaType {
+	for {
+		base := simpleTypeName(jt.Name)
+		if i, ok := r.unwrap[base]; ok && len(jt.Args) > i {
+			jt = jt.Args[i]
+			continue
+		}
+		break
+	}
+	return jt
+}
+
+func mapPrimitive(name string) string {
+	switch simpleTypeName(name) {
+	case "String", "CharSequence", "LocalDateTime", "LocalDate", "LocalTime", "Instant", "ZonedDateTime", "Date", "UUID":
+		return "string"
+	case "int", "Integer", "long", "Long", "short", "Short", "byte", "Byte", "BigInteger":
+		return "integer"
+	case "float", "Float", "double", "Double", "BigDecimal":
+		return "number"
+	case "boolean", "Boolean":
+		return "boolean"
+	case "List", "Set", "Collection":
+		return "array"
+	case "Map", "Object":
+		return "object"
+	}
+	return ""
+}
+
+func isArrayType(name string) bool {
+	switch simpleTypeName(name) {
+	case "List", "Set", "Collection":
+		return true
+	}
+	return false
+}
+
+func stringFormat(name string) string {
+	switch simpleTypeName(name) {
+	case "UUID":
+		return "uuid"
+	case "LocalDateTime", "Instant", "ZonedDateTime", "Date":
+		return "date-time"
+	case "LocalDate":
+		return "date"
+	case "LocalTime":
+		return "time"
+	}
+	return ""
+}
+
+func intFormat(name string) string {
+	switch simpleTypeName(name) {
+	case "Long", "long", "BigInteger":
+		return "int64"
+	case "Integer", "int":
+		return "int32"
+	}
+	return ""
+}
+
+func fieldJSONName(f FieldDecl) string {
+	for _, ann := range f.Anns {
+		if ann.Name == "JsonProperty" || ann.Name == "JSONField" {
+			if v, ok := ann.Args[""]; ok && v != "" {
+				return trimQuotes(v)
+			}
+			if v, ok := ann.Args["value"]; ok {
+				return trimQuotes(v)
+			}
+		}
+		if ann.Name == "Schema" {
+			if v, ok := ann.Args["name"]; ok && v != "" {
+				return trimQuotes(v)
+			}
+		}
+	}
+	return f.Name
+}
+
+func fieldRequired(f FieldDecl) bool {
+	for _, ann := range f.Anns {
+		switch ann.Name {
+		case "NotNull", "NotBlank", "NotEmpty":
+			return true
+		case "Schema":
+			if strings.Contains(ann.Args["required"], "true") || strings.Contains(ann.Args["requiredMode"], "REQUIRED") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func annotationString(anns []Annotation, name, key string) string {
+	for _, ann := range anns {
+		if ann.Name == name {
+			if v, ok := ann.Args[key]; ok {
+				return trimQuotes(v)
+			}
+		}
+	}
+	return ""
+}
+
+func containsMod(mods []string, m string) bool {
+	for _, x := range mods {
+		if x == m {
+			return true
+		}
+	}
+	return false
+}
+
+func trimQuotes(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && (s[0] == '"' || s[0] == '\'') {
+		return strings.Trim(s, "\"'")
+	}
+	return s
+}

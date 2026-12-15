@@ -1,0 +1,436 @@
+package openapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/docsync/docsync/internal/ir"
+	"gopkg.in/yaml.v3"
+)
+
+type Loader struct {
+	path string
+	raw  map[string]any
+}
+
+func NewLoader(path string) *Loader {
+	return &Loader{path: path}
+}
+
+func normalizeYAML(v any) any {
+	switch x := v.(type) {
+	case map[any]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[fmt.Sprint(k)] = normalizeYAML(val)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[k] = normalizeYAML(val)
+		}
+		return out
+	case []any:
+		for i := range x {
+			x[i] = normalizeYAML(x[i])
+		}
+		return x
+	default:
+		return v
+	}
+}
+
+func (l *Loader) Load() (*ir.Contract, error) {
+	data, err := os.ReadFile(l.path)
+	if err != nil {
+		return nil, fmt.Errorf("read spec: %w", err)
+	}
+	ext := strings.ToLower(filepath.Ext(l.path))
+	var doc map[string]any
+	switch ext {
+	case ".yaml", ".yml":
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			return nil, fmt.Errorf("parse yaml: %w", err)
+		}
+	case ".json":
+		if err := json.Unmarshal(data, &doc); err != nil {
+			return nil, fmt.Errorf("parse json: %w", err)
+		}
+	default:
+		return nil, fmt.Errorf("unsupported spec format %q", ext)
+	}
+	if doc == nil {
+		return nil, fmt.Errorf("empty OpenAPI document")
+	}
+	norm := normalizeYAML(doc)
+	doc, _ = norm.(map[string]any)
+	l.raw = doc
+	paths, _ := doc["paths"].(map[string]any)
+	if paths == nil {
+		return &ir.Contract{}, nil
+	}
+	var endpoints []ir.Endpoint
+	for path, pi := range paths {
+		pItem, _ := pi.(map[string]any)
+		if pItem == nil {
+			continue
+		}
+		pathParams := mergeParams(nil, pItem["parameters"])
+		for method, oi := range pItem {
+			m := strings.ToUpper(method)
+			if !isHTTPMethod(m) {
+				continue
+			}
+			op, _ := oi.(map[string]any)
+			if op == nil {
+				continue
+			}
+			ep := ir.Endpoint{
+				Method: m,
+				Path:   ir.NormalizeHTTPPath(path),
+			}
+			if s, ok := op["summary"].(string); ok {
+				ep.Summary = s
+			}
+			params := mergeParams(pathParams, op["parameters"])
+			visited := map[string]bool{}
+			ep.Parameters = l.resolveParameters(params, visited)
+			if rb, ok := op["requestBody"]; ok {
+				ep.RequestBody = l.resolveRequestBody(rb, copyRefVisited(visited))
+			}
+			ep.Responses = l.resolveResponses(op["responses"], copyRefVisited(visited))
+			endpoints = append(endpoints, ep)
+		}
+	}
+	return &ir.Contract{Endpoints: endpoints}, nil
+}
+
+func isHTTPMethod(m string) bool {
+	switch m {
+	case "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE":
+		return true
+	}
+	return false
+}
+
+func mergeParams(a []any, b any) []any {
+	out := append([]any{}, a...)
+	if x, ok := b.([]any); ok {
+		out = append(out, x...)
+	}
+	return out
+}
+
+func (l *Loader) resolveParameters(params []any, visited map[string]bool) []ir.Parameter {
+	byKey := map[string]ir.Parameter{}
+	var order []string
+	for _, p := range params {
+		pm, ok := p.(map[string]any)
+		if !ok {
+			continue
+		}
+		pm = l.derefMap(pm, copyRefVisited(visited))
+		if pm == nil {
+			continue
+		}
+		name, _ := pm["name"].(string)
+		in, _ := pm["in"].(string)
+		key := in + ":" + name
+		if _, exists := byKey[key]; !exists {
+			order = append(order, key)
+		}
+		req, _ := pm["required"].(bool)
+		desc, _ := pm["description"].(string)
+		sch := l.schemaFrom(pm["schema"], copyRefVisited(visited))
+		byKey[key] = ir.Parameter{Name: name, In: in, Required: req, Schema: sch, Description: desc}
+	}
+	out := make([]ir.Parameter, 0, len(order))
+	for _, k := range order {
+		out = append(out, byKey[k])
+	}
+	return out
+}
+
+func (l *Loader) derefMap(pm map[string]any, visited map[string]bool) map[string]any {
+	if ref, ok := pm["$ref"].(string); ok {
+		resolved := l.resolveRefValue(ref, visited)
+		m, _ := resolved.(map[string]any)
+		return m
+	}
+	return pm
+}
+
+func (l *Loader) resolveRequestBody(rb any, visited map[string]bool) *ir.Schema {
+	m, ok := rb.(map[string]any)
+	if !ok {
+		return nil
+	}
+	m = l.derefMap(m, visited)
+	if m == nil {
+		return nil
+	}
+	content, _ := m["content"].(map[string]any)
+	if content == nil {
+		return nil
+	}
+	return l.pickJSONSchema(content, visited)
+}
+
+func (l *Loader) pickJSONSchema(content map[string]any, visited map[string]bool) *ir.Schema {
+	if s := content["application/json"]; s != nil {
+		if sm, ok := s.(map[string]any); ok {
+			return l.schemaFrom(sm["schema"], visited)
+		}
+	}
+	for _, mt := range sortedMapKeys(content) {
+		if strings.Contains(mt, "json") {
+			if sm, ok := content[mt].(map[string]any); ok {
+				return l.schemaFrom(sm["schema"], visited)
+			}
+		}
+	}
+	for _, mt := range sortedMapKeys(content) {
+		if sm, ok := content[mt].(map[string]any); ok {
+			return l.schemaFrom(sm["schema"], visited)
+		}
+	}
+	return nil
+}
+
+func (l *Loader) resolveResponses(responses any, visited map[string]bool) map[string]*ir.Schema {
+	rm, ok := responses.(map[string]any)
+	if !ok {
+		return nil
+	}
+	out := map[string]*ir.Schema{}
+	codes := []string{"200", "201", "2XX"}
+	for _, code := range codes {
+		if r, ok := rm[code]; ok {
+			if sch := l.responseSchema(r, visited); sch != nil {
+				out[code] = sch
+				if code != "200" && out["200"] == nil {
+					out["200"] = sch
+				}
+			}
+		}
+	}
+	if out["200"] == nil {
+		for _, code := range sortedMapKeys(rm) {
+			if strings.HasPrefix(code, "2") {
+				if sch := l.responseSchema(rm[code], copyRefVisited(visited)); sch != nil {
+					out["200"] = sch
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (l *Loader) responseSchema(r any, visited map[string]bool) *ir.Schema {
+	m, ok := r.(map[string]any)
+	if !ok {
+		return nil
+	}
+	m = l.derefMap(m, visited)
+	if m == nil {
+		return nil
+	}
+	content, _ := m["content"].(map[string]any)
+	if content != nil {
+		return l.pickJSONSchema(content, visited)
+	}
+	return nil
+}
+
+func (l *Loader) schemaFrom(v any, visited map[string]bool) *ir.Schema {
+	if v == nil {
+		return nil
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	if ref, ok := m["$ref"].(string); ok {
+		if visited[ref] {
+			return &ir.Schema{Type: "object"}
+		}
+		visited[ref] = true
+		defer delete(visited, ref)
+		resolved := l.resolveRefValue(ref, visited)
+		return l.schemaFrom(resolved, visited)
+	}
+	if allOf, ok := m["allOf"].([]any); ok {
+		return l.mergeAllOf(m, allOf, visited)
+	}
+	s := &ir.Schema{Properties: map[string]*ir.Schema{}}
+	if t, ok := m["type"].(string); ok {
+		s.Type = t
+	} else if m["properties"] != nil {
+		s.Type = "object"
+	}
+	if f, ok := m["format"].(string); ok {
+		s.Format = f
+	}
+	if d, ok := m["description"].(string); ok {
+		s.Description = d
+	}
+	if n, ok := m["nullable"].(bool); ok {
+		s.Nullable = n
+	}
+	if items, ok := m["items"]; ok {
+		s.Type = "array"
+		s.Items = l.schemaFrom(items, copyRefVisited(visited))
+	}
+	if props, ok := m["properties"].(map[string]any); ok {
+		s.Type = "object"
+		requiredSet := map[string]bool{}
+		if req, ok := m["required"].([]any); ok {
+			for _, r := range req {
+				if name, ok := r.(string); ok {
+					requiredSet[name] = true
+				}
+			}
+		}
+		for name, pv := range props {
+			child := l.schemaFrom(pv, copyRefVisited(visited))
+			if child == nil {
+				child = &ir.Schema{Type: "any"}
+			}
+			s.Properties[name] = child
+		}
+		for name := range requiredSet {
+			if p, ok := s.Properties[name]; ok {
+				p.Required = true
+			}
+		}
+	}
+	if s.Type == "" {
+		if s.Items != nil {
+			s.Type = "array"
+		} else if len(s.Properties) > 0 {
+			s.Type = "object"
+		} else {
+			s.Type = "any"
+		}
+	}
+	return s
+}
+
+func (l *Loader) mergeAllOf(parent map[string]any, parts []any, visited map[string]bool) *ir.Schema {
+	merged := &ir.Schema{Type: "object", Properties: map[string]*ir.Schema{}}
+	requiredSet := map[string]bool{}
+	var scalar *ir.Schema
+	for _, p := range parts {
+		l.collectRequiredFromPart(p, visited, requiredSet)
+		sch := l.schemaFrom(p, copyRefVisited(visited))
+		if sch == nil {
+			continue
+		}
+		if sch.Type != "object" || len(sch.Properties) == 0 {
+			scalar = sch
+			continue
+		}
+		for k, v := range sch.Properties {
+			merged.Properties[k] = v
+			if v.Required {
+				requiredSet[k] = true
+			}
+		}
+	}
+	if props, ok := parent["properties"].(map[string]any); ok {
+		if req, ok := parent["required"].([]any); ok {
+			for _, r := range req {
+				if name, ok := r.(string); ok {
+					requiredSet[name] = true
+				}
+			}
+		}
+		for name, pv := range props {
+			child := l.schemaFrom(pv, copyRefVisited(visited))
+			if child == nil {
+				child = &ir.Schema{Type: "any"}
+			}
+			merged.Properties[name] = child
+		}
+	}
+	if len(merged.Properties) == 0 && scalar != nil {
+		return scalar
+	}
+	for name := range requiredSet {
+		if p, ok := merged.Properties[name]; ok {
+			p.Required = true
+		}
+	}
+	return merged
+}
+
+func (l *Loader) collectRequiredFromPart(p any, visited map[string]bool, requiredSet map[string]bool) {
+	partMap, ok := p.(map[string]any)
+	if !ok {
+		return
+	}
+	if ref, ok := partMap["$ref"].(string); ok {
+		resolved := l.resolveRefValue(ref, copyRefVisited(visited))
+		partMap, _ = resolved.(map[string]any)
+		if partMap == nil {
+			return
+		}
+	}
+	if req, ok := partMap["required"].([]any); ok {
+		for _, r := range req {
+			if name, ok := r.(string); ok {
+				requiredSet[name] = true
+			}
+		}
+	}
+}
+
+func (l *Loader) resolveRefValue(ref string, visited map[string]bool) any {
+	if !strings.HasPrefix(ref, "#/") {
+		return nil
+	}
+	parts := strings.Split(strings.TrimPrefix(ref, "#/"), "/")
+	var cur any = l.raw
+	for _, seg := range parts {
+		seg = unescapeRefSegment(seg)
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil
+		}
+		cur = m[seg]
+	}
+	return cur
+}
+
+func unescapeRefSegment(seg string) string {
+	if u, err := url.PathUnescape(seg); err == nil {
+		seg = u
+	}
+	seg = strings.ReplaceAll(seg, "~1", "/")
+	seg = strings.ReplaceAll(seg, "~0", "~")
+	return seg
+}
+
+func sortedMapKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func copyRefVisited(v map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(v))
+	for k, val := range v {
+		out[k] = val
+	}
+	return out
+}

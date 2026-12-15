@@ -1,0 +1,490 @@
+package diff
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/docsync/docsync/internal/ir"
+)
+
+type endpointKey struct {
+	method string
+	tmpl   string
+}
+
+func Compare(code, doc *ir.Contract) *Report {
+	if code == nil {
+		code = &ir.Contract{}
+	}
+	if doc == nil {
+		doc = &ir.Contract{}
+	}
+	codeMap := map[endpointKey][]ir.Endpoint{}
+	docMap := map[endpointKey][]ir.Endpoint{}
+	for _, ep := range code.Endpoints {
+		k := endpointKey{method: ep.Method, tmpl: TemplatePath(ep.Path)}
+		codeMap[k] = append(codeMap[k], ep)
+	}
+	for _, ep := range doc.Endpoints {
+		k := endpointKey{method: ep.Method, tmpl: TemplatePath(ep.Path)}
+		docMap[k] = append(docMap[k], ep)
+	}
+
+	keys := map[endpointKey]bool{}
+	for k := range codeMap {
+		keys[k] = true
+	}
+	for k := range docMap {
+		keys[k] = true
+	}
+
+	var drifts []EndpointDrift
+	checked := 0
+
+	keyList := make([]endpointKey, 0, len(keys))
+	for k := range keys {
+		keyList = append(keyList, k)
+	}
+	sort.Slice(keyList, func(i, j int) bool {
+		if keyList[i].tmpl != keyList[j].tmpl {
+			return keyList[i].tmpl < keyList[j].tmpl
+		}
+		return keyList[i].method < keyList[j].method
+	})
+
+	for _, k := range keyList {
+		ce := codeMap[k]
+		de := docMap[k]
+		if len(ce) == 0 && len(de) > 0 {
+			for _, ep := range de {
+				checked++
+				drifts = append(drifts, EndpointDrift{
+					Method: ep.Method, Path: ep.Path,
+					Severity: SeverityZombie,
+					Items: []DriftItem{{
+						Severity: SeverityZombie, ChangeType: ChangeTypeMissingInCode,
+						Path: "endpoint", Message: "endpoint exists in doc, not found in code",
+					}},
+				})
+			}
+			continue
+		}
+		if len(de) == 0 && len(ce) > 0 {
+			for _, ep := range ce {
+				checked++
+				drifts = append(drifts, EndpointDrift{
+					Method: ep.Method, Path: ep.Path,
+					Severity: SeverityWarning,
+					Items: []DriftItem{{
+						Severity: SeverityWarning, ChangeType: ChangeTypeMissingInDoc,
+						Path: "endpoint", Message: "endpoint exists in code, missing in OpenAPI spec",
+					}},
+				})
+			}
+			continue
+		}
+		if len(ce) > 0 && len(de) > 0 {
+			epC := ce[0]
+			epD := de[0]
+			checked++
+			items := compareEndpoints(epC, epD)
+			if len(items) > 0 {
+				sev := maxSeverity(items)
+				drifts = append(drifts, EndpointDrift{
+					Method: epC.Method, Path: epC.Path,
+					Severity: sev, Items: items,
+				})
+			}
+		}
+	}
+
+	sortDrifts(drifts)
+
+	report := &Report{
+		CheckedEndpoints: checked,
+		DriftedEndpoints: len(drifts),
+		Endpoints:        drifts,
+	}
+	for _, ed := range drifts {
+		switch ed.Severity {
+		case SeverityBreaking:
+			report.BreakingCount++
+		case SeverityWarning:
+			report.WarningCount++
+		case SeverityZombie:
+			report.ZombieCount++
+		}
+	}
+	return report
+}
+
+func compareEndpoints(code, doc ir.Endpoint) []DriftItem {
+	var items []DriftItem
+	items = append(items, comparePathParamNames(code.Path, doc.Path)...)
+	items = append(items, compareParams(code.Parameters, doc.Parameters)...)
+	items = append(items, compareSchema("requestBody", code.RequestBody, doc.RequestBody, true)...)
+	items = append(items, compareResponse(code.Responses, doc.Responses)...)
+	return items
+}
+
+func comparePathParamNames(cp, dp string) []DriftItem {
+	cc := pathParamNames(cp)
+	dc := pathParamNames(dp)
+	if len(cc) != len(dc) {
+		return nil
+	}
+	var items []DriftItem
+	for i := range cc {
+		if cc[i] != dc[i] {
+			items = append(items, DriftItem{
+				Severity: SeverityWarning, ChangeType: ChangeTypePathParamName,
+				Path: "path", Message: fmt.Sprintf("path parameter name mismatch (%s vs %s)", cc[i], dc[i]),
+			})
+		}
+	}
+	return items
+}
+
+func pathParamNames(p string) []string {
+	var names []string
+	for i := 0; i < len(p); i++ {
+		if p[i] == '{' {
+			j := i + 1
+			for j < len(p) && p[j] != '}' {
+				j++
+			}
+			if j < len(p) {
+				names = append(names, p[i+1:j])
+				i = j
+			}
+		}
+	}
+	return names
+}
+
+func compareParams(codeParams, docParams []ir.Parameter) []DriftItem {
+	codeMap := map[string]ir.Parameter{}
+	docMap := map[string]ir.Parameter{}
+	for _, p := range codeParams {
+		codeMap[p.In+"."+p.Name] = p
+	}
+	for _, p := range docParams {
+		docMap[p.In+"."+p.Name] = p
+	}
+	var items []DriftItem
+	for k, cp := range codeMap {
+		dp, ok := docMap[k]
+		if !ok {
+			sev := SeverityWarning
+			msg := fmt.Sprintf("+ %s (missing in doc)", k)
+			if cp.Required {
+				sev = SeverityBreaking
+				msg = fmt.Sprintf("+ %s required parameter (missing in doc)", k)
+			}
+			items = append(items, DriftItem{Severity: sev, ChangeType: ChangeTypeAdded, Path: k, Message: msg})
+			continue
+		}
+		items = append(items, compareRequiredChange(k, cp.Required, dp.Required, true)...)
+		if !schemaEqual(cp.Schema, dp.Schema) {
+			items = append(items, DriftItem{
+				Severity: SeverityBreaking, ChangeType: ChangeTypeTypeChanged,
+				Path: k, Message: fmt.Sprintf("type changed (%s -> %s)", typeLabel(dp.Schema), typeLabel(cp.Schema)),
+				OldType: typeLabel(dp.Schema), NewType: typeLabel(cp.Schema),
+			})
+		}
+	}
+	for k := range docMap {
+		if _, ok := codeMap[k]; !ok {
+			items = append(items, DriftItem{
+				Severity: SeverityWarning, ChangeType: ChangeTypeRemoved,
+				Path: k, Message: fmt.Sprintf("- %s (removed from code)", k),
+			})
+		}
+	}
+	return items
+}
+
+func compareRequiredChange(path string, codeReq, docReq bool, request bool) []DriftItem {
+	if codeReq == docReq {
+		return nil
+	}
+	var items []DriftItem
+	if request {
+		if codeReq && !docReq {
+			items = append(items, DriftItem{
+				Severity: SeverityBreaking, ChangeType: ChangeTypeRequiredChanged,
+				Path: path, Message: "parameter became required",
+			})
+		} else if !codeReq && docReq {
+			items = append(items, DriftItem{
+				Severity: SeverityWarning, ChangeType: ChangeTypeRequiredChanged,
+				Path: path, Message: "parameter became optional",
+			})
+		}
+	} else {
+		if !codeReq && docReq {
+			items = append(items, DriftItem{
+				Severity: SeverityBreaking, ChangeType: ChangeTypeRequiredChanged,
+				Path: path, Message: "response parameter became optional in code",
+			})
+		} else if codeReq && !docReq {
+			items = append(items, DriftItem{
+				Severity: SeverityWarning, ChangeType: ChangeTypeRequiredChanged,
+				Path: path, Message: "response parameter became required in code",
+			})
+		}
+	}
+	return items
+}
+
+func compareResponse(code, doc map[string]*ir.Schema) []DriftItem {
+	cs := pickResponse(code)
+	ds := pickResponse(doc)
+	return compareSchema("response.200", cs, ds, false)
+}
+
+func pickResponse(m map[string]*ir.Schema) *ir.Schema {
+	if m == nil {
+		return nil
+	}
+	if s := m["200"]; s != nil {
+		return s
+	}
+	for k, s := range m {
+		if strings.HasPrefix(k, "2") {
+			return s
+		}
+	}
+	return nil
+}
+
+func compareSchema(prefix string, code, doc *ir.Schema, request bool) []DriftItem {
+	if code == nil && doc == nil {
+		return nil
+	}
+	if code == nil && doc != nil {
+		sev := SeverityBreaking
+		msg := "response body removed from code"
+		if request {
+			sev = SeverityBreaking
+			msg = "required request body removed from code"
+		}
+		return []DriftItem{{
+			Severity: sev, ChangeType: ChangeTypeRemoved, Path: prefix, Message: msg,
+		}}
+	}
+	if code != nil && doc == nil {
+		sev := SeverityWarning
+		msg := "missing in doc"
+		if request && code.Required {
+			sev = SeverityBreaking
+			msg = "required request body missing in doc"
+		}
+		return []DriftItem{{
+			Severity: sev, ChangeType: ChangeTypeMissingInDoc, Path: prefix, Message: msg,
+		}}
+	}
+	var items []DriftItem
+	walkSchema(prefix, code, doc, request, &items, map[string]bool{})
+	return items
+}
+
+func walkSchema(path string, code, doc *ir.Schema, request bool, items *[]DriftItem, visited map[string]bool) {
+	if code == nil || doc == nil {
+		return
+	}
+	if visited[path] {
+		return
+	}
+	visited[path] = true
+
+	if code.Type == "array" || doc.Type == "array" {
+		if code.Type != doc.Type {
+			reportTypeChanged(path, code, doc, request, items)
+			return
+		}
+		ci, di := code.Items, doc.Items
+		if ci == nil {
+			ci = &ir.Schema{Type: "any"}
+		}
+		if di == nil {
+			di = &ir.Schema{Type: "any"}
+		}
+		walkSchema(path+"[]", ci, di, request, items, visited)
+		return
+	}
+
+	if code.Type != doc.Type {
+		reportTypeChanged(path, code, doc, request, items)
+		return
+	}
+	if code.Type != "object" && !schemaTypesLooselyEqual(code, doc) {
+		reportTypeChanged(path, code, doc, request, items)
+		return
+	}
+
+	if code.Type == "object" || doc.Type == "object" || len(code.Properties) > 0 || len(doc.Properties) > 0 {
+		codeProps := code.Properties
+		docProps := doc.Properties
+		if codeProps == nil {
+			codeProps = map[string]*ir.Schema{}
+		}
+		if docProps == nil {
+			docProps = map[string]*ir.Schema{}
+		}
+		for name, cs := range codeProps {
+			fp := path + "." + name
+			ds, ok := docProps[name]
+			if !ok {
+				sev := SeverityWarning
+				msg := fmt.Sprintf("+ %s (missing in doc)", fp)
+				if request && cs.Required {
+					sev = SeverityBreaking
+					msg = fmt.Sprintf("+ %s required field (missing in doc)", fp)
+				}
+				*items = append(*items, DriftItem{Severity: sev, ChangeType: ChangeTypeMissingInDoc, Path: fp, Message: msg})
+				continue
+			}
+			*items = append(*items, compareFieldRequired(fp, cs.Required, ds.Required, request)...)
+			if cs.Type == "array" && ds.Type == "array" {
+				walkSchema(fp+"[]", safeItems(cs), safeItems(ds), request, items, visited)
+				continue
+			}
+			if cs.Type == "object" || ds.Type == "object" || len(cs.Properties) > 0 || len(ds.Properties) > 0 {
+				walkSchema(fp, cs, ds, request, items, visited)
+				continue
+			}
+			if !schemaTypesLooselyEqual(cs, ds) {
+				reportTypeChanged(fp, cs, ds, request, items)
+			}
+		}
+		for name := range docProps {
+			if _, ok := codeProps[name]; !ok {
+				fp := path + "." + name
+				sev := SeverityWarning
+				if !request {
+					sev = SeverityBreaking
+				}
+				*items = append(*items, DriftItem{
+					Severity: sev, ChangeType: ChangeTypeRemoved,
+					Path: fp, Message: fmt.Sprintf("- %s (removed from code)", fp),
+				})
+			}
+		}
+	}
+}
+
+func safeItems(s *ir.Schema) *ir.Schema {
+	if s == nil || s.Items == nil {
+		return &ir.Schema{Type: "any"}
+	}
+	return s.Items
+}
+
+func compareFieldRequired(path string, codeReq, docReq bool, request bool) []DriftItem {
+	if codeReq == docReq {
+		return nil
+	}
+	var sev Severity
+	var msg string
+	if request {
+		if codeReq && !docReq {
+			sev = SeverityBreaking
+			msg = "field became required"
+		} else {
+			sev = SeverityWarning
+			msg = "field became optional"
+		}
+	} else {
+		if !codeReq && docReq {
+			sev = SeverityBreaking
+			msg = "response field became optional in code"
+		} else {
+			sev = SeverityWarning
+			msg = "response field became required in code"
+		}
+	}
+	return []DriftItem{{Severity: sev, ChangeType: ChangeTypeRequiredChanged, Path: path, Message: msg}}
+}
+
+func reportTypeChanged(path string, code, doc *ir.Schema, request bool, items *[]DriftItem) {
+	_ = request
+	*items = append(*items, DriftItem{
+		Severity: SeverityBreaking, ChangeType: ChangeTypeTypeChanged,
+		Path: path, Message: fmt.Sprintf("type changed (%s -> %s)", typeLabel(doc), typeLabel(code)),
+		OldType: typeLabel(doc), NewType: typeLabel(code),
+	})
+}
+
+func schemaTypesLooselyEqual(a, b *ir.Schema) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	if a.Type != b.Type {
+		return false
+	}
+	if a.Format != "" && b.Format != "" && a.Format != b.Format {
+		return false
+	}
+	return true
+}
+
+func schemaEqual(a, b *ir.Schema) bool {
+	return schemaTypesLooselyEqual(a, b)
+}
+
+func typeLabel(s *ir.Schema) string {
+	if s == nil {
+		return "any"
+	}
+	if s.Format != "" {
+		return s.Type + "(" + s.Format + ")"
+	}
+	return s.Type
+}
+
+func maxSeverity(items []DriftItem) Severity {
+	sev := SeverityWarning
+	for _, it := range items {
+		sev = higherSeverity(sev, it.Severity)
+	}
+	return sev
+}
+
+func higherSeverity(a, b Severity) Severity {
+	rank := map[Severity]int{SeverityZombie: 1, SeverityWarning: 2, SeverityBreaking: 3}
+	if rank[b] > rank[a] {
+		return b
+	}
+	return a
+}
+
+func sortDrifts(drifts []EndpointDrift) {
+	rank := map[Severity]int{SeverityBreaking: 0, SeverityWarning: 1, SeverityZombie: 2}
+	sort.Slice(drifts, func(i, j int) bool {
+		ri, rj := rank[drifts[i].Severity], rank[drifts[j].Severity]
+		if ri != rj {
+			return ri < rj
+		}
+		if drifts[i].Path != drifts[j].Path {
+			return drifts[i].Path < drifts[j].Path
+		}
+		return drifts[i].Method < drifts[j].Method
+	})
+	for i := range drifts {
+		sort.Slice(drifts[i].Items, func(a, b int) bool {
+			ia, ib := drifts[i].Items[a], drifts[i].Items[b]
+			if ia.Path != ib.Path {
+				return ia.Path < ib.Path
+			}
+			if ia.ChangeType != ib.ChangeType {
+				return ia.ChangeType < ib.ChangeType
+			}
+			return ia.Message < ib.Message
+		})
+	}
+}
