@@ -1,10 +1,10 @@
 # DocSync
 
-DocSync 是面向 Spring Boot 与 OpenAPI 3.0 的 **API 文档与代码一致性** 静态检测 CLI（v0.2）。它在 CI 或本地对比控制器/DTO 与规格说明，支持增量 git diff 扫描、OpenAPI 补丁生成、Apifox 同步与 MCP Server。
+DocSync 是面向多语言 Web 框架与 OpenAPI 3.0 的 **API 文档与代码一致性** 静态检测 CLI（v0.3）。它在 CI 或本地对比控制器/DTO 与规格说明，支持增量 git diff 扫描、OpenAPI 补丁生成、Apifox 同步、MCP Server 与 `.docsyncrc.yaml` 规则过滤。
 
 ## 核心能力
 
-- 纯 Go 实现 Spring Boot **声明级** Java 解析（零 CGO）
+- 纯 Go、零 CGO：**Spring Boot** / **Gin** / **FastAPI** / **NestJS** 声明级静态解析，`--lang auto` 自动探测
 - 本地 / URL / Apifox 项目导出加载 OpenAPI 3.0（JSON / YAML）
 - 端点按 `Method + 路径模板` 匹配，递归对比请求体与 200 响应字段
 - **增量模式**：`--git-diff` / `--git-staged` 仅扫描受影响 Controller
@@ -36,7 +36,9 @@ docsync mcp    # 启动 MCP Server（stdio）
 
 | 参数 | 说明 |
 |------|------|
-| `--src` | Java 源码根目录（必填） |
+| `--src` | 源码根目录（可在 `.docsyncrc.yaml` 中配置） |
+| `--lang` | 解析器：`auto`（默认）、`spring-boot`、`gin`、`fastapi`、`nestjs` |
+| `--config` | 显式指定 `.docsyncrc.yaml`（默认从当前目录向上发现） |
 | `--spec` | 本地 OpenAPI 文件（与 `--spec-url` / `--apifox-project` 三选一） |
 | `--spec-url` | 远程 OpenAPI URL（http/https） |
 | `--spec-header` | 拉取 URL 时附加 Header（`Key:Value`，可重复） |
@@ -85,6 +87,30 @@ docsync mcp    # 启动 MCP Server（stdio）
 ./docsync check --src ./src/main/java --spec ./openapi.yaml --git-staged
 ```
 
+## `.docsyncrc.yaml`
+
+在项目根放置配置文件后，可直接运行 `docsync check`（无需重复传入 `--src` / `--spec`）：
+
+```yaml
+parser: spring-boot   # auto | spring-boot | gin | fastapi | nestjs
+src: ./examples/spring-boot-demo/src/main/java
+spec: ./examples/spring-boot-demo/openapi.yaml
+format: text
+fail_on: breaking
+rules:
+  ignore_paths:
+    - /internal/**
+  ignore_endpoints:
+    - "DELETE /social/report/legacy"
+  ignore_fields:
+    - "*.traceId"
+  ignore_zombies: false
+  severity_overrides:
+    type_changed: warning
+```
+
+**优先级**：CLI 显式 flag > 配置文件 > 内置默认值。相对路径 `src` / `spec` 以配置文件所在目录为基准解析。
+
 ## MCP 配置示例
 
 在 Cursor / Claude Desktop / Codex 的 MCP 配置中加入：
@@ -106,9 +132,10 @@ docsync mcp    # 启动 MCP Server（stdio）
 
 ```text
 cmd/docsync          CLI (cobra) + mcp 子命令
-internal/parser      Java Spring Boot 静态解析 → IR
+internal/parser      多语言解析（Spring Boot / Gin / FastAPI / NestJS）→ IR
+internal/config      .docsyncrc.yaml 加载与校验
+internal/diff        IR 对比引擎（含 CompareScoped）与规则过滤
 internal/adapter     OpenAPI / URL / Apifox → IR
-internal/diff        IR 对比引擎（含 CompareScoped）
 internal/patch       增量 OpenAPI 3.0.3 补丁
 internal/gitdiff     安全 git 变更文件枚举
 internal/mcp         stdio MCP Server

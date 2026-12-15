@@ -1,0 +1,267 @@
+package fastapi
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestRouterPrefixAndBody(t *testing.T) {
+	dir := t.TempDir()
+	body := `
+from fastapi import FastAPI, APIRouter
+from pydantic import BaseModel, Field
+
+class UserIn(BaseModel):
+    name: str
+    tag: str = Field(alias="tagList")
+
+app = FastAPI()
+router = APIRouter(prefix="/users")
+app.include_router(router, prefix="/api/v1")
+
+@router.post("/{user_id}", response_model=UserIn)
+def create(user_id: int, payload: UserIn, x_token: str = Header(None)):
+    pass
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.py"), []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Endpoints) != 1 {
+		t.Fatalf("eps=%d", len(c.Endpoints))
+	}
+	ep := c.Endpoints[0]
+	if ep.Path != "/api/v1/users/{user_id}" {
+		t.Fatalf("path=%s", ep.Path)
+	}
+	if ep.RequestBody == nil {
+		t.Fatal("missing body")
+	}
+}
+
+func TestParseChangedPy(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "m.py"), []byte(`
+from pydantic import BaseModel
+class M(BaseModel):
+    a: str
+`), 0644)
+	_ = os.WriteFile(filepath.Join(dir, "r.py"), []byte(`
+from fastapi import APIRouter
+from m import M
+router = APIRouter()
+@router.get("/x", response_model=M)
+def f():
+    pass
+`), 0644)
+	c, err := New().ParseChanged(dir, []string{filepath.Join(dir, "m.py")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Endpoints) == 0 {
+		t.Fatal("expected route")
+	}
+}
+
+func TestListSchemaAndNullable(t *testing.T) {
+	dir := t.TempDir()
+	body := `
+from pydantic import BaseModel
+from fastapi import APIRouter, Query
+
+class UserOut(BaseModel):
+    id: int
+
+class TagModel(BaseModel):
+    tags: list[str]
+
+router = APIRouter()
+@router.get("/items", response_model=list[UserOut])
+def items():
+    pass
+@router.get("/tags", response_model=TagModel)
+def tags():
+    pass
+@router.get("/maybe")
+def maybe(q: str | None = Query(None)):
+    pass
+`
+	_ = os.WriteFile(filepath.Join(dir, "api.py"), []byte(body), 0644)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotItems, gotMaybe bool
+	for _, ep := range c.Endpoints {
+		switch ep.Path {
+		case "/items":
+			if ep.Responses["200"].Type != "array" || ep.Responses["200"].Items == nil {
+				t.Fatalf("list response=%+v", ep.Responses["200"])
+			}
+			gotItems = true
+		case "/tags":
+			if ep.Responses["200"].Properties == nil || ep.Responses["200"].Properties["tags"].Type != "array" {
+				t.Fatalf("tags=%+v", ep.Responses["200"].Properties["tags"])
+			}
+		case "/maybe":
+			gotMaybe = true
+			for _, p := range ep.Parameters {
+				if p.In == "query" && p.Name == "q" {
+					if p.Schema == nil || !p.Schema.Nullable {
+						t.Fatalf("q schema=%+v", p.Schema)
+					}
+					if ep.RequestBody != nil {
+						t.Fatal("query must not be body")
+					}
+				}
+			}
+		}
+	}
+	if !gotItems || !gotMaybe {
+		t.Fatalf("endpoints=%+v", c.Endpoints)
+	}
+}
+
+func TestSecondLevelInheritance(t *testing.T) {
+	dir := t.TempDir()
+	body := `
+from pydantic import BaseModel
+class BaseEntity(BaseModel):
+    id: int
+class User(BaseEntity):
+    name: str
+`
+	_ = os.WriteFile(filepath.Join(dir, "models.py"), []byte(body), 0644)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c
+	// ensure model index contains User with inherited field via route
+	body2 := `
+from fastapi import APIRouter
+from models import User
+router = APIRouter()
+@router.get("/u", response_model=User)
+def u():
+    pass
+`
+	_ = os.WriteFile(filepath.Join(dir, "routes.py"), []byte(body2), 0644)
+	c2, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var epFound bool
+	for _, ep := range c2.Endpoints {
+		if ep.Responses["200"] != nil && ep.Responses["200"].Properties != nil {
+			if ep.Responses["200"].Properties["id"] != nil && ep.Responses["200"].Properties["name"] != nil {
+				epFound = true
+			}
+		}
+	}
+	if !epFound {
+		t.Fatal("expected User with id and name from BaseEntity")
+	}
+}
+
+func TestMultilineDecoratorReturnAnnotation(t *testing.T) {
+	dir := t.TempDir()
+	body := `
+from fastapi import APIRouter, Query, Path
+from pydantic import BaseModel
+class UserOut(BaseModel):
+    id: int
+router = APIRouter()
+@router.get(
+    "/multi",
+    tags=["x"],
+)
+async def get_multi(
+    q: str = Query(None, alias="q"),
+    user_id: int = Path(...),
+) -> UserOut:
+    pass
+`
+	_ = os.WriteFile(filepath.Join(dir, "m.py"), []byte(body), 0644)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Endpoints) != 1 {
+		t.Fatalf("n=%d", len(c.Endpoints))
+	}
+	ep := c.Endpoints[0]
+	if ep.Responses["200"] == nil || ep.Responses["200"].Properties["id"] == nil {
+		t.Fatalf("response=%+v", ep.Responses["200"])
+	}
+	var hasPath, hasQuery bool
+	for _, p := range ep.Parameters {
+		if p.In == "path" && p.Name == "user_id" {
+			hasPath = true
+		}
+		if p.In == "query" && p.Name == "q" {
+			hasQuery = true
+		}
+		if p.In == "query" && p.Name == "user_id" {
+			t.Fatal("path param in query")
+		}
+	}
+	if !hasPath || !hasQuery {
+		t.Fatalf("params=%+v", ep.Parameters)
+	}
+}
+
+func TestCrossFileIncludeRouterParseChanged(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "app.py"), []byte(`
+from fastapi import FastAPI
+from users import router as users_router
+app = FastAPI()
+app.include_router(users_router, prefix="/api")
+`), 0644)
+	_ = os.WriteFile(filepath.Join(dir, "users.py"), []byte(`
+from fastapi import APIRouter
+from pydantic import BaseModel
+class User(BaseModel):
+    name: str
+router = APIRouter(prefix="/users")
+@router.get("/me", response_model=User)
+def me():
+    pass
+`), 0644)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Endpoints) != 1 || c.Endpoints[0].Path != "/api/users/me" {
+		t.Fatalf("eps=%+v", c.Endpoints)
+	}
+	c2, err := New().ParseChanged(dir, []string{filepath.Join(dir, "users.py")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c2.Endpoints) == 0 {
+		t.Fatal("expected dependent route from app include")
+	}
+}
+
+func TestMalformedPythonRoutesNoPanic(t *testing.T) {
+	dir := t.TempDir()
+	body := `
+from fastapi import APIRouter
+router = APIRouter()
+@router.get("/x", response_model=)
+def broken
+@router.get("/ok")
+def fine():
+    pass
+`
+	_ = os.WriteFile(filepath.Join(dir, "bad.py"), []byte(body), 0644)
+	if _, err := New().Parse(dir); err != nil {
+		t.Fatal(err)
+	}
+}

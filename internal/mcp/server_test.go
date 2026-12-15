@@ -209,6 +209,32 @@ func TestSyncApifoxDryRunFalse(t *testing.T) {
 	}
 }
 
+func TestMCPConfigProvidesSrc(t *testing.T) {
+	root, _ := os.Getwd()
+	root = filepath.Join(root, "..", "..")
+	cfg := filepath.Join(t.TempDir(), ".docsyncrc.yaml")
+	src := filepath.Join(root, "examples", "spring-boot-demo", "src", "main", "java")
+	spec := filepath.Join(root, "examples", "spring-boot-demo", "openapi.yaml")
+	if err := os.WriteFile(cfg, []byte("src: "+src+"\nspec: "+spec+"\nparser: spring-boot\nfail_on: none\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var stdin, stdout bytes.Buffer
+	b, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{
+			"name": "check_api_drift",
+			"arguments": map[string]any{"config": cfg, "format": "json"},
+		},
+	})
+	stdin.Write(append(b, '\n'))
+	if err := NewServer().Serve(&stdin, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout.String(), "checkedEndpoints") {
+		t.Fatalf("%s", stdout.String())
+	}
+}
+
 func TestReadLargeMessage(t *testing.T) {
 	var stdin, stdout bytes.Buffer
 	big := strings.Repeat("a", 70*1024)

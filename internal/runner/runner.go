@@ -11,7 +11,7 @@ import (
 	"github.com/docsync/docsync/internal/diff"
 	"github.com/docsync/docsync/internal/gitdiff"
 	"github.com/docsync/docsync/internal/ir"
-	"github.com/docsync/docsync/internal/parser/springboot"
+	"github.com/docsync/docsync/internal/parser"
 	"github.com/docsync/docsync/internal/patch"
 )
 
@@ -28,6 +28,7 @@ type DocSource struct {
 // ScanOptions configures source parsing.
 type ScanOptions struct {
 	Src          string
+	Lang         string
 	GitDiffBase  string
 	GitStaged    bool
 }
@@ -58,17 +59,20 @@ func LoadDoc(src DocSource) (*ir.Contract, error) {
 		}).Load()
 	}
 	return (&apifox.Client{
-		ProjectID:  src.ApifoxProjectID,
+		ProjectID: src.ApifoxProjectID,
 		Token:      src.ApifoxToken,
 		BaseURL:    src.ApifoxBaseURL,
 	}).Load()
 }
 
-// ParseCode parses Java sources, optionally in git incremental mode.
+// ParseCode parses sources, optionally in git incremental mode.
 func ParseCode(opts ScanOptions) (*ir.Contract, bool, error) {
-	parser := springboot.New()
+	p, _, err := parser.Resolve(opts.Lang, opts.Src)
+	if err != nil {
+		return nil, false, err
+	}
 	if opts.GitDiffBase == "" && !opts.GitStaged {
-		c, err := parser.Parse(opts.Src)
+		c, err := p.Parse(opts.Src)
 		return c, false, err
 	}
 	changed, err := gitdiff.ChangedFiles(opts.Src, gitdiff.Options{
@@ -78,21 +82,43 @@ func ParseCode(opts ScanOptions) (*ir.Contract, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	c, err := parser.ParseChanged(opts.Src, changed)
+	inc, ok := p.(parser.IncrementalParser)
+	if !ok {
+		c, err := p.Parse(opts.Src)
+		return c, false, err
+	}
+	c, err := inc.ParseChanged(opts.Src, changed)
 	return c, true, err
 }
 
-// Compare runs drift detection.
+// Compare runs drift detection and applies optional filter rules.
 func Compare(code, doc *ir.Contract, scoped bool) *diff.Report {
+	return CompareWithRules(code, doc, scoped, diff.FilterRules{})
+}
+
+// CompareWithRules runs diff and applies filter rules.
+func CompareWithRules(code, doc *ir.Contract, scoped bool, rules diff.FilterRules) *diff.Report {
+	var rep *diff.Report
 	if scoped {
-		return diff.CompareScoped(code, doc)
+		rep = diff.CompareScoped(code, doc)
+	} else {
+		rep = diff.Compare(code, doc)
 	}
-	return diff.Compare(code, doc)
+	if rules.IsZero() {
+		return rep
+	}
+	return diff.ApplyRules(rep, rules)
 }
 
 // Patch generates an OpenAPI patch for drifted endpoints.
 func Patch(code, doc *ir.Contract, scoped bool, po patch.Options) ([]byte, *patch.PatchSummary, error) {
 	rep := Compare(code, doc, scoped)
+	return patch.Generate(code, rep, po)
+}
+
+// PatchWithRules generates patch using filter rules.
+func PatchWithRules(code, doc *ir.Contract, scoped bool, rules diff.FilterRules, po patch.Options) ([]byte, *patch.PatchSummary, error) {
+	rep := CompareWithRules(code, doc, scoped, rules)
 	return patch.Generate(code, rep, po)
 }
 
