@@ -30,7 +30,7 @@ func newRoot() *cobra.Command {
 		Short:   "API documentation vs code consistency checker",
 		Version: version,
 	}
-	root.AddCommand(newCheck(), newPatch(), newMCP())
+	root.AddCommand(newCheck(), newPatch(), newMCP(), newInit())
 	return root
 }
 

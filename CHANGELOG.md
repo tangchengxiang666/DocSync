@@ -2,6 +2,12 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.3.1] - 2026-12-15
+
+### Added
+- **`docsync init` command**: auto-detects project source directory, backend framework (`spring-boot` / `gin` / `fastapi` / `nestjs`), and local OpenAPI files to generate a ready-to-use `.docsyncrc.yaml` (supports `--spec`, `--spec-url`, `--apifox-project`, `--output`, and `--force` overwrite guard)
+- **Additional framework demos & community files**: added `examples/gin-demo`, `examples/fastapi-demo`, `examples/nestjs-demo`, `CHANGELOG.md`, `CONTRIBUTING.md`, and `.github/ISSUE_TEMPLATE`
+
 ## [v0.3.0] - 2026-12-15
 
 ### Added

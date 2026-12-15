@@ -87,6 +87,7 @@ The demo project intentionally includes 1 Breaking change, 1 Warning, 1 Zombie e
 ## CLI Reference
 
 ```text
+docsync init   # Auto-detect framework & spec to generate .docsyncrc.yaml
 docsync check  --src <dir> (--spec | --spec-url | --apifox-project) [flags]
 docsync patch  --src <dir> (--spec | --spec-url | --apifox-project) [flags]
 docsync mcp    # Start MCP server over stdio
@@ -151,7 +152,14 @@ docsync check --src ./src/main/java --spec ./openapi.yaml --git-staged
 
 ## Configuration (`.docsyncrc.yaml`)
 
-Place `.docsyncrc.yaml` in your repository root to run `docsync check` with zero flags:
+Run `docsync init` in any existing project root to auto-detect your framework & spec and generate `.docsyncrc.yaml` (or pass `--apifox-project` / `--spec-url`):
+
+```bash
+docsync init
+docsync check
+```
+
+Example config:
 
 ```yaml
 parser: auto            # auto | spring-boot | gin | fastapi | nestjs
