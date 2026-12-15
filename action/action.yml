@@ -33,14 +33,59 @@ inputs:
   config:
     description: Path to .docsyncrc.yaml
     required: false
+  version:
+    description: DocSync release version (e.g. v0.3.0, latest, or source to build from action repo)
+    required: false
+    default: latest
 runs:
   using: composite
   steps:
-    - name: Set up Go
+    - name: Install DocSync binary (prebuilt release)
+      id: download
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        BIN_PATH="${{ runner.temp }}/docsync"
+        if [ "$INPUT_VERSION" = "source" ]; then
+          echo "downloaded=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+        ARCH="$(uname -m)"
+        case "$ARCH" in
+          x86_64|amd64) ARCH="amd64" ;;
+          arm64|aarch64) ARCH="arm64" ;;
+          *) echo "downloaded=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
+        esac
+        VER="$INPUT_VERSION"
+        if [ "$VER" = "latest" ]; then
+          VER="$(curl -fsSL "https://api.github.com/repos/tangchengxiang666/DocSync/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1 || true)"
+        fi
+        if [ -z "$VER" ]; then
+          echo "downloaded=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        ARCHIVE="docsync_${VER}_${OS}_${ARCH}.tar.gz"
+        URL="https://github.com/tangchengxiang666/DocSync/releases/download/${VER}/${ARCHIVE}"
+        TMP_DIR="$(mktemp -d)"
+        if curl -fsSL "$URL" -o "${TMP_DIR}/${ARCHIVE}" 2>/dev/null; then
+          tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "$TMP_DIR"
+          install -m 0755 "${TMP_DIR}/docsync" "$BIN_PATH"
+          rm -rf "$TMP_DIR"
+          echo "downloaded=true" >> "$GITHUB_OUTPUT"
+        else
+          rm -rf "$TMP_DIR"
+          echo "downloaded=false" >> "$GITHUB_OUTPUT"
+        fi
+    - name: Set up Go (fallback build)
+      if: steps.download.outputs.downloaded != 'true'
       uses: actions/setup-go@v5
       with:
-        go-version: "1.22"
-    - name: Build DocSync
+        go-version: "1.24"
+    - name: Build DocSync (fallback)
+      if: steps.download.outputs.downloaded != 'true'
       shell: bash
       run: CGO_ENABLED=0 go build -o "${{ runner.temp }}/docsync" ./cmd/docsync
       working-directory: ${{ github.action_path }}/..

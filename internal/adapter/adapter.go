@@ -1,6 +1,6 @@
 package adapter
 
-import "github.com/docsync/docsync/internal/ir"
+import "github.com/tangchengxiang666/DocSync/internal/ir"
 
 // SpecAdapter loads an OpenAPI spec into a Contract.
 type SpecAdapter interface {

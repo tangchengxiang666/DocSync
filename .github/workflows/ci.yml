@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Vet
+        run: go vet ./...
+      - name: Test with race detector
+        run: go test -v -race ./...
+      - name: Build static binary (CGO_ENABLED=0)
+        run: CGO_ENABLED=0 go build -o /tmp/docsync ./cmd/docsync

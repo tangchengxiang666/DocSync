@@ -5,9 +5,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/docsync/docsync/internal/ir"
-	"github.com/docsync/docsync/internal/parser/affected"
-	"github.com/docsync/docsync/internal/parser/pathnorm"
+	"github.com/tangchengxiang666/DocSync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/parser/affected"
+	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 )
 
 const maxDepth = 64

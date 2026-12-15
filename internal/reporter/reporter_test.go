@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/docsync/docsync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/diff"
 )
 
 func TestTextRequiredChangedAndFormat(t *testing.T) {

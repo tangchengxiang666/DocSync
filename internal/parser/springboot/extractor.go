@@ -3,7 +3,7 @@ package springboot
 import (
 	"strings"
 
-	"github.com/docsync/docsync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
 
 var skipParamTypes = map[string]bool{

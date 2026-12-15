@@ -12,11 +12,48 @@ DocSync 是面向多语言 Web 框架与 OpenAPI 3.0 的 **API 文档与代码�
 - **`mcp`**：stdio MCP Server，供 Cursor / Claude / Codex 调用
 - 输出 **text / markdown / json**，可配置 `--fail-on` 控制退出码
 
+## 零源码安装（推荐）
+
+无需下载源代码，任选以下一种方式即可直接使用：
+
+### 方式一：一键安装预编译二进制（支持 Windows / macOS / Linux）
+
+```bash
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/tangchengxiang666/DocSync/main/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/tangchengxiang666/DocSync/main/install.ps1 | iex
+```
+
+也可直接前往 [GitHub Releases](https://github.com/tangchengxiang666/DocSync/releases) 手动下载对应平台的单二进制压缩包。
+
+### 方式二：Go 一行安装
+
+```bash
+go install github.com/tangchengxiang666/DocSync/cmd/docsync@latest
+```
+
+### 方式三：Docker 运行（无需安装任何本地环境）
+
+```bash
+docker run --rm -v "$PWD:/work" -w /work \
+  ghcr.io/tangchengxiang666/docsync:latest check \
+  --src ./src/main/java --spec ./openapi.yaml
+```
+
+### 验证安装
+
+```bash
+docsync --version
+```
+
 ## 10 秒体验
 
 ```bash
-CGO_ENABLED=0 go build -o docsync ./cmd/docsync
-./docsync check \
+docsync check \
   --src examples/spring-boot-demo/src/main/java \
   --spec examples/spring-boot-demo/openapi.yaml \
   --format text --no-color

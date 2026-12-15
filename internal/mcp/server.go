@@ -10,12 +10,12 @@ import (
 	"os"
 	"strings"
 
-	"github.com/docsync/docsync/internal/adapter/apifox"
-	"github.com/docsync/docsync/internal/config"
-	"github.com/docsync/docsync/internal/diff"
-	"github.com/docsync/docsync/internal/patch"
-	"github.com/docsync/docsync/internal/reporter"
-	"github.com/docsync/docsync/internal/runner"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/apifox"
+	"github.com/tangchengxiang666/DocSync/internal/config"
+	"github.com/tangchengxiang666/DocSync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/patch"
+	"github.com/tangchengxiang666/DocSync/internal/reporter"
+	"github.com/tangchengxiang666/DocSync/internal/runner"
 )
 
 // Server implements MCP over stdio JSON-RPC.

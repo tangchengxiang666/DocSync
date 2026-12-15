@@ -3,7 +3,7 @@ package diff
 import (
 	"strings"
 
-	"github.com/docsync/docsync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
 
 // FilterRules mirrors config rules without importing internal/config.

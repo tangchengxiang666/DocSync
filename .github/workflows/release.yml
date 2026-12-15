@@ -1,0 +1,105 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Run tests before release
+        run: |
+          go vet ./...
+          go test -race ./...
+
+      - name: Cross-compile binaries and package archives
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          TARGETS=(
+            "linux amd64"
+            "linux arm64"
+            "darwin amd64"
+            "darwin arm64"
+            "windows amd64"
+            "windows arm64"
+          )
+
+          for target in "${TARGETS[@]}"; do
+            read -r GOOS GOARCH <<< "$target"
+            BIN_NAME="docsync"
+            if [ "$GOOS" = "windows" ]; then
+              BIN_NAME="docsync.exe"
+            fi
+
+            STAGE_DIR="dist/stage_${GOOS}_${GOARCH}"
+            mkdir -p "$STAGE_DIR"
+            CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
+              go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+              -o "${STAGE_DIR}/${BIN_NAME}" ./cmd/docsync
+            cp README.md LICENSE "$STAGE_DIR/"
+
+            ARCHIVE_BASE="docsync_${VERSION}_${GOOS}_${GOARCH}"
+            if [ "$GOOS" = "windows" ]; then
+              (cd "$STAGE_DIR" && zip -q "../${ARCHIVE_BASE}.zip" "$BIN_NAME" README.md LICENSE)
+            else
+              tar -C "$STAGE_DIR" -czf "dist/${ARCHIVE_BASE}.tar.gz" "$BIN_NAME" README.md LICENSE
+            fi
+            rm -rf "$STAGE_DIR"
+          done
+
+          (cd dist && sha256sum docsync_*.tar.gz docsync_*.zip > checksums.txt)
+          ls -la dist
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/docsync_*.tar.gz
+            dist/docsync_*.zip
+            dist/checksums.txt
+
+  docker:
+    needs: build-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            VERSION=${{ github.ref_name }}
+          tags: |
+            ghcr.io/tangchengxiang666/docsync:${{ github.ref_name }}
+            ghcr.io/tangchengxiang666/docsync:latest
