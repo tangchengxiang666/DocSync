@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DocSync — Zero-Runtime API Spec Drift Detector & Sync Tool</title>
+  <meta name="description" content="DocSync statically scans Spring Boot, Gin, FastAPI, and NestJS code to detect drift against OpenAPI / Swagger / Apifox specs via CLI, CI, and MCP." />
+  <script>
+    (function () {
+      var saved = localStorage.getItem('docsync-theme') || 'system';
+      var resolved = saved === 'system'
+        ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        : saved;
+      document.documentElement.setAttribute('data-theme', resolved);
+      document.documentElement.setAttribute('data-theme-mode', saved);
+      var lang = localStorage.getItem('docsync-lang') || 'zh';
+      document.documentElement.setAttribute('lang', lang === 'en' ? 'en' : 'zh-CN');
+    })();
+  </script>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <!-- Header -->
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a class="brand" href="#top" aria-label="DocSync Home">
+        <span class="brand-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <rect x="3" y="3" width="8" height="10" rx="2" stroke="currentColor" stroke-width="2" />
+            <rect x="13" y="11" width="8" height="10" rx="2" stroke="currentColor" stroke-width="2" />
+            <path d="M14 6h3a2 2 0 0 1 2 2v1M10 18H7a2 2 0 0 1-2-2v-1" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </span>
+        <span class="brand-name">DocSync</span>
+        <span class="version-pill">v0.3.0</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#features" data-i18n="nav.features">核心能力</a>
+        <a href="#frameworks" data-i18n="nav.frameworks">多语言支持</a>
+        <a href="#install" data-i18n="nav.install">快速安装</a>
+        <a href="#integrations" data-i18n="nav.integrations">MCP &amp; CI</a>
+        <a href="#compare" data-i18n="nav.compare">方案对比</a>
+      </nav>
+
+      <div class="nav-actions">
+        <!-- Language Toggle -->
+        <button id="lang-toggle" class="icon-btn lang-btn" type="button" aria-label="Switch Language">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M3 12h18M12 3a14.5 14.5 0 0 1 0 18M12 3a14.5 14.5 0 0 0 0 18" stroke="currentColor" stroke-width="1.8"/>
+          </svg>
+          <span id="lang-label">EN</span>
+        </button>
+
+        <!-- Theme 3-way Switcher -->
+        <div class="theme-switch" role="group" aria-label="Theme switcher">
+          <button class="theme-opt" type="button" data-theme-value="light" data-i18n-title="theme.light" title="浅色模式" aria-label="Light theme">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2"/>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <button class="theme-opt" type="button" data-theme-value="dark" data-i18n-title="theme.dark" title="深色模式" aria-label="Dark theme">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <button class="theme-opt" type="button" data-theme-value="system" data-i18n-title="theme.system" title="跟随系统" aria-label="System theme">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="12" rx="2" stroke="currentColor" stroke-width="2"/>
+              <path d="M8 20h8M12 16v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+
+        <a class="btn btn-ghost gh-link" href="https://github.com/tangchengxiang666/DocSync" target="_blank" rel="noopener noreferrer">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.9 1.57 2.36 1.12 2.94.86.09-.67.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05A9.38 9.38 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.8-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="badge-row">
+            <span class="hero-badge" data-i18n="hero.badge">零启动静态扫描 · Pure Go · Zero CGO</span>
+          </div>
+          <h1 data-i18n="hero.title">让 API 代码与文档<br /><span class="gradient-text">永远保持一致</span></h1>
+          <p class="hero-desc" data-i18n="hero.desc">
+            无需启动服务、无需入侵业务代码。静态解析 Spring Boot / Gin / FastAPI / NestJS 源码，实时检测与 OpenAPI / Swagger / Apifox 文档的每一处漂移，支持 CI 门禁拦截与 AI Agent (MCP) 一键同步。
+          </p>
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="#install" data-i18n="hero.ctaInstall">一行命令安装</a>
+            <a class="btn btn-secondary" href="https://github.com/tangchengxiang666/DocSync" target="_blank" rel="noopener noreferrer" data-i18n="hero.ctaGithub">查看 GitHub 源码</a>
+          </div>
+          <div class="hero-metrics">
+            <div class="metric">
+              <strong>4+</strong>
+              <span data-i18n="hero.m1">主流后端框架</span>
+            </div>
+            <div class="metric">
+              <strong>0ms</strong>
+              <span data-i18n="hero.m2">应用启动成本</span>
+            </div>
+            <div class="metric">
+              <strong>3</strong>
+              <span data-i18n="hero.m3">内置 MCP 工具</span>
+            </div>
+            <div class="metric">
+              <strong>Single Binary</strong>
+              <span data-i18n="hero.m4">跨平台零依赖分发</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Interactive Terminal Preview -->
+        <div class="terminal-card">
+          <div class="terminal-bar">
+            <div class="dots" aria-hidden="true">
+              <span class="dot red"></span>
+              <span class="dot yellow"></span>
+              <span class="dot green"></span>
+            </div>
+            <div class="terminal-tabs" role="tablist">
+              <button class="term-tab active" type="button" data-term="text">Text</button>
+              <button class="term-tab" type="button" data-term="markdown">Markdown</button>
+              <button class="term-tab" type="button" data-term="json">JSON</button>
+            </div>
+          </div>
+          <div class="terminal-cmd">
+            <span class="prompt">$</span>
+            <code>docsync check --src ./src --spec ./openapi.yaml</code>
+          </div>
+          <pre class="terminal-body" id="term-output"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Core Features -->
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="features.eyebrow">CORE CAPABILITIES</span>
+          <h2 data-i18n="features.title">专为前后端高效协作打造的四大核心能力</h2>
+          <p data-i18n="features.subtitle">从本地开发、PR 代码审查到 AI 辅助编程，全链路守护接口契约一致性。</p>
+        </div>
+
+        <div class="card-grid">
+          <article class="feature-card">
+            <div class="feature-icon blue">⚡</div>
+            <h3 data-i18n="features.c1.title">零启动多语言静态解析</h3>
+            <p data-i18n="features.c1.desc">基于纯 Go 声明级 AST 静态解析源码，无需编译或启动后端服务。自动提取路由、参数、DTO 嵌套结构、泛型与校验规则。</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon red">🛡️</div>
+            <h3 data-i18n="features.c2.title">结构化 Diff 与三级告警</h3>
+            <p data-i18n="features.c2.desc">精准分级 BREAKING（破坏性变更）、WARNING（非破坏性漂移）与 ZOMBIE（文档僵尸接口），配合 --fail-on 成为可靠 CI 门禁。</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon purple">🔀</div>
+            <h3 data-i18n="features.c3.title">增量 git diff + DTO 反向追踪</h3>
+            <p data-i18n="features.c3.desc">PR 阶段仅扫描本次改动涉及的接口；即使只修改了深层嵌套的 DTO/VO，也能通过类型依赖图自动追踪到所有受影响的 Controller。</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon green">🤖</div>
+            <h3 data-i18n="features.c4.title">增量补丁与 MCP 一键同步</h3>
+            <p data-i18n="features.c4.desc">仅针对变动端点生成 OpenAPI 3.0.3 补丁并安全回写 Apifox（绝不覆盖未改动接口），原生支持 Cursor / Claude / Codex MCP 调用。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Multi-Language Frameworks -->
+    <section id="frameworks" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="fw.eyebrow">MULTI-LANGUAGE PARSERS</span>
+          <h2 data-i18n="fw.title">一套工具，覆盖主流后端技术栈</h2>
+          <p data-i18n="fw.subtitle">默认 --lang auto 自动识别项目框架，也支持显式指定解析器与 .docsyncrc.yaml 自定义忽略规则。</p>
+        </div>
+
+        <div class="fw-panel">
+          <div class="pill-tabs" role="tablist">
+            <button class="pill-tab active" type="button" data-fw="spring">Spring Boot (Java)</button>
+            <button class="pill-tab" type="button" data-fw="gin">Gin (Go)</button>
+            <button class="pill-tab" type="button" data-fw="fastapi">FastAPI (Python)</button>
+            <button class="pill-tab" type="button" data-fw="nestjs">NestJS (TypeScript)</button>
+          </div>
+          <div class="fw-content">
+            <div class="fw-info">
+              <h3 id="fw-name">Spring Boot (Java)</h3>
+              <p id="fw-desc"></p>
+              <ul id="fw-points" class="check-list"></ul>
+            </div>
+            <div class="code-box">
+              <div class="code-box-head">
+                <span id="fw-filename">ReportController.java</span>
+                <span class="lang-tag" id="fw-lang-tag">Java</span>
+              </div>
+              <pre><code id="fw-code"></code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Zero-Source Install -->
+    <section id="install" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="install.eyebrow">ZERO-SOURCE INSTALLATION</span>
+          <h2 data-i18n="install.title">无需下载源码，一行命令即刻上手</h2>
+          <p data-i18n="install.subtitle">支持 Windows / macOS / Linux 预编译单二进制、Go Install 与轻量 Docker 镜像。</p>
+        </div>
+
+        <div class="install-card">
+          <div class="pill-tabs" role="tablist">
+            <button class="pill-tab active" type="button" data-install="ps1">Windows (PowerShell)</button>
+            <button class="pill-tab" type="button" data-install="sh">macOS / Linux</button>
+            <button class="pill-tab" type="button" data-install="go">Go Install</button>
+            <button class="pill-tab" type="button" data-install="docker">Docker</button>
+          </div>
+
+          <div class="cmd-wrap">
+            <pre class="cmd-block"><code id="install-cmd"></code></pre>
+            <button class="copy-btn" type="button" data-copy-target="install-cmd" data-i18n="common.copy">复制</button>
+          </div>
+
+          <div class="install-sub">
+            <span data-i18n="install.verifyLabel">安装完成后验证版本：</span>
+            <code>docsync --version</code>
+            <span class="sep">·</span>
+            <a href="https://github.com/tangchengxiang666/DocSync/releases" target="_blank" rel="noopener noreferrer" data-i18n="install.releases">前往 GitHub Releases 手动下载 →</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MCP & GitHub Action -->
+    <section id="integrations" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="int.eyebrow">AI &amp; CI WORKFLOWS</span>
+          <h2 data-i18n="int.title">无缝融入 AI 编程与 GitHub Actions</h2>
+          <p data-i18n="int.subtitle">写完代码让 AI 自动补齐文档，提交 PR 自动拦截破坏性接口变更。</p>
+        </div>
+
+        <div class="two-col">
+          <div class="code-card">
+            <div class="code-card-head">
+              <div>
+                <h3 data-i18n="int.mcpTitle">MCP Server（Cursor / Claude / Codex）</h3>
+                <p data-i18n="int.mcpSub">暴露 check_api_drift、generate_openapi_patch、sync_to_apifox</p>
+              </div>
+              <button class="copy-btn" type="button" data-copy-target="mcp-code" data-i18n="common.copy">复制</button>
+            </div>
+            <pre><code id="mcp-code">{
+  "mcpServers": {
+    "docsync": {
+      "command": "docsync",
+      "args": ["mcp"],
+      "env": {
+        "APIFOX_ACCESS_TOKEN": "APS-xxxxxxxx"
+      }
+    }
+  }
+}</code></pre>
+          </div>
+
+          <div class="code-card">
+            <div class="code-card-head">
+              <div>
+                <h3 data-i18n="int.ciTitle">GitHub Action（PR 增量卡点）</h3>
+                <p data-i18n="int.ciSub">秒级拉取预编译二进制，自动输出 Markdown 报告到 Summary</p>
+              </div>
+              <button class="copy-btn" type="button" data-copy-target="ci-code" data-i18n="common.copy">复制</button>
+            </div>
+            <pre><code id="ci-code">- uses: tangchengxiang666/DocSync/action@v0.3.0
+  with:
+    src: ./src/main/java
+    spec: ./openapi.yaml
+    git-diff: origin/${{ github.base_ref }}
+    fail-on: breaking</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Comparison -->
+    <section id="compare" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="cmp.eyebrow">WHY DOCSYNC</span>
+          <h2 data-i18n="cmp.title">为什么选择 DocSync？</h2>
+        </div>
+
+        <div class="table-wrap">
+          <table class="cmp-table">
+            <thead>
+              <tr>
+                <th data-i18n="cmp.h1">对比维度</th>
+                <th class="highlight">DocSync</th>
+                <th data-i18n="cmp.h3">SpringDoc / Swagger 运行时</th>
+                <th data-i18n="cmp.h4">普通 OpenAPI Diff 工具</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-i18n="cmp.r1.k">无需启动应用</td>
+                <td class="highlight" data-i18n="cmp.r1.d">✓ 纯静态秒级扫描</td>
+                <td data-i18n="cmp.r1.s">✗ 需完整启动服务与依赖</td>
+                <td data-i18n="cmp.r1.o">✓ 仅对比文档文件</td>
+              </tr>
+              <tr>
+                <td data-i18n="cmp.r2.k">直接对比「源码 vs 文档」</td>
+                <td class="highlight" data-i18n="cmp.r2.d">✓ 真实源码即唯一事实源</td>
+                <td data-i18n="cmp.r2.s">△ 依赖代码内大量注解</td>
+                <td data-i18n="cmp.r2.o">✗ 只能对比文档 vs 文档</td>
+              </tr>
+              <tr>
+                <td data-i18n="cmp.r3.k">PR Breaking 拦截 &amp; 僵尸检测</td>
+                <td class="highlight" data-i18n="cmp.r3.d">✓ 原生分级 + 增量 git diff</td>
+                <td data-i18n="cmp.r3.s">✗ 无 PR 拦截能力</td>
+                <td data-i18n="cmp.r3.o">△ 无法识别代码漏改</td>
+              </tr>
+              <tr>
+                <td data-i18n="cmp.r4.k">AI Agent (MCP) &amp; Apifox 增量回写</td>
+                <td class="highlight" data-i18n="cmp.r4.d">✓ 内置 MCP + 安全增量补丁</td>
+                <td data-i18n="cmp.r4.s">✗ 不支持</td>
+                <td data-i18n="cmp.r4.o">✗ 不支持</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-left">
+        <strong>DocSync</strong>
+        <span data-i18n="footer.tagline">开源免费（MIT License）· 用纯 Go 构建的 API 契约守护工具</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/tangchengxiang666/DocSync" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/tangchengxiang666/DocSync/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/tangchengxiang666/DocSync/blob/main/README.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.docs">文档</a>
+        <a href="https://github.com/tangchengxiang666/DocSync/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>
