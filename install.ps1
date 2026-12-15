@@ -1,13 +1,19 @@
 $ErrorActionPreference = "Stop"
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+} catch {}
 
 $Repo = "tangchengxiang666/DocSync"
 $Version = if ($env:DOCSYNC_VERSION) { $env:DOCSYNC_VERSION } else { "latest" }
 $InstallDir = if ($env:DOCSYNC_INSTALL_DIR) { $env:DOCSYNC_INSTALL_DIR } else { Join-Path $HOME ".local\bin" }
 
-$Arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()) {
+$RawArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+if (-not $RawArch) { $RawArch = "AMD64" }
+$Arch = switch ($RawArch.ToLowerInvariant()) {
+    "amd64" { "amd64" }
     "x64"   { "amd64" }
     "arm64" { "arm64" }
-    default { throw "Unsupported architecture: $_" }
+    default { throw "Unsupported architecture: $RawArch" }
 }
 
 if ($Version -eq "latest") {
