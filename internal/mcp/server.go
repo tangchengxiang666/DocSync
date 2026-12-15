@@ -149,15 +149,17 @@ func toolDefinitions() []map[string]any {
 			"src":               map[string]any{"type": "string"},
 			"spec":              map[string]any{"type": "string"},
 			"spec_url":          map[string]any{"type": "string"},
-			"apifox_project_id": map[string]any{"type": "string"},
-			"apifox_token":      map[string]any{"type": "string"},
-			"apifox_base_url":   map[string]any{"type": "string"},
-			"git_diff_base":     map[string]any{"type": "string"},
-			"git_staged":        map[string]any{"type": "boolean"},
-			"format":            map[string]any{"type": "string", "enum": []string{"json", "yaml"}},
-			"endpoints":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-			"lang":              map[string]any{"type": "string"},
-			"config":            map[string]any{"type": "string"},
+			"apifox_project_id":  map[string]any{"type": "string"},
+			"apifox_module_id":   map[string]any{"type": "integer"},
+			"apifox_token":       map[string]any{"type": "string"},
+			"apifox_base_url":    map[string]any{"type": "string"},
+			"git_diff_base":      map[string]any{"type": "string"},
+			"git_staged":         map[string]any{"type": "boolean"},
+			"format":             map[string]any{"type": "string", "enum": []string{"json", "yaml"}},
+			"endpoints":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"field_descriptions": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Optional AI-generated field/endpoint descriptions (key: field name, full path like requestBody.content, or 'METHOD /path')"},
+			"lang":               map[string]any{"type": "string"},
+			"config":             map[string]any{"type": "string"},
 		},
 	}
 	syncSchema := map[string]any{
@@ -172,10 +174,11 @@ func toolDefinitions() []map[string]any {
 			"git_staged":        map[string]any{"type": "boolean"},
 			"endpoints":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			"target_folder_id":  map[string]any{"type": "integer"},
-			"dry_run":           map[string]any{"type": "boolean", "default": true},
-			"apifox_module_id":  map[string]any{"type": "integer"},
-			"lang":              map[string]any{"type": "string"},
-			"config":            map[string]any{"type": "string"},
+			"dry_run":            map[string]any{"type": "boolean", "default": true},
+			"apifox_module_id":   map[string]any{"type": "integer"},
+			"field_descriptions": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Optional AI-generated field/endpoint descriptions to fill missing descriptions before syncing to Apifox"},
+			"lang":               map[string]any{"type": "string"},
+			"config":             map[string]any{"type": "string"},
 		},
 	}
 	return []map[string]any{
@@ -198,9 +201,10 @@ type toolArgs struct {
 	Lang            string   `json:"lang"`
 	Config          string   `json:"config"`
 	Format          string   `json:"format"`
-	Endpoints       []string `json:"endpoints"`
-	TargetFolderID  int      `json:"target_folder_id"`
-	DryRun          *bool    `json:"dry_run"`
+	Endpoints         []string          `json:"endpoints"`
+	TargetFolderID    int               `json:"target_folder_id"`
+	DryRun            *bool             `json:"dry_run"`
+	FieldDescriptions map[string]string `json:"field_descriptions"`
 }
 
 func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error) {
@@ -268,12 +272,21 @@ func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error)
 		if patchFormat == "" {
 			patchFormat = "json"
 		}
-		b, sum, err := runner.PatchWithRules(code, doc, scoped, rules, patch.Options{Format: patchFormat, Endpoints: args.Endpoints})
+		b, sum, err := runner.PatchWithRules(code, doc, scoped, rules, patch.Options{
+			Format:            patchFormat,
+			Endpoints:         args.Endpoints,
+			FieldDescriptions: args.FieldDescriptions,
+		})
 		if err != nil {
 			return nil, err
 		}
+		summaryText := fmt.Sprintf("Generated %d endpoint(s).", sum.Count)
+		if len(sum.MissingDescriptions) > 0 {
+			summaryText += fmt.Sprintf("\nmissing_descriptions (%d): %s\nHint: pass field_descriptions to fill missing descriptions before syncing.",
+				len(sum.MissingDescriptions), strings.Join(sum.MissingDescriptions, ", "))
+		}
 		return &toolResult{Content: []contentBlock{
-			{Type: "text", Text: fmt.Sprintf("Generated %d endpoint(s).", sum.Count)},
+			{Type: "text", Text: summaryText},
 			{Type: "text", Text: string(b)},
 		}, IsError: false}, nil
 	case "sync_to_apifox":
@@ -296,7 +309,11 @@ func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error)
 		if err != nil {
 			return nil, err
 		}
-		b, sum, err := runner.PatchWithRules(code, doc, scoped, rules, patch.Options{Format: "json", Endpoints: args.Endpoints})
+		b, sum, err := runner.PatchWithRules(code, doc, scoped, rules, patch.Options{
+			Format:            "json",
+			Endpoints:         args.Endpoints,
+			FieldDescriptions: args.FieldDescriptions,
+		})
 		if err != nil {
 			return nil, err
 		}

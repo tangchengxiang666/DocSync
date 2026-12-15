@@ -19,9 +19,10 @@ import (
 
 // Options configures the interactive TUI session.
 type Options struct {
-	Version       string
-	Code          *ir.Contract
-	Report        *diff.Report
+	Version            string
+	Code               *ir.Contract
+	Doc                *ir.Contract
+	Report             *diff.Report
 	Lang          i18n.Lang
 	ApifoxProject      string
 	ApifoxModuleID     int
@@ -277,8 +278,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			raw, sum, err := patch.Generate(m.opts.Code, m.opts.Report, patch.Options{
-				Format:    "json",
-				Endpoints: keys,
+				Format:      "json",
+				Endpoints:   keys,
+				ExistingDoc: m.opts.Doc,
 			})
 			if err != nil {
 				m.statusMsg = err.Error()
@@ -322,8 +324,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) runApifoxSync(keys []string) tea.Cmd {
 	return func() tea.Msg {
 		raw, sum, err := patch.Generate(m.opts.Code, m.opts.Report, patch.Options{
-			Format:    "json",
-			Endpoints: keys,
+			Format:      "json",
+			Endpoints:   keys,
+			ExistingDoc: m.opts.Doc,
 		})
 		if err != nil {
 			return syncResultMsg{err: err}
@@ -467,8 +470,9 @@ func (m Model) View() string {
 			rightLines = append(rightLines, dimStyle.Render(i18n.T(m.lang, "tui.no_selection_patch")))
 		} else {
 			raw, _, err := patch.Generate(m.opts.Code, m.opts.Report, patch.Options{
-				Format:    "json",
-				Endpoints: keys,
+				Format:      "json",
+				Endpoints:   keys,
+				ExistingDoc: m.opts.Doc,
 			})
 			if err != nil {
 				rightLines = append(rightLines, brStyle.Render(err.Error()))

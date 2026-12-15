@@ -28,6 +28,7 @@ type Parameter struct {
 
 // Schema describes a JSON-like type tree.
 type Schema struct {
+	Name        string // optional source type name for reusable components.schemas ($ref)
 	Type        string // string, integer, number, boolean, array, object, any
 	Format      string
 	Required    bool

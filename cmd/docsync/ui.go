@@ -90,6 +90,7 @@ func newUI() *cobra.Command {
 			return tui.Run(tui.Options{
 				Version:            version,
 				Code:               code,
+				Doc:                doc,
 				Report:             rep,
 				Lang:               uiLang,
 				ApifoxProject:      sf.apifoxProject,
