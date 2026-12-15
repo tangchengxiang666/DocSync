@@ -1,0 +1,65 @@
+openapi: 3.0.3
+info:
+  title: Gin Demo API
+  version: 1.0.0
+paths:
+  /api/v1/users/{id}:
+    get:
+      summary: Get user by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  name:
+                    type: string
+                  avatarId:
+                    type: string
+  /api/v1/users:
+    post:
+      summary: Create or update user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+                - age
+              properties:
+                name:
+                  type: string
+                age:
+                  type: integer
+                email:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  name:
+                    type: string
+  /api/v1/users/legacy:
+    delete:
+      summary: Legacy delete endpoint (Zombie)
+      responses:
+        "200":
+          description: OK

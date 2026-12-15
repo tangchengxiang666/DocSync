@@ -1,0 +1,71 @@
+openapi: 3.0.3
+info:
+  title: NestJS Demo API
+  version: 1.0.0
+paths:
+  /api/v1/tasks/{id}:
+    get:
+      summary: Get task
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                  - title
+                properties:
+                  id:
+                    type: number
+                  title:
+                    type: string
+                  assignee:
+                    type: string
+  /api/v1/tasks:
+    post:
+      summary: Create task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - title
+                - priority
+              properties:
+                title:
+                  type: string
+                priority:
+                  type: number
+                note:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                  - title
+                properties:
+                  id:
+                    type: number
+                  title:
+                    type: string
+  /api/v1/tasks/legacy:
+    delete:
+      summary: Legacy task cleanup (Zombie)
+      responses:
+        "200":
+          description: OK

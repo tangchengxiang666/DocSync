@@ -1,0 +1,72 @@
+openapi: 3.0.3
+info:
+  title: FastAPI Demo API
+  version: 1.0.0
+paths:
+  /api/v1/orders/{order_id}:
+    get:
+      summary: Get order
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                  - order_no
+                  - channel
+                properties:
+                  id:
+                    type: integer
+                  order_no:
+                    type: string
+                  channel:
+                    type: string
+  /api/v1/orders:
+    post:
+      summary: Create order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - order_no
+                - amount
+              properties:
+                order_no:
+                  type: string
+                amount:
+                  type: number
+                remark:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                  - order_no
+                properties:
+                  id:
+                    type: integer
+                  order_no:
+                    type: string
+  /api/v1/orders/legacy:
+    delete:
+      summary: Legacy order removal (Zombie)
+      responses:
+        "200":
+          description: OK

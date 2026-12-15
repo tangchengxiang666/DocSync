@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to **DocSync** will be documented in this file.
+
+## [v0.3.0] - 2026-12-15
+
+### Added
+- **Multi-language parser plugin registry (`--lang auto`)**:
+  - **Gin (Go)** static parser powered by `go/ast` (chained `.Group()`, `ShouldBindJSON`/`ShouldBindQuery`, `reflect.StructTag`, `Result[T]`, `gin.H`, inline `FuncLit`, receiver methods, incremental `ParseChanged`)
+  - **FastAPI (Python)** two-phase static parser (`APIRouter`, cross-file `include_router`, multi-line signatures & `-> ReturnType`, multi-level Pydantic `BaseModel` inheritance, `list[T]`, `Optional[T]`, `T | None`, `Depends` filtering, incremental `ParseChanged`)
+  - **NestJS (TypeScript)** static parser (lightweight TS lexer, `@Controller` / `@Get/Post/Put/Delete/Patch`, `@Body`/`@Query` DTO expansion/`@Param`/`@Headers`, `Promise<Result<T>>` / `Array<T>` unwrapping, optional `?` fields, incremental `ParseChanged`)
+- **`.docsyncrc.yaml` configuration & rule filtering**:
+  - Upward config auto-discovery and CLI flag precedence
+  - `ignore_paths` (`*` / `**`), `ignore_endpoints`, `ignore_fields` (`*.field`), `ignore_zombies`, and `severity_overrides`
+- **Zero-source distribution & CI/CD**:
+  - GitHub Releases cross-platform single binaries (`linux/darwin/windows × amd64/arm64`) + `checksums.txt`
+  - One-line installers (`install.sh`, `install.ps1`), multi-arch Docker image (`ghcr.io/tangchengxiang666/docsync`), and prebuilt-first GitHub Action
+  - Bilingual documentation (`README.md` / `README.en.md`) and demo projects for Spring Boot, Gin, FastAPI, and NestJS
+
+## [v0.2.0] - 2026-12-15
+
+### Added
+- **Pure Go stdio MCP Server (`docsync mcp`)**: exposes `check_api_drift`, `generate_openapi_patch`, and `sync_to_apifox` (with `dry_run: true` default)
+- **Remote Spec Adapters**: HTTP(S) OpenAPI/Swagger URL adapter (`--spec-url`, `--spec-header`) and Apifox Open API v1 client (`--apifox-project`, `export-openapi` & safe incremental `import-openapi`)
+- **Incremental OpenAPI 3.0.3 Patch Generator (`docsync patch`)**: exports only drifted endpoints without touching unchanged or zombie routes
+- **Incremental `git diff` Mode (`--git-diff`, `--git-staged`)**: reverse DTO dependency graph tracing with `CompareScoped`
+
+## [v0.1.0] - 2026-12-15
+
+### Added
+- Initial MVP: pure Go zero-CGO Spring Boot (Java) static parser, OpenAPI 3.0 JSON/YAML loader, structured drift engine (`BREAKING` / `WARNING` / `ZOMBIE`), `text` / `markdown` / `json` reporters, Cobra CLI, GitHub Action, and `examples/spring-boot-demo`
