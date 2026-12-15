@@ -244,8 +244,10 @@ func renderInitConfig(lang, src, spec, specURL, apifoxProject string) string {
 	case apifoxProject != "":
 		fmt.Fprintf(&b, "apifox_project: %q\n", apifoxProject)
 		b.WriteString("# 注意：请通过环境变量 APIFOX_ACCESS_TOKEN 传入 Apifox Token，切勿明文写入仓库\n")
-		b.WriteString("# 如为私有化部署 Apifox，可取消下一行注释并填写自定义地址：\n")
-		b.WriteString("# apifox_base_url: https://api.apifox.com\n")
+		b.WriteString("# 如需同步到指定模块或目录，取消下行注释并填入对应数字 ID：\n")
+		b.WriteString("# apifox_module_id: 0       # 多模块项目的目标模块 ID\n")
+		b.WriteString("# apifox_target_folder: 0   # 目标目录 ID（targetEndpointFolderId）\n")
+		b.WriteString("# apifox_base_url: https://api.apifox.com # 私有化部署 Apifox 时填写\n")
 		b.WriteString("# spec: ./openapi.yaml\n")
 		b.WriteString("# spec_url: https://api.example.com/v3/api-docs\n")
 	case spec != "":

@@ -12,6 +12,7 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/i18n"
 	"github.com/tangchengxiang666/DocSync/internal/mcp"
 	"github.com/tangchengxiang666/DocSync/internal/patch"
+	"github.com/tangchengxiang666/DocSync/internal/progress"
 	"github.com/tangchengxiang666/DocSync/internal/reporter"
 	"github.com/tangchengxiang666/DocSync/internal/runner"
 	"github.com/spf13/cobra"
@@ -42,6 +43,7 @@ type sourceFlags struct {
 	specURL       string
 	specHeaders   []string
 	apifoxProject string
+	apifoxModule  int
 	apifoxToken   string
 	apifoxBaseURL string
 	gitDiff       string
@@ -54,6 +56,7 @@ func (s *sourceFlags) bind(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&s.specURL, "spec-url", "", "OpenAPI 3.0 spec URL")
 	cmd.Flags().StringArrayVar(&s.specHeaders, "spec-header", nil, "HTTP header for spec-url (Key:Value), repeatable")
 	cmd.Flags().StringVar(&s.apifoxProject, "apifox-project", "", "Apifox project id")
+	cmd.Flags().IntVar(&s.apifoxModule, "apifox-module", 0, "Apifox target module id (for multi-module projects)")
 	cmd.Flags().StringVar(&s.apifoxToken, "apifox-token", "", "Apifox access token")
 	cmd.Flags().StringVar(&s.apifoxBaseURL, "apifox-base-url", "", "Apifox API base URL")
 	cmd.Flags().StringVar(&s.gitDiff, "git-diff", "", "git base ref for incremental scan")
@@ -96,17 +99,17 @@ func (s *sourceFlags) docSourceForCompare(patchSync bool) (runner.DocSource, err
 		if hasSpec {
 			return runner.DocSource{
 				SpecFile: s.spec, SpecHeaders: headers,
-				ApifoxProjectID: s.apifoxProject, ApifoxToken: s.apifoxToken, ApifoxBaseURL: s.apifoxBaseURL,
+				ApifoxProjectID: s.apifoxProject, ApifoxModuleID: s.apifoxModule, ApifoxToken: s.apifoxToken, ApifoxBaseURL: s.apifoxBaseURL,
 			}, nil
 		}
 		if hasURL {
 			return runner.DocSource{
 				SpecURL: s.specURL, SpecHeaders: headers,
-				ApifoxProjectID: s.apifoxProject, ApifoxToken: s.apifoxToken, ApifoxBaseURL: s.apifoxBaseURL,
+				ApifoxProjectID: s.apifoxProject, ApifoxModuleID: s.apifoxModule, ApifoxToken: s.apifoxToken, ApifoxBaseURL: s.apifoxBaseURL,
 			}, nil
 		}
 		return runner.DocSource{
-			ApifoxProjectID: s.apifoxProject, ApifoxToken: s.apifoxToken, ApifoxBaseURL: s.apifoxBaseURL,
+			ApifoxProjectID: s.apifoxProject, ApifoxModuleID: s.apifoxModule, ApifoxToken: s.apifoxToken, ApifoxBaseURL: s.apifoxBaseURL,
 		}, nil
 	}
 
@@ -125,7 +128,7 @@ func (s *sourceFlags) docSourceForCompare(patchSync bool) (runner.DocSource, err
 	}
 	return runner.DocSource{
 		SpecFile: s.spec, SpecURL: s.specURL, SpecHeaders: headers,
-		ApifoxProjectID: s.apifoxProject, ApifoxToken: s.apifoxToken, ApifoxBaseURL: s.apifoxBaseURL,
+		ApifoxProjectID: s.apifoxProject, ApifoxModuleID: s.apifoxModule, ApifoxToken: s.apifoxToken, ApifoxBaseURL: s.apifoxBaseURL,
 	}, nil
 }
 
@@ -137,7 +140,7 @@ func compareDocSource(src runner.DocSource) runner.DocSource {
 		return runner.DocSource{SpecURL: src.SpecURL, SpecHeaders: src.SpecHeaders}
 	}
 	return runner.DocSource{
-		ApifoxProjectID: src.ApifoxProjectID, ApifoxToken: src.ApifoxToken, ApifoxBaseURL: src.ApifoxBaseURL,
+		ApifoxProjectID: src.ApifoxProjectID, ApifoxModuleID: src.ApifoxModuleID, ApifoxToken: src.ApifoxToken, ApifoxBaseURL: src.ApifoxBaseURL,
 	}
 }
 
@@ -198,25 +201,33 @@ func runCheck(sf sourceFlags, co checkOpts, format, failOn string, noColor bool,
 		return 2, fmt.Errorf("unknown fail-on %q", failOn)
 	}
 
+	uiLang, err := i18n.Resolve(co.uiLang)
+	if err != nil {
+		return 2, err
+	}
+
+	bar := progress.NewStderr(3)
+	defer bar.Done()
+
 	lang := co.lang
 	if lang == "" {
 		lang = "auto"
 	}
+	bar.Step(1, i18n.T(uiLang, "progress.parse"))
 	code, scoped, err := runner.ParseCode(runner.ScanOptions{
 		Src: sf.src, Lang: lang, GitDiffBase: sf.gitDiff, GitStaged: sf.gitStaged,
 	})
 	if err != nil {
 		return 2, fmt.Errorf("parse source: %w", err)
 	}
+	bar.Step(2, i18n.T(uiLang, "progress.load"))
 	doc, err := runner.LoadDoc(compareSrc)
 	if err != nil {
 		return 2, fmt.Errorf("load spec: %w", err)
 	}
-	uiLang, err := i18n.Resolve(co.uiLang)
-	if err != nil {
-		return 2, err
-	}
+	bar.Step(3, i18n.T(uiLang, "progress.diff"))
 	report := runner.CompareWithRules(code, doc, scoped, co.rules)
+	bar.Done()
 
 	switch format {
 	case "text":
@@ -248,9 +259,12 @@ func newPatch() *cobra.Command {
 		Short:        "Generate incremental OpenAPI patch for drifted endpoints",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			co, err := mergePatchOptions(cmd, &sf, configPath, lang, syncApifox)
+			co, cfgTargetFolder, err := mergePatchOptions(cmd, &sf, configPath, lang, syncApifox)
 			if err != nil {
 				return err
+			}
+			if !cmd.Flags().Changed("target-folder") && cfgTargetFolder > 0 {
+				targetFolder = cfgTargetFolder
 			}
 			return runPatch(sf, co, output, format, endpoints, syncApifox, targetFolder, dryRun, os.Stdout, os.Stderr)
 		},
@@ -302,8 +316,9 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 				return err
 			}
 			_, err = (&apifox.Client{
-				ProjectID: sf.apifoxProject, Token: sf.apifoxToken, BaseURL: sf.apifoxBaseURL,
+				ProjectID: sf.apifoxProject, ModuleID: sf.apifoxModule, Token: sf.apifoxToken, BaseURL: sf.apifoxBaseURL,
 			}).ImportOpenAPI(context.Background(), importJSON, apifox.ImportOptions{
+				ModuleID:       sf.apifoxModule,
 				TargetFolderID: targetFolder,
 				DryRun:         dryRun,
 			})
@@ -382,6 +397,9 @@ func applyConfigToFlags(cmd *cobra.Command, sf *sourceFlags, cfg *config.Config,
 	if cfg.ApifoxBaseURL != "" && !cmd.Flags().Changed("apifox-base-url") {
 		sf.apifoxBaseURL = cfg.ApifoxBaseURL
 	}
+	if cfg.ApifoxModuleID > 0 && !cmd.Flags().Changed("apifox-module") {
+		sf.apifoxModule = cfg.ApifoxModuleID
+	}
 	return co
 }
 
@@ -415,21 +433,23 @@ func mergeCheckOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang, fo
 	return co, format, failOn, nil
 }
 
-func mergePatchOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang string, syncApifox bool) (checkOpts, error) {
+func mergePatchOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang string, syncApifox bool) (checkOpts, int, error) {
 	cfg, err := loadConfigFile(configPath)
 	if err != nil {
-		return checkOpts{}, err
+		return checkOpts{}, 0, err
 	}
 	co := checkOpts{lang: lang, rules: diff.FilterRules{}}
+	targetFolder := 0
 	if cfg != nil {
 		co = applyConfigToFlags(cmd, sf, cfg, syncApifox)
 		if cmd.Flags().Changed("lang") {
 			co.lang = lang
 		}
+		targetFolder = cfg.ApifoxTargetFolder
 	} else if lang != "" {
 		co.lang = lang
 	}
-	return co, nil
+	return co, targetFolder, nil
 }
 
 func shouldFail(report *diff.Report, failOn string) bool {

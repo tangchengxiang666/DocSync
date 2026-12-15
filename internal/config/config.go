@@ -17,8 +17,10 @@ type Config struct {
 	Src           string `yaml:"src"`
 	Spec          string `yaml:"spec"`
 	SpecURL       string `yaml:"spec_url"`
-	ApifoxProject string `yaml:"apifox_project"`
-	ApifoxBaseURL string `yaml:"apifox_base_url"`
+	ApifoxProject      string `yaml:"apifox_project"`
+	ApifoxBaseURL      string `yaml:"apifox_base_url"`
+	ApifoxModuleID     int    `yaml:"apifox_module_id"`
+	ApifoxTargetFolder int    `yaml:"apifox_target_folder"`
 	Format        string `yaml:"format"`
 	FailOn        string `yaml:"fail_on"`
 	UILang        string `yaml:"ui_lang"`

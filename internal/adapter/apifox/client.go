@@ -22,6 +22,7 @@ const maxResponseBody = 32 << 20
 // Client talks to Apifox OpenAPI export/import APIs.
 type Client struct {
 	ProjectID  string
+	ModuleID   int
 	Token      string
 	BaseURL    string
 	APIVersion string
@@ -30,6 +31,7 @@ type Client struct {
 
 // ImportOptions configures incremental import.
 type ImportOptions struct {
+	ModuleID       int
 	TargetFolderID int
 	DryRun         bool
 }
@@ -73,7 +75,22 @@ func (c *Client) Load() (*ir.Contract, error) {
 	if err != nil {
 		return nil, err
 	}
-	body := []byte(`{"scope":{"type":"ALL"},"options":{"includeApifoxExtensionProperties":false,"addFoldersToTags":false},"oasVersion":"3.0","exportFormat":"JSON"}`)
+	exportReq := map[string]any{
+		"scope": map[string]any{"type": "ALL"},
+		"options": map[string]any{
+			"includeApifoxExtensionProperties": false,
+			"addFoldersToTags":                 false,
+		},
+		"oasVersion":   "3.0",
+		"exportFormat": "JSON",
+	}
+	if nc.ModuleID > 0 {
+		exportReq["moduleId"] = nc.ModuleID
+	}
+	body, err := json.Marshal(exportReq)
+	if err != nil {
+		return nil, err
+	}
 	apiURL := fmt.Sprintf("%s/v1/projects/%s/export-openapi?locale=zh-CN", nc.BaseURL, url.PathEscape(nc.ProjectID))
 	data, err := nc.doRequest(context.Background(), http.MethodPost, apiURL, body)
 	if err != nil {
@@ -100,6 +117,13 @@ func (c *Client) ImportOpenAPI(ctx context.Context, patchJSON []byte, opts Impor
 			"prependBasePath":               false,
 			"deleteUnmatchedResources":      false,
 		},
+	}
+	moduleID := opts.ModuleID
+	if moduleID <= 0 {
+		moduleID = nc.ModuleID
+	}
+	if moduleID > 0 {
+		reqBody["moduleId"] = moduleID
 	}
 	if opts.TargetFolderID > 0 {
 		reqBody["options"].(map[string]any)["targetEndpointFolderId"] = opts.TargetFolderID

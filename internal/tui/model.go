@@ -23,10 +23,12 @@ type Options struct {
 	Code          *ir.Contract
 	Report        *diff.Report
 	Lang          i18n.Lang
-	ApifoxProject string
-	ApifoxToken   string
-	ApifoxBaseURL string
-	ExportPath    string
+	ApifoxProject      string
+	ApifoxModuleID     int
+	ApifoxTargetFolder int
+	ApifoxToken        string
+	ApifoxBaseURL      string
+	ExportPath         string
 }
 
 type filterMode int
@@ -303,7 +305,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.confirmSync = true
-			m.statusMsg = i18n.T(m.lang, "tui.confirm_sync", len(keys), m.opts.ApifoxProject)
+			targetDesc := m.opts.ApifoxProject
+			if m.opts.ApifoxModuleID > 0 {
+				targetDesc += fmt.Sprintf(" (module=%d)", m.opts.ApifoxModuleID)
+			}
+			if m.opts.ApifoxTargetFolder > 0 {
+				targetDesc += fmt.Sprintf(" (folder=%d)", m.opts.ApifoxTargetFolder)
+			}
+			m.statusMsg = i18n.T(m.lang, "tui.confirm_sync", len(keys), targetDesc)
 			m.statusIsError = false
 		}
 	}
@@ -321,12 +330,17 @@ func (m Model) runApifoxSync(keys []string) tea.Cmd {
 		}
 		client := &apifox.Client{
 			ProjectID: m.opts.ApifoxProject,
+			ModuleID:  m.opts.ApifoxModuleID,
 			Token:     m.opts.ApifoxToken,
 			BaseURL:   m.opts.ApifoxBaseURL,
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if _, err := client.ImportOpenAPI(ctx, raw, apifox.ImportOptions{DryRun: false}); err != nil {
+		if _, err := client.ImportOpenAPI(ctx, raw, apifox.ImportOptions{
+			ModuleID:       m.opts.ApifoxModuleID,
+			TargetFolderID: m.opts.ApifoxTargetFolder,
+			DryRun:         false,
+		}); err != nil {
 			return syncResultMsg{err: err}
 		}
 		return syncResultMsg{count: sum.Count}
