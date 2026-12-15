@@ -1,22 +1,45 @@
 # DocSync
 
-DocSync 是面向多语言 Web 框架与 OpenAPI 3.0 的 **API 文档与代码一致性** 静态检测 CLI（v0.3）。它在 CI 或本地对比控制器/DTO 与规格说明，支持增量 git diff 扫描、OpenAPI 补丁生成、Apifox 同步、MCP Server 与 `.docsyncrc.yaml` 规则过滤。
+English | [简体中文](./README.zh-CN.md)
 
-## 核心能力
+[![Release](https://img.shields.io/github/v/release/tangchengxiang666/DocSync)](https://github.com/tangchengxiang666/DocSync/releases)
+[![CI](https://github.com/tangchengxiang666/DocSync/actions/workflows/ci.yml/badge.svg)](https://github.com/tangchengxiang666/DocSync/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-- 纯 Go、零 CGO：**Spring Boot** / **Gin** / **FastAPI** / **NestJS** 声明级静态解析，`--lang auto` 自动探测
-- 本地 / URL / Apifox 项目导出加载 OpenAPI 3.0（JSON / YAML）
-- 端点按 `Method + 路径模板` 匹配，递归对比请求体与 200 响应字段
-- **增量模式**：`--git-diff` / `--git-staged` 仅扫描受影响 Controller
-- **`patch`**：生成 OpenAPI 3.0.3 增量补丁（仅含漂移端点）
-- **`mcp`**：stdio MCP Server，供 Cursor / Claude / Codex 调用
-- 输出 **text / markdown / json**，可配置 `--fail-on` 控制退出码
+**Zero-runtime API spec drift detector & sync tool** — statically scan your source code without starting the server, detect every drift between code and OpenAPI / Swagger / Apifox specs, block breaking changes in CI, and sync updates via CLI or AI Agent (MCP).
 
-## 零源码安装（推荐）
+## Key Features
 
-无需下载源代码，任选以下一种方式即可直接使用：
+- **Pure Go, zero CGO**: declarative static analysis for **Spring Boot (Java)**, **Gin (Go)**, **FastAPI (Python)**, and **NestJS (TypeScript)** with automatic framework detection (`--lang auto`)
+- **Multiple Spec Sources**: load OpenAPI 3.0 (JSON / YAML) from local files, remote HTTP(S) URLs, or Apifox projects
+- **Structured Drift Classification**:
+  - `BREAKING`: removed response fields, type changes, newly required request fields/parameters, optional-to-required changes
+  - `WARNING`: undocumented endpoints, newly added optional request fields or response fields, path parameter name mismatches
+  - `ZOMBIE`: stale endpoints that exist in docs but were removed from code
+- **Incremental `git diff` Mode**: `--git-diff` / `--git-staged` scans only changed controllers and controllers transitively affected by modified DTOs/VOs
+- **Incremental OpenAPI Patch (`patch`)**: generate OpenAPI 3.0.3 patches containing only drifted endpoints and safely sync back to Apifox without touching untouched endpoints
+- **Native MCP Server (`mcp`)**: stdio MCP server exposing `check_api_drift`, `generate_openapi_patch`, and `sync_to_apifox` for Cursor / Claude / Codex
+- **Flexible Rules & Reports**: `.docsyncrc.yaml` ignore rules & severity overrides; `text` / `markdown` / `json` outputs with configurable `--fail-on` exit codes
 
-### 方式一：一键安装预编译二进制（支持 Windows / macOS / Linux）
+## Example Output
+
+```text
+DocSync Report — Checked 4 endpoints (3 drifted, 1 breaking, 1 warning, 1 zombie)
+
+[BREAKING] POST /social/report/page
+  ~ requestBody.startTime: type changed (integer -> string)
+  + response.200.data.list[].auditorAvatarId (missing in doc)
+
+[WARNING]  POST /social/report/export
+  + endpoint exists in code, missing in OpenAPI spec
+
+[ZOMBIE]   DELETE /social/report/legacy
+  - endpoint exists in doc, not found in code
+```
+
+## Installation (No Source Code Required)
+
+### Option 1: One-Line Prebuilt Binary Install (Recommended)
 
 ```bash
 # macOS / Linux
@@ -28,15 +51,15 @@ curl -fsSL https://raw.githubusercontent.com/tangchengxiang666/DocSync/main/inst
 irm https://raw.githubusercontent.com/tangchengxiang666/DocSync/main/install.ps1 | iex
 ```
 
-也可直接前往 [GitHub Releases](https://github.com/tangchengxiang666/DocSync/releases) 手动下载对应平台的单二进制压缩包。
+You can also download prebuilt archives directly from [GitHub Releases](https://github.com/tangchengxiang666/DocSync/releases).
 
-### 方式二：Go 一行安装
+### Option 2: Go Install
 
 ```bash
 go install github.com/tangchengxiang666/DocSync/cmd/docsync@latest
 ```
 
-### 方式三：Docker 运行（无需安装任何本地环境）
+### Option 3: Docker
 
 ```bash
 docker run --rm -v "$PWD:/work" -w /work \
@@ -44,13 +67,13 @@ docker run --rm -v "$PWD:/work" -w /work \
   --src ./src/main/java --spec ./openapi.yaml
 ```
 
-### 验证安装
+### Verify Installation
 
 ```bash
 docsync --version
 ```
 
-## 10 秒体验
+## 10-Second Demo
 
 ```bash
 docsync check \
@@ -59,77 +82,79 @@ docsync check \
   --format text --no-color
 ```
 
-示例工程故意包含 1 处 Breaking、1 处 Warning、1 处 Zombie，以及 1 个完全一致端点。
+The demo project intentionally includes 1 Breaking change, 1 Warning, 1 Zombie endpoint, and 1 fully matching endpoint.
 
-## 命令
+## CLI Reference
 
 ```text
-docsync check  --src <目录> (--spec | --spec-url | --apifox-project) [选项]
-docsync patch  --src <目录> (--spec | --spec-url | --apifox-project) [选项]
-docsync mcp    # 启动 MCP Server（stdio）
+docsync check  --src <dir> (--spec | --spec-url | --apifox-project) [flags]
+docsync patch  --src <dir> (--spec | --spec-url | --apifox-project) [flags]
+docsync mcp    # Start MCP server over stdio
 ```
 
-### check / patch 共用参数
+### Shared Flags (`check` / `patch`)
 
-| 参数 | 说明 |
-|------|------|
-| `--src` | 源码根目录（可在 `.docsyncrc.yaml` 中配置） |
-| `--lang` | 解析器：`auto`（默认）、`spring-boot`、`gin`、`fastapi`、`nestjs` |
-| `--config` | 显式指定 `.docsyncrc.yaml`（默认从当前目录向上发现） |
-| `--spec` | 本地 OpenAPI 文件（与 `--spec-url` / `--apifox-project` 三选一） |
-| `--spec-url` | 远程 OpenAPI URL（http/https） |
-| `--spec-header` | 拉取 URL 时附加 Header（`Key:Value`，可重复） |
-| `--apifox-project` | Apifox 项目 ID |
-| `--apifox-token` | Apifox Token（或环境变量 `APIFOX_ACCESS_TOKEN`） |
-| `--apifox-base-url` | Apifox API 基址（默认 `https://api.apifox.com`） |
-| `--git-diff` | 与指定 git ref 对比的增量扫描 |
-| `--git-staged` | 仅扫描暂存区变更 |
+| Flag | Description |
+|------|-------------|
+| `--src` | Source root directory (optional when set in `.docsyncrc.yaml`) |
+| `--lang` | Parser: `auto` (default), `spring-boot`, `gin`, `fastapi`, `nestjs` |
+| `--config` | Explicit path to `.docsyncrc.yaml` (auto-discovered upward by default) |
+| `--spec` | Local OpenAPI 3.0 file (mutually exclusive with `--spec-url` / `--apifox-project`) |
+| `--spec-url` | Remote OpenAPI HTTP(S) URL |
+| `--spec-header` | Extra HTTP header for `--spec-url` (`Key:Value`, repeatable) |
+| `--apifox-project` | Apifox project ID |
+| `--apifox-token` | Apifox access token (or `APIFOX_ACCESS_TOKEN` env var) |
+| `--apifox-base-url` | Apifox API base URL (default `https://api.apifox.com`) |
+| `--git-diff` | Incremental scan against a git base ref (e.g. `origin/main`) |
+| `--git-staged` | Scan staged git changes only |
 
-### patch 专用
+### `check` Flags
 
-| 参数 | 默认 | 说明 |
-|------|------|------|
-| `--output` | stdout | 补丁输出路径 |
-| `--format` | `json` | `json` / `yaml` |
-| `--endpoints` | 全部漂移 | 过滤端点，如 `POST /social/report/page` |
-| `--sync-apifox` | `false` | 将补丁导入 Apifox |
-| `--target-folder` | | Apifox 目标目录 ID |
-| `--dry-run` | `false` | 仅预览 Apifox 导入 |
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--format` | `text` | Output format: `text`, `markdown`, `json` |
+| `--fail-on` | `breaking` | Fail threshold: `breaking`, `warning`, `none` |
+| `--no-color` | `false` | Disable ANSI colors |
 
-### check 专用
+**Exit codes**: `0` passed; `1` threshold exceeded (`--fail-on`); `2` invalid flags or runtime error.
 
-| 参数 | 默认 | 说明 |
-|------|------|------|
-| `--format` | `text` | `text` / `markdown` / `json` |
-| `--fail-on` | `breaking` | `breaking` / `warning` / `none` |
-| `--no-color` | `false` | 关闭终端彩色输出 |
+### `patch` Flags
 
-**退出码**：`0` 未触发阈值；`1` 触发 `--fail-on`；`2` 参数或运行错误。
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--output` | stdout | Output file path for generated OpenAPI patch |
+| `--format` | `json` | Patch format: `json` or `yaml` |
+| `--endpoints` | all drifted | Filter specific endpoints, e.g. `POST /social/report/page` |
+| `--sync-apifox` | `false` | Import incremental patch into Apifox |
+| `--target-folder` | | Target Apifox folder ID |
+| `--dry-run` | `false` | Preview Apifox import without writing |
 
-## Apifox 与增量补丁
+## Apifox & Incremental Patch
 
 ```bash
-# 对比（从 Apifox 导出 OpenAPI）
-./docsync check --src ./src/main/java --apifox-project YOUR_PROJECT_ID
+export APIFOX_ACCESS_TOKEN="APS-xxxxxxxx"
 
-# 生成增量补丁并预览导入（不写入）
-./docsync patch --src ./src/main/java --spec ./openapi.yaml --sync-apifox \
+# Compare source code against an Apifox project
+docsync check --src ./src/main/java --apifox-project YOUR_PROJECT_ID
+
+# Generate an incremental patch and preview Apifox import (no remote write)
+docsync patch --src ./src/main/java --spec ./openapi.yaml --sync-apifox \
   --apifox-project YOUR_PROJECT_ID --dry-run
 ```
 
-## 增量 git diff
+## Incremental `git diff` Mode
 
 ```bash
-./docsync check --src ./src/main/java --spec ./openapi.yaml --git-diff origin/main
-./docsync check --src ./src/main/java --spec ./openapi.yaml --git-staged
+docsync check --src ./src/main/java --spec ./openapi.yaml --git-diff origin/main
+docsync check --src ./src/main/java --spec ./openapi.yaml --git-staged
 ```
 
-## `.docsyncrc.yaml`
+## Configuration (`.docsyncrc.yaml`)
 
-在项目根放置配置文件后，可直接运行 `docsync check`（无需重复传入 `--src` / `--spec`）：
+Place `.docsyncrc.yaml` in your repository root to run `docsync check` with zero flags:
 
 ```yaml
-parser: spring-boot   # auto | spring-boot | gin | fastapi | nestjs
+parser: auto            # auto | spring-boot | gin | fastapi | nestjs
 src: ./examples/spring-boot-demo/src/main/java
 spec: ./examples/spring-boot-demo/openapi.yaml
 format: text
@@ -146,44 +171,69 @@ rules:
     type_changed: warning
 ```
 
-**优先级**：CLI 显式 flag > 配置文件 > 内置默认值。相对路径 `src` / `spec` 以配置文件所在目录为基准解析。
+**Precedence**: explicit CLI flags > config file > built-in defaults. Relative `src` and `spec` paths are resolved relative to the config file directory.
 
-## MCP 配置示例
+## MCP Server (Cursor / Claude / Codex)
 
-在 Cursor / Claude Desktop / Codex 的 MCP 配置中加入：
+Add DocSync to your MCP client configuration:
 
 ```json
 {
   "mcpServers": {
     "docsync": {
       "command": "docsync",
-      "args": ["mcp"]
+      "args": ["mcp"],
+      "env": {
+        "APIFOX_ACCESS_TOKEN": "APS-xxxxxxxx"
+      }
     }
   }
 }
 ```
 
-或指定二进制绝对路径。工具：`check_api_drift`、`generate_openapi_patch`、`sync_to_apifox`（`dry_run` 默认为 `true`）。
-
-## 架构
-
-```text
-cmd/docsync          CLI (cobra) + mcp 子命令
-internal/parser      多语言解析（Spring Boot / Gin / FastAPI / NestJS）→ IR
-internal/config      .docsyncrc.yaml 加载与校验
-internal/diff        IR 对比引擎（含 CompareScoped）与规则过滤
-internal/adapter     OpenAPI / URL / Apifox → IR
-internal/patch       增量 OpenAPI 3.0.3 补丁
-internal/gitdiff     安全 git 变更文件枚举
-internal/mcp         stdio MCP Server
-internal/reporter    text / markdown / json 报告
-internal/ir          统一契约中间模型
-```
+Exposed MCP tools:
+- `check_api_drift`: detect drift between source code and OpenAPI / URL / Apifox
+- `generate_openapi_patch`: generate an OpenAPI 3.0.3 patch for drifted endpoints only
+- `sync_to_apifox`: safely sync incremental patches to Apifox (`dry_run` defaults to `true`)
 
 ## GitHub Action
 
-仓库内 `action/action.yml` 支持 `spec-url`、`apifox-project`、`apifox-token`、`git-diff` 等可选输入，经 `env:` 传入 CLI。
+```yaml
+name: API DocSync Check
+on: [pull_request]
 
-## 许可
+jobs:
+  docsync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: tangchengxiang666/DocSync/action@v0.3.0
+        with:
+          src: ./src/main/java
+          spec: ./openapi.yaml
+          git-diff: origin/${{ github.base_ref }}
+          fail-on: breaking
+```
 
-MIT（示例代码仅用于演示漂移场景）
+`action/action.yml` automatically downloads the prebuilt release binary for fast CI execution and supports `spec-url`, `apifox-project`, `apifox-token`, `git-diff`, `lang`, `config`, and `version`.
+
+## Architecture
+
+```text
+cmd/docsync          CLI (cobra) + check / patch / mcp subcommands
+internal/parser      Multi-language static parsers (Spring Boot / Gin / FastAPI / NestJS) -> IR
+internal/config      .docsyncrc.yaml discovery, loading & validation
+internal/diff        IR drift engine (including CompareScoped) & rule filter
+internal/adapter     OpenAPI file / HTTP(S) URL / Apifox -> IR
+internal/patch       Incremental OpenAPI 3.0.3 patch generator
+internal/gitdiff     Safe git changed-files enumeration
+internal/mcp         Pure Go stdio MCP server (JSON-RPC 2.0)
+internal/reporter    text / markdown / json report formatters
+internal/ir          Unified API contract intermediate representation
+```
+
+## License
+
+[MIT](./LICENSE)
