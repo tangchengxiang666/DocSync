@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/tangchengxiang666/DocSync/internal/adapter/openapi"
 	"github.com/tangchengxiang666/DocSync/internal/diff"
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
@@ -76,5 +77,87 @@ func TestEnrichPreservesExistingDocAndAppliesAIFieldDescriptions(t *testing.T) {
 	}
 	if len(sum.MissingDescriptions) != 1 || sum.MissingDescriptions[0] != "requestBody.media" {
 		t.Fatalf("expected only requestBody.media missing, got %v", sum.MissingDescriptions)
+	}
+}
+
+func TestGenerateSharedComponentsSchemasRef(t *testing.T) {
+	commentVO := &ir.Schema{
+		Name: "CommentVO",
+		Type: "object",
+		Properties: map[string]*ir.Schema{
+			"commentId": {Type: "integer", Format: "int64", Description: "评论ID"},
+			"content":   {Type: "string", Description: "评论内容"},
+		},
+	}
+	code := &ir.Contract{
+		Endpoints: []ir.Endpoint{
+			{
+				Method: "GET",
+				Path:   "/social/comment/{id}",
+				Responses: map[string]*ir.Schema{
+					"200": {
+						Type: "object",
+						Properties: map[string]*ir.Schema{
+							"code": {Type: "integer"},
+							"data": commentVO,
+						},
+					},
+				},
+			},
+			{
+				Method: "POST",
+				Path:   "/social/comment/list",
+				Responses: map[string]*ir.Schema{
+					"200": {
+						Type: "object",
+						Properties: map[string]*ir.Schema{
+							"code": {Type: "integer"},
+							"data": {Type: "array", Items: commentVO},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	rep := diff.Compare(code, &ir.Contract{})
+	raw, _, err := Generate(code, rep, Options{Format: "json"})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	comps, ok := doc["components"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected components.schemas in patch, got:\n%s", string(raw))
+	}
+	schemas := comps["schemas"].(map[string]any)
+	if schemas["CommentVO"] == nil {
+		t.Fatalf("expected CommentVO in components.schemas, got %+v", schemas)
+	}
+
+	// Both endpoints must reference #/components/schemas/CommentVO
+	getResp := doc["paths"].(map[string]any)["/social/comment/{id}"].(map[string]any)["get"].(map[string]any)["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+	getData := getResp["properties"].(map[string]any)["data"].(map[string]any)
+	if getData["$ref"] != "#/components/schemas/CommentVO" {
+		t.Fatalf("expected GET data to $ref CommentVO, got %+v", getData)
+	}
+
+	listResp := doc["paths"].(map[string]any)["/social/comment/list"].(map[string]any)["post"].(map[string]any)["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+	listItems := listResp["properties"].(map[string]any)["data"].(map[string]any)["items"].(map[string]any)
+	if listItems["$ref"] != "#/components/schemas/CommentVO" {
+		t.Fatalf("expected POST list items to $ref CommentVO, got %+v", listItems)
+	}
+
+	// Must round-trip cleanly via openapi.LoadBytes
+	loaded, err := openapi.LoadBytes(raw, true)
+	if err != nil {
+		t.Fatalf("openapi.LoadBytes round-trip failed: %v", err)
+	}
+	if len(loaded.Endpoints) != 2 {
+		t.Fatalf("expected 2 endpoints after round-trip, got %d", len(loaded.Endpoints))
 	}
 }

@@ -86,6 +86,7 @@ func Generate(code *ir.Contract, report *diff.Report, opts Options) ([]byte, *Pa
 	}
 
 	paths := map[string]any{}
+	componentsSchemas := map[string]map[string]any{}
 	var keys []string
 	missingDescs := map[string]bool{}
 	for _, ep := range selected {
@@ -103,13 +104,13 @@ func Generate(code *ir.Contract, report *diff.Report, opts Options) ([]byte, *Pa
 			op["summary"] = ep.Summary
 		}
 		if len(ep.Parameters) > 0 {
-			op["parameters"] = paramsToOAS(ep.Parameters)
+			op["parameters"] = paramsToOAS(ep.Parameters, componentsSchemas)
 		}
 		if ep.RequestBody != nil {
 			op["requestBody"] = map[string]any{
 				"required": true,
 				"content": map[string]any{
-					"application/json": map[string]any{"schema": schemaToOAS(ep.RequestBody, nil)},
+					"application/json": map[string]any{"schema": schemaToOAS(ep.RequestBody, nil, componentsSchemas)},
 				},
 			}
 		}
@@ -121,7 +122,7 @@ func Generate(code *ir.Contract, report *diff.Report, opts Options) ([]byte, *Pa
 			resp[code] = map[string]any{
 				"description": "OK",
 				"content": map[string]any{
-					"application/json": map[string]any{"schema": schemaToOAS(sch, nil)},
+					"application/json": map[string]any{"schema": schemaToOAS(sch, nil, componentsSchemas)},
 				},
 			}
 		}
@@ -139,6 +140,11 @@ func Generate(code *ir.Contract, report *diff.Report, opts Options) ([]byte, *Pa
 			"version": version,
 		},
 		"paths": paths,
+	}
+	if len(componentsSchemas) > 0 {
+		doc["components"] = map[string]any{
+			"schemas": componentsSchemas,
+		}
 	}
 
 	var out []byte
@@ -186,7 +192,7 @@ func endpointFilter(endpoints []string) map[string]bool {
 	return m
 }
 
-func paramsToOAS(params []ir.Parameter) []any {
+func paramsToOAS(params []ir.Parameter, components map[string]map[string]any) []any {
 	var out []any
 	for _, p := range params {
 		pm := map[string]any{
@@ -198,7 +204,7 @@ func paramsToOAS(params []ir.Parameter) []any {
 			pm["description"] = p.Description
 		}
 		if p.Schema != nil {
-			pm["schema"] = schemaToOAS(p.Schema, nil)
+			pm["schema"] = schemaToOAS(p.Schema, nil, components)
 		} else {
 			pm["schema"] = map[string]any{"type": "string"}
 		}
@@ -207,12 +213,28 @@ func paramsToOAS(params []ir.Parameter) []any {
 	return out
 }
 
-func schemaToOAS(s *ir.Schema, visited map[*ir.Schema]bool) map[string]any {
+func schemaToOAS(s *ir.Schema, visited map[*ir.Schema]bool, components map[string]map[string]any) map[string]any {
 	if visited == nil {
 		visited = map[*ir.Schema]bool{}
 	}
 	if s == nil {
 		return map[string]any{"type": "object"}
+	}
+	if s.Type == "object" && len(s.Properties) > 0 && s.Name != "" && components != nil {
+		refName := sanitizeSchemaName(s.Name)
+		if refName != "" {
+			if visited[s] {
+				return map[string]any{"$ref": "#/components/schemas/" + refName}
+			}
+			if _, exists := components[refName]; !exists {
+				components[refName] = map[string]any{"type": "object"}
+				visited[s] = true
+				built := buildObjectSchema(s, visited, components)
+				delete(visited, s)
+				components[refName] = built
+			}
+			return map[string]any{"$ref": "#/components/schemas/" + refName}
+		}
 	}
 	if visited[s] {
 		return map[string]any{"type": "object"}
@@ -243,33 +265,60 @@ func schemaToOAS(s *ir.Schema, visited map[*ir.Schema]bool) map[string]any {
 	if s.Type == "array" {
 		m["type"] = "array"
 		if s.Items != nil {
-			m["items"] = schemaToOAS(s.Items, visited)
+			m["items"] = schemaToOAS(s.Items, visited, components)
 		} else {
 			m["items"] = map[string]any{}
 		}
 	}
 	if len(s.Properties) > 0 {
-		m["type"] = "object"
-		props := map[string]any{}
-		var required []string
-		for name, child := range s.Properties {
-			props[name] = schemaToOAS(child, visited)
-			if child != nil && child.Required {
-				required = append(required, name)
-			}
-		}
-		m["properties"] = props
-		if len(required) > 0 {
-			sort.Strings(required)
-			req := make([]any, len(required))
-			for i, r := range required {
-				req[i] = r
-			}
-			m["required"] = req
+		obj := buildObjectSchema(s, visited, components)
+		for k, v := range obj {
+			m[k] = v
 		}
 	}
 	if len(m) == 0 {
 		return map[string]any{}
 	}
 	return m
+}
+
+func buildObjectSchema(s *ir.Schema, visited map[*ir.Schema]bool, components map[string]map[string]any) map[string]any {
+	m := map[string]any{"type": "object"}
+	if s.Description != "" {
+		m["description"] = s.Description
+		if !strings.Contains(s.Description, "\n") && len([]rune(s.Description)) <= 24 {
+			m["title"] = s.Description
+		}
+	}
+	if s.Nullable {
+		m["nullable"] = true
+	}
+	props := map[string]any{}
+	var required []string
+	for name, child := range s.Properties {
+		props[name] = schemaToOAS(child, visited, components)
+		if child != nil && child.Required {
+			required = append(required, name)
+		}
+	}
+	m["properties"] = props
+	if len(required) > 0 {
+		sort.Strings(required)
+		req := make([]any, len(required))
+		for i, r := range required {
+			req[i] = r
+		}
+		m["required"] = req
+	}
+	return m
+}
+
+func sanitizeSchemaName(name string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(name) {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '.' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

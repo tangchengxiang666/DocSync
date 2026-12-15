@@ -391,7 +391,7 @@ func typeSchema(idx map[string]*tsType, name string, visited map[string]bool, de
 	}
 	visited[name] = true
 	defer delete(visited, name)
-	sch := &ir.Schema{Type: "object", Properties: map[string]*ir.Schema{}}
+	sch := &ir.Schema{Name: tt.name, Type: "object", Properties: map[string]*ir.Schema{}}
 	for _, b := range tt.bases {
 		mergeProps(sch, typeSchema(idx, b, visited, depth+1))
 	}

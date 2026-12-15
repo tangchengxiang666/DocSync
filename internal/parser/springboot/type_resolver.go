@@ -203,7 +203,11 @@ func (r *Resolver) JavaTypeToSchema(jt JavaType, ctxPkg string, imports map[stri
 			p.Required = true
 		}
 	}
-	return &ir.Schema{Type: "object", Properties: props}
+	schemaName := ""
+	if len(ti.Decl.TypeParams) == 0 {
+		schemaName = ti.Decl.Name
+	}
+	return &ir.Schema{Name: schemaName, Type: "object", Properties: props}
 }
 
 func isMapOrObject(name string) bool {

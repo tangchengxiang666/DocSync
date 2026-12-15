@@ -628,6 +628,9 @@ func structToSchema(idx *fileIndex, pi *pkgIndex, ti *typeInfo, visited map[stri
 	visited[ti.name] = true
 	defer delete(visited, ti.name)
 	out := &ir.Schema{Type: "object", Properties: map[string]*ir.Schema{}}
+	if len(ti.typeParams) == 0 && ti.name != "" {
+		out.Name = ti.name
+	}
 	for _, f := range ti.fields {
 		if f.omit || (!f.embed && f.jsonName == "" && f.name != "") {
 			if strings.HasPrefix(f.jsonName, "-") {

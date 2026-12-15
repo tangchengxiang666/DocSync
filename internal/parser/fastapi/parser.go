@@ -393,7 +393,7 @@ func modelSchema(idx map[string]*pyClass, name string, visited map[string]bool, 
 	}
 	visited[canon] = true
 	defer delete(visited, canon)
-	sch := &ir.Schema{Type: "object", Properties: map[string]*ir.Schema{}}
+	sch := &ir.Schema{Name: pc.name, Type: "object", Properties: map[string]*ir.Schema{}}
 	for _, b := range pc.bases {
 		if p := idx[b]; p != nil {
 			mergeProps(sch, modelSchema(idx, b, visited, depth+1))
