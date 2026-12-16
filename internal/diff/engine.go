@@ -207,8 +207,13 @@ func compareParams(codeParams, docParams []ir.Parameter) []DriftItem {
 			})
 		}
 	}
-	for k := range docMap {
+	for k, dp := range docMap {
 		if _, ok := codeMap[k]; !ok {
+			// Doc-only headers are commonly injected globally by gateways, filters, or middleware
+			// rather than declared per-controller method; do not report them as removed from code.
+			if dp.In == "header" {
+				continue
+			}
 			items = append(items, DriftItem{
 				Severity: SeverityWarning, ChangeType: ChangeTypeRemoved,
 				Path: k, Message: fmt.Sprintf("- %s (removed from code)", k),

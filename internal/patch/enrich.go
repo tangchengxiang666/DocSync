@@ -27,10 +27,25 @@ func enrichEndpoint(ep ir.Endpoint, existing *ir.Endpoint, overrides map[string]
 
 	// Parameters
 	existingParams := map[string]string{}
+	codeParamKeys := map[string]bool{}
+	for _, p := range out.Parameters {
+		codeParamKeys[strings.ToLower(p.In+":"+p.Name)] = true
+	}
 	if existing != nil {
 		for _, p := range existing.Parameters {
 			if p.Description != "" {
 				existingParams[p.In+":"+p.Name] = p.Description
+			}
+			// Preserve doc-only global/auth headers when syncing back to Apifox/OpenAPI.
+			if p.In == "header" && !codeParamKeys[strings.ToLower(p.In+":"+p.Name)] {
+				out.Parameters = append(out.Parameters, ir.Parameter{
+					Name:        p.Name,
+					In:          p.In,
+					Required:    p.Required,
+					Description: p.Description,
+					Schema:      cloneSchema(p.Schema, map[*ir.Schema]*ir.Schema{}),
+				})
+				codeParamKeys[strings.ToLower(p.In+":"+p.Name)] = true
 			}
 		}
 	}
