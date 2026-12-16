@@ -35,7 +35,7 @@ func newRoot() *cobra.Command {
 		Version: version,
 	}
 	root.PersistentFlags().String("ui-lang", "", "output language: auto, zh, en (default: detect system language)")
-	root.AddCommand(newCheck(), newPatch(), newMCP(), newInit(), newUI())
+	root.AddCommand(newCheck(), newPatch(), newMCP(), newInit(), newUI(), newApifoxFolders())
 	return root
 }
 
@@ -266,6 +266,7 @@ func newPatch() *cobra.Command {
 	var endpointsFile string
 	var syncApifox bool
 	var targetFolder int
+	var targetFolderPath string
 	var dryRun bool
 	var lang, configPath string
 	cmd := &cobra.Command{
@@ -287,7 +288,7 @@ func newPatch() *cobra.Command {
 				}
 				endpoints = append(endpoints, fileEps...)
 			}
-			return runPatch(sf, co, output, format, endpoints, syncApifox, targetFolder, dryRun, os.Stdout, os.Stderr)
+			return runPatch(sf, co, output, format, endpoints, syncApifox, targetFolder, targetFolderPath, dryRun, os.Stdout, os.Stderr)
 		},
 	}
 	sf.bind(cmd)
@@ -299,6 +300,7 @@ func newPatch() *cobra.Command {
 	cmd.Flags().StringVar(&endpointsFile, "endpoints-file", "", "file containing endpoint filters (one per line)")
 	cmd.Flags().BoolVar(&syncApifox, "sync-apifox", false, "import patch into Apifox project")
 	cmd.Flags().IntVar(&targetFolder, "target-folder", 0, "Apifox target folder id")
+	cmd.Flags().StringVar(&targetFolderPath, "target-folder-path", "", "Apifox target folder path (sets x-apifox-folder, auto-creates folders)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview Apifox import without writing")
 	return cmd
 }
@@ -319,7 +321,7 @@ func readLinesFile(path string) ([]string, error) {
 	return out, nil
 }
 
-func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []string, syncApifox bool, targetFolder int, dryRun bool, out, errOut io.Writer) (err error) {
+func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []string, syncApifox bool, targetFolder int, targetFolderPath string, dryRun bool, out, errOut io.Writer) (err error) {
 	docFlags, err := sf.docSourceForCompare(syncApifox)
 	if err != nil {
 		return err
@@ -335,7 +337,7 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 	if err != nil {
 		return err
 	}
-	po := patch.Options{Format: format, Endpoints: endpoints}
+	po := patch.Options{Format: format, Endpoints: endpoints, TargetFolderPath: targetFolderPath}
 	b, sum, err := runner.PatchWithRules(code, doc, scoped, co.rules, po)
 	if err != nil {
 		return err
@@ -347,7 +349,9 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 		} else {
 			importJSON := b
 			if !strings.EqualFold(format, "json") {
-				importJSON, _, err = runner.PatchWithRules(code, doc, scoped, co.rules, patch.Options{Format: "json", Endpoints: endpoints})
+				importJSON, _, err = runner.PatchWithRules(code, doc, scoped, co.rules, patch.Options{
+					Format: "json", Endpoints: endpoints, TargetFolderPath: targetFolderPath,
+				})
 				if err != nil {
 					return err
 				}
