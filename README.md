@@ -200,9 +200,9 @@ rules:
   - **静态分析 vs 运行时测试**：DocSync 仅做静态源码解析，不会执行运行期拦截器、全局异常包装（如 `@RestControllerAdvice`）或自定义 Jackson 运行期序列化逻辑；如需验证真实运行期 HTTP 响应，建议与 **Schemathesis** 等运行时契约测试工具搭配使用。
   - **代码即文档团队**：若团队文档完全由 `springdoc` / `swag` / FastAPI 在运行期自动生成且无需与外部文档平台同步，DocSync 的日常同步价值较小，仅在需要“零启动 CI Breaking Change 门禁”时有帮助。
 
-## 配套 JetBrains 全家桶插件（独立分发）
+## 配套 JetBrains 全家桶插件
 
-> 说明：本开源仓库仅包含 Go CLI / TUI / MCP 核心代码；配套的 **DocSync for JetBrains** 插件（兼容 IntelliJ IDEA / GoLand / PyCharm / WebStorm 2024.1+）目前在独立仓库中维护与分发，不在本仓库源码内。
+> 配套的 **DocSync for JetBrains** 插件（兼容 IntelliJ IDEA / GoLand / PyCharm / WebStorm 2024.1+）已独立开源在 **[tangchengxiang666/DocSync-JetBrains](https://github.com/tangchengxiang666/DocSync-JetBrains)**，可直接前往 [Releases](https://github.com/tangchengxiang666/DocSync-JetBrains/releases) 下载 `.zip` 安装包（`Settings → Plugins → ⚙️ → Install Plugin from Disk...`）。
 
 插件将 CLI 能力直接融入 IDE：
 

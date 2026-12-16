@@ -201,9 +201,9 @@ rules:
   - **Static analysis vs runtime testing**: DocSync does not execute runtime interceptors, global exception wrappers (`@RestControllerAdvice`), or custom runtime serializers. Pair it with runtime contract testers like **Schemathesis** if you need live HTTP response verification.
   - **Code-generated docs**: if your docs are always generated at runtime by `springdoc`, `swag`, or FastAPI without external spec maintenance, DocSync's sync value is smaller (still useful for zero-runtime CI breaking-change checks against a baseline spec).
 
-## Companion JetBrains IDE Plugin (Maintained Separately)
+## Companion JetBrains IDE Plugin
 
-> Note: This repository contains the Go CLI / TUI / MCP server only. The companion **DocSync for JetBrains** plugin (IntelliJ IDEA, GoLand, PyCharm, WebStorm 2024.1+) is maintained and distributed separately outside this repository.
+> The companion **DocSync for JetBrains** plugin (IntelliJ IDEA, GoLand, PyCharm, WebStorm 2024.1+) is open-sourced at **[tangchengxiang666/DocSync-JetBrains](https://github.com/tangchengxiang666/DocSync-JetBrains)**. Download the latest `.zip` from [Releases](https://github.com/tangchengxiang666/DocSync-JetBrains/releases) and install via `Settings → Plugins → ⚙️ → Install Plugin from Disk...`.
 
 - **Multi-Language Gutter Icons**: 1-click sync/preview/check next to Spring Boot (`.java`), Gin (`.go`), FastAPI (`.py`), and NestJS (`.ts`) routes
 - **Visual Drift Explorer**: grouped multi-module scanning & batch sync, auto-save before scan/sync, optional description-drift toggle, and right-click ignore rules
