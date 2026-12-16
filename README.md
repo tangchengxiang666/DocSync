@@ -6,7 +6,11 @@
 [![CI](https://github.com/tangchengxiang666/DocSync/actions/workflows/ci.yml/badge.svg)](https://github.com/tangchengxiang666/DocSync/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-DocSync 是面向多语言 Web 框架与 **Swagger 2.0 / OpenAPI 3.0 & 3.1** 的 **API 文档与代码一致性** 静态检测与同步工具（v0.5）。无需启动服务，即可在本地终端、TUI、CI 或配套 JetBrains 插件中静态对比控制器/DTO 与 OpenAPI / Swagger / Apifox 文档，支持多核并发解析与持久化缓存、增量 `git diff` / `--file` 精准扫描、字段中文说明/枚举/校验约束与共享数据模型提取、Apifox 分模块/分目录与冲突策略安全回写及 MCP Server。
+**检查后端代码与 OpenAPI / Swagger / Apifox 文档是否一致，并将变动接口一键安全同步回 Apifox。**
+
+无需启动服务，纯静态扫描控制器与 DTO/VO，自动拦截破坏性变更（字段改类型、删响应字段、新增必填参）并生成最小增量 OpenAPI 补丁；支持 **Spring Boot (Java & Kotlin)** / **Gin** / **FastAPI** / **Flask** / **NestJS** / **Express**，以及 **Swagger 2.0 / OpenAPI 3.0 & 3.1**，提供 CLI、交互式 TUI、CI 门禁、MCP Server 与开源 [JetBrains 全家桶插件](https://github.com/tangchengxiang666/DocSync-JetBrains)。
+
+![DocSync 端到端演示：代码变更 -> 漂移检测 -> 增量补丁 -> 同步 Apifox](./docs/assets/demo-workflow.svg)
 
 ## 核心能力
 
@@ -18,25 +22,62 @@ DocSync 是面向多语言 Web 框架与 **Swagger 2.0 / OpenAPI 3.0 & 3.1** 的
 - **精准增量扫描**：`--git-diff` / `--git-staged` / `--file` 仅扫描受影响 Controller（含 DTO/VO 反向依赖追踪）
 - **智能增量补丁（`patch`）**：自动提取 4 层字段与接口中文说明（`@Schema` / `@Operation` / JavaDoc / 注释 + 保留原文档 + MCP 补全），自动复用 `components.schemas` + `$ref` 共享数据模型，支持按 `--apifox-module` 与 `--target-folder` 安全回写 Apifox
 - **交互式 TUI（`ui`）**：Bubble Tea 交互式终端界面，支持分级筛选、搜索、补丁预览、在线切换目标模块/目录与带进度条同步
-- **JetBrains / IntelliJ IDEA 可视化插件**：代码行号旁 Gutter 图标一键同步/预览 + 底部可视化接口比对面板 + 双击直达接口与 DTO/VO 字段源码 + Spring Cloud 多模块映射
+- **开源 JetBrains 全家桶插件（[DocSync-JetBrains](https://github.com/tangchengxiang666/DocSync-JetBrains)）**：IntelliJ IDEA / GoLand / PyCharm / WebStorm 行号旁 Gutter 图标一键同步/预览 + 底部可视化接口比对面板 + 双击直达接口与 DTO/VO 字段源码 + 多模块自动分组同步
 - **原生 MCP Server（`mcp`）**：stdio MCP Server，供 Cursor / Claude / Codex 自动检测并补齐文档
 - **中英文自动适配**：所有命令、报告与 TUI 均自动识别系统语言，支持 `--ui-lang zh|en` 显式切换
 
-## 效果示例
+## 端到端演示（基于 `examples/spring-boot-demo`）
+
+假设你在后端改了 3 件事，但还没改 Apifox / OpenAPI 文档：
+1. `PageQueryDTO.startTime` 从 `Long` 改为 `String`（破坏性变更）
+2. `ReportPageVO` 新增响应字段 `auditorAvatarId`
+3. `ReportController` 新增 `POST /social/report/export`，下线旧接口 `DELETE /social/report/legacy`
+
+### 第一步：检测漂移（`docsync check`）
 
 ```text
-DocSync Report — Checked 4 endpoints (3 drifted, 1 breaking, 1 warning, 1 zombie)
+DocSync 漂移报告 — 共检测 4 个端点（3 处漂移，1 破坏性，1 警告，1 僵尸接口）
 
 [BREAKING] POST /social/report/page
-  ~ requestBody.startTime: type changed (integer -> string)
-  + response.200.data.list[].auditorAvatarId (missing in doc)
+  ~ requestBody.startTime: 类型变更 (integer -> string)
+  + response.200.data.list[].auditorAvatarId （文档缺失）
 
 [WARNING]  POST /social/report/export
-  + endpoint exists in code, missing in OpenAPI spec
+  + 代码中新增接口，OpenAPI 文档缺失
 
 [ZOMBIE]   DELETE /social/report/legacy
-  - endpoint exists in doc, not found in code
+  - 僵尸接口：文档中存在但代码中未找到
 ```
+> 检测到 `BREAKING` 时默认返回退出码 `1`，可直接作为 PR / CI 门禁阻断。
+
+### 第二步：生成增量补丁（`docsync patch`）
+
+只包含发生漂移的 2 个接口，并自动提取可复用的 `components.schemas` + `$ref`（严格不包含未改动接口）：
+
+```json
+{
+  "openapi": "3.0.3",
+  "paths": {
+    "/social/report/page": { "post": { "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageQueryDTO" } } } } } },
+    "/social/report/export": { "post": { "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageQueryDTO" } } } } } }
+  },
+  "components": {
+    "schemas": {
+      "PageQueryDTO": { "type": "object", "properties": { "startTime": { "type": "string" }, "pageNo": { "type": "integer" }, "pageSize": { "type": "integer" } } },
+      "ReportPageVO": { "type": "object", "properties": { "id": { "type": "integer" }, "title": { "type": "string" }, "auditorAvatarId": { "type": "integer" } } }
+    }
+  }
+}
+```
+
+### 第三步：一键安全同步回 Apifox（`docsync patch --sync-apifox`）
+
+```bash
+docsync patch --src ./src/main/java --apifox-project 7319597 --sync-apifox --apifox-overwrite AUTO_MERGE
+```
+- `POST /social/report/page` 的 `startTime` 更新为 `string`，响应补齐 `auditorAvatarId`；
+- `POST /social/report/export` 自动创建并复用 `PageQueryDTO` 数据模型；
+- 其余未变动接口 0 覆盖，Apifox 里原有的鉴权 Header 与手写描述按覆盖策略安全保留；再次执行 `docsync check` 归零。
 
 ## 零源码安装（推荐）
 
@@ -200,9 +241,9 @@ rules:
   - **静态分析 vs 运行时测试**：DocSync 仅做静态源码解析，不会执行运行期拦截器、全局异常包装（如 `@RestControllerAdvice`）或自定义 Jackson 运行期序列化逻辑；如需验证真实运行期 HTTP 响应，建议与 **Schemathesis** 等运行时契约测试工具搭配使用。
   - **代码即文档团队**：若团队文档完全由 `springdoc` / `swag` / FastAPI 在运行期自动生成且无需与外部文档平台同步，DocSync 的日常同步价值较小，仅在需要“零启动 CI Breaking Change 门禁”时有帮助。
 
-## 配套 JetBrains 全家桶插件（独立分发）
+## 配套 JetBrains 全家桶插件
 
-> 说明：本开源仓库仅包含 Go CLI / TUI / MCP 核心代码；配套的 **DocSync for JetBrains** 插件（兼容 IntelliJ IDEA / GoLand / PyCharm / WebStorm 2024.1+）目前在独立仓库中维护与分发，不在本仓库源码内。
+> 配套的 **DocSync for JetBrains** 插件（兼容 IntelliJ IDEA / GoLand / PyCharm / WebStorm 2024.1+）已独立开源在 **[tangchengxiang666/DocSync-JetBrains](https://github.com/tangchengxiang666/DocSync-JetBrains)**，可直接前往 [Releases](https://github.com/tangchengxiang666/DocSync-JetBrains/releases) 下载 `.zip` 安装包（`Settings → Plugins → ⚙️ → Install Plugin from Disk...`）。
 
 插件将 CLI 能力直接融入 IDE：
 
