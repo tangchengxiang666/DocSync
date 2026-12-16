@@ -8,18 +8,21 @@ import (
 
 var skipParamTypes = map[string]bool{
 	"HttpServletRequest": true, "HttpServletResponse": true,
-	"Principal": true, "MultipartFile": true,
+	"Principal": true,
 	"BindingResult": true, "Model": true, "ModelMap": true,
 }
 
 func extractContract(types []*TypeDecl, resolver *Resolver, file string) []ir.Endpoint {
 	var endpoints []ir.Endpoint
 	for _, td := range types {
-		mode, ok := detectControllerMode(td)
+		if td.Kind == "annotation" {
+			continue
+		}
+		mode, ok := detectControllerMode(td, resolver)
 		if !ok {
 			continue
 		}
-		basePaths := resolveMappingPaths(classMappings(td), td, resolver)
+		basePaths := resolveMappingPaths(classMappings(td, resolver), td, resolver)
 		if len(basePaths) == 0 {
 			basePaths = []string{""}
 		}
@@ -45,15 +48,16 @@ const (
 	ctrlMVC
 )
 
-func detectControllerMode(td *TypeDecl) (ctrlKind, bool) {
-	for _, ann := range td.Anns {
+func detectControllerMode(td *TypeDecl, resolver *Resolver) (ctrlKind, bool) {
+	anns := expandAnnotations(td.Anns, td, resolver, 0)
+	for _, ann := range anns {
 		if ann.Name == "RestController" {
 			return ctrlRest, true
 		}
 	}
-	for _, ann := range td.Anns {
+	for _, ann := range anns {
 		if ann.Name == "Controller" {
-			for _, a := range td.Anns {
+			for _, a := range anns {
 				if a.Name == "ResponseBody" {
 					return ctrlRest, true
 				}
@@ -73,11 +77,71 @@ func methodHasResponseBody(m MethodDecl) bool {
 	return false
 }
 
-func classMappings(td *TypeDecl) []Annotation {
+func classMappings(td *TypeDecl, resolver *Resolver) []Annotation {
 	var out []Annotation
-	for _, ann := range td.Anns {
+	for _, ann := range expandAnnotations(td.Anns, td, resolver, 0) {
 		if isMappingAnn(ann.Name) {
 			out = append(out, ann)
+		}
+	}
+	return out
+}
+
+// expandAnnotations resolves Spring meta-annotations (custom composed annotations like @AdminApiController)
+// up to depth 4, propagating path/value arguments when the custom annotation overrides them.
+func expandAnnotations(anns []Annotation, ctx *TypeDecl, resolver *Resolver, depth int) []Annotation {
+	if len(anns) == 0 || resolver == nil || depth >= 4 {
+		return anns
+	}
+	var out []Annotation
+	for _, ann := range anns {
+		out = append(out, ann)
+		if isMappingAnn(ann.Name) || ann.Name == "RestController" || ann.Name == "Controller" || ann.Name == "ResponseBody" {
+			continue
+		}
+		var ctxPkg string
+		var imports map[string]string
+		var star []string
+		if ctx != nil {
+			ctxPkg = ctx.Package
+			imports = ctx.Imports
+			star = ctx.StarImports
+		}
+		ti := resolver.ResolveSimple(ann.Name, ctxPkg, imports, star)
+		if ti == nil || ti.Decl == nil || ti.Decl.Kind != "annotation" {
+			continue
+		}
+		metaAnns := expandAnnotations(ti.Decl.Anns, ti.Decl, resolver, depth+1)
+		// If usage provides path/value (e.g. @AdminGet("/list")), override or join with meta mapping path
+		usagePath := ""
+		if v := ann.Args[""]; v != "" {
+			usagePath = v
+		} else if v := ann.Args["value"]; v != "" {
+			usagePath = v
+		} else if v := ann.Args["path"]; v != "" {
+			usagePath = v
+		}
+		for _, ma := range metaAnns {
+			if isMappingAnn(ma.Name) && usagePath != "" {
+				cp := Annotation{Name: ma.Name, Line: ann.Line, Args: map[string]string{}}
+				for k, v := range ma.Args {
+					cp.Args[k] = v
+				}
+				metaPaths := annPaths(ma)
+				if len(metaPaths) == 1 && metaPaths[0] != "" && !strings.HasPrefix(strings.TrimSpace(usagePath), "{") {
+					joined := ir.JoinPaths(metaPaths[0], trimQuotes(usagePath))
+					cp.Args[""] = `"` + joined + `"`
+					delete(cp.Args, "value")
+					delete(cp.Args, "path")
+				} else {
+					cp.Args[""] = usagePath
+					delete(cp.Args, "value")
+					delete(cp.Args, "path")
+				}
+				out = append(out, cp)
+			} else {
+				out = append(out, ma)
+			}
 		}
 	}
 	return out
@@ -172,7 +236,7 @@ func splitPathArray(v string) []string {
 func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, file string, imports map[string]string, star []string) []ir.Endpoint {
 	var methods []string
 	var subPaths []string
-	for _, ann := range m.Anns {
+	for _, ann := range expandAnnotations(m.Anns, td, resolver, 0) {
 		if !isMappingAnn(ann.Name) {
 			continue
 		}
@@ -194,8 +258,16 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 				Summary:    methodSummary(m),
 				SourceFile: file, Line: m.Line,
 			}
+			var multipartProps map[string]*ir.Schema
 			for _, p := range m.Params {
 				if skipParam(p) {
+					continue
+				}
+				if partName, partSch, ok := multipartParamSchema(p, td.Package, resolver, imports, star); ok {
+					if multipartProps == nil {
+						multipartProps = map[string]*ir.Schema{}
+					}
+					multipartProps[partName] = partSch
 					continue
 				}
 				if par := paramToIR(p, td.Package, resolver, imports, star); par != nil {
@@ -203,6 +275,13 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 				}
 				if body := bodySchema(p, td.Package, resolver, imports, star); body != nil {
 					ep.RequestBody = body
+				}
+			}
+			if len(multipartProps) > 0 && ep.RequestBody == nil {
+				ep.RequestContentType = "multipart/form-data"
+				ep.RequestBody = &ir.Schema{
+					Type:       "object",
+					Properties: multipartProps,
 				}
 			}
 			rt := m.ReturnType
@@ -331,6 +410,56 @@ func bodySchema(p ParamDecl, pkg string, resolver *Resolver, imports map[string]
 	return nil
 }
 
+func multipartParamSchema(p ParamDecl, pkg string, resolver *Resolver, imports map[string]string, star []string) (string, *ir.Schema, bool) {
+	isPartAnn := false
+	partName := p.Name
+	required := true
+	for _, ann := range p.Anns {
+		if ann.Name == "RequestPart" {
+			isPartAnn = true
+			partName = annParamName(ann, p.Name)
+			if v, ok := ann.Args["required"]; ok {
+				required = strings.EqualFold(trimQuotes(v), "true")
+			}
+		} else if ann.Name == "RequestParam" && isMultipartFileType(p.Type) {
+			partName = annParamName(ann, p.Name)
+			if v, ok := ann.Args["required"]; ok {
+				required = strings.EqualFold(trimQuotes(v), "true")
+			}
+		}
+	}
+	isFile := isMultipartFileType(p.Type)
+	if !isPartAnn && !isFile {
+		return "", nil, false
+	}
+	var sch *ir.Schema
+	if isFile {
+		if p.Type.ArrayDims > 0 || isArrayType(p.Type.Name) {
+			sch = &ir.Schema{Type: "array", Items: &ir.Schema{Type: "string", Format: "binary"}}
+		} else {
+			sch = &ir.Schema{Type: "string", Format: "binary"}
+		}
+	} else {
+		sch = resolver.JavaTypeToSchema(p.Type, pkg, imports, star, nil, 0)
+	}
+	sch.Required = required
+	if desc := paramDescription(p.Anns); desc != "" && sch.Description == "" {
+		sch.Description = desc
+	}
+	return partName, sch, true
+}
+
+func isMultipartFileType(jt JavaType) bool {
+	if simpleTypeName(jt.Name) == "MultipartFile" {
+		return true
+	}
+	if isArrayType(jt.Name) && len(jt.Args) > 0 && simpleTypeName(jt.Args[0].Name) == "MultipartFile" {
+		return true
+	}
+	return false
+}
+
 func isVoid(jt JavaType) bool {
-	return simpleTypeName(jt.Name) == "void" || simpleTypeName(jt.Name) == "Void"
+	n := simpleTypeName(jt.Name)
+	return n == "" || n == "void" || n == "Void" || n == "Unit"
 }

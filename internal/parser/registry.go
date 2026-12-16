@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tangchengxiang666/DocSync/internal/parser/express"
 	"github.com/tangchengxiang666/DocSync/internal/parser/fastapi"
+	"github.com/tangchengxiang666/DocSync/internal/parser/flask"
 	"github.com/tangchengxiang666/DocSync/internal/parser/gin"
 	"github.com/tangchengxiang666/DocSync/internal/parser/nestjs"
 	"github.com/tangchengxiang666/DocSync/internal/parser/springboot"
@@ -29,16 +31,20 @@ func Resolve(lang, srcDir string) (CodeParser, string, error) {
 		norm = detected
 	}
 	switch norm {
-	case "spring-boot", "springboot", "java":
+	case "spring-boot", "springboot", "java", "kotlin", "kt":
 		return springboot.New(), "spring-boot", nil
 	case "gin", "go":
 		return gin.New(), "gin", nil
 	case "fastapi", "python", "py":
 		return fastapi.New(), "fastapi", nil
+	case "flask":
+		return flask.New(), "flask", nil
 	case "nestjs", "nest", "ts", "typescript":
 		return nestjs.New(), "nestjs", nil
+	case "express", "js", "javascript":
+		return express.New(), "express", nil
 	default:
-		return nil, "", fmt.Errorf("unknown parser %q (supported: auto, spring-boot, gin, fastapi, nestjs)", lang)
+		return nil, "", fmt.Errorf("unknown parser %q (supported: auto, spring-boot, gin, fastapi, flask, nestjs, express)", lang)
 	}
 }
 
@@ -47,14 +53,17 @@ func normalizeLang(lang string) string {
 }
 
 type detectScore struct {
-	spring int
-	gin    int
-	fast   int
-	nest   int
-	java   int
-	goCnt  int
-	py     int
-	ts     int
+	spring  int
+	gin     int
+	fast    int
+	flask   int
+	nest    int
+	express int
+	java    int
+	goCnt   int
+	py      int
+	ts      int
+	js      int
 }
 
 // Detect identifies the dominant framework under srcDir.
@@ -83,7 +92,7 @@ func Detect(srcDir string) (string, error) {
 		}
 		ext := strings.ToLower(filepath.Ext(path))
 		switch ext {
-		case ".java":
+		case ".java", ".kt":
 			s.java++
 			hasSrc = true
 			if fileContains(path, "org.springframework") || fileContains(path, "@RestController") {
@@ -101,6 +110,9 @@ func Detect(srcDir string) (string, error) {
 			if fileContains(path, "fastapi") || fileContains(path, "APIRouter") {
 				s.fast++
 			}
+			if fileContains(path, "from flask") || fileContains(path, "import flask") || fileContains(path, "Flask(") {
+				s.flask++
+			}
 		case ".ts":
 			if strings.HasSuffix(path, ".d.ts") || strings.HasSuffix(path, ".spec.ts") || strings.HasSuffix(path, ".test.ts") {
 				return nil
@@ -110,19 +122,31 @@ func Detect(srcDir string) (string, error) {
 			if fileContains(path, "@nestjs/common") || fileContains(path, "@Controller") {
 				s.nest++
 			}
+			if fileContains(path, "from 'express'") || fileContains(path, `from "express"`) || fileContains(path, "require('express')") || fileContains(path, `require("express")`) {
+				s.express++
+			}
+		case ".js", ".mjs", ".cjs":
+			if strings.HasSuffix(path, ".spec.js") || strings.HasSuffix(path, ".test.js") {
+				return nil
+			}
+			s.js++
+			hasSrc = true
+			if fileContains(path, "require('express')") || fileContains(path, `require("express")`) || fileContains(path, "from 'express'") || fileContains(path, `from "express"`) {
+				s.express++
+			}
 		}
 		return nil
 	})
 	if !hasSrc {
 		return "", fmt.Errorf("no supported source files under %s", srcDir)
 	}
-	if winner, ok := pickFramework(s.spring, s.gin, s.fast, s.nest); ok {
+	if winner, ok := pickFramework(s.spring, s.gin, s.fast, s.flask, s.nest, s.express); ok {
 		return winner, nil
 	}
-	return pickByCounts(s.java, s.goCnt, s.py, s.ts)
+	return pickByCounts(s.java, s.goCnt, s.py, s.ts, s.js)
 }
 
-func pickFramework(spring, ginScore, fast, nest int) (string, bool) {
+func pickFramework(spring, ginScore, fast, flaskScore, nest, expressScore int) (string, bool) {
 	type cand struct {
 		name  string
 		score int
@@ -132,7 +156,9 @@ func pickFramework(spring, ginScore, fast, nest int) (string, bool) {
 		{"spring-boot", spring, 0},
 		{"gin", ginScore, 1},
 		{"fastapi", fast, 2},
-		{"nestjs", nest, 3},
+		{"flask", flaskScore, 3},
+		{"nestjs", nest, 4},
+		{"express", expressScore, 5},
 	}
 	best := -1
 	var name string
@@ -150,13 +176,19 @@ func pickFramework(spring, ginScore, fast, nest int) (string, bool) {
 	return name, true
 }
 
-func pickByCounts(java, goCnt, py, ts int) (string, error) {
+func pickByCounts(java, goCnt, py, ts, js int) (string, error) {
 	type cand struct {
 		name  string
 		count int
 		order int
 	}
-	list := []cand{{"spring-boot", java, 0}, {"gin", goCnt, 1}, {"fastapi", py, 2}, {"nestjs", ts, 3}}
+	list := []cand{
+		{"spring-boot", java, 0},
+		{"gin", goCnt, 1},
+		{"fastapi", py, 2},
+		{"nestjs", ts, 3},
+		{"express", js, 4},
+	}
 	best := -1
 	var name string
 	var order int

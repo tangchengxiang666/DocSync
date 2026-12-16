@@ -40,18 +40,19 @@ type MethodDecl struct {
 }
 
 type TypeDecl struct {
-	Kind         string
-	Package      string
-	Name         string
-	Modifiers    []string
-	Anns         []Annotation
-	Extends      JavaType
-	TypeParams   []string
-	Fields       []FieldDecl
-	Methods      []MethodDecl
-	Imports      map[string]string
-	StarImports  []string
-	Line         int
+	Kind          string
+	Package       string
+	Name          string
+	Modifiers     []string
+	Anns          []Annotation
+	Extends       JavaType
+	TypeParams    []string
+	EnumConstants []string
+	Fields        []FieldDecl
+	Methods       []MethodDecl
+	Imports       map[string]string
+	StarImports   []string
+	Line          int
 }
 
 type JavaType struct {
@@ -195,9 +196,13 @@ func (p *astParser) readQualifiedName() string {
 	return b.String()
 }
 
+func (p *astParser) isAtInterface() bool {
+	return p.peek().Kind == TokenAt && p.peek().Lex == "@interface"
+}
+
 func (p *astParser) parseTopLevel(pkg string) (*TypeDecl, error) {
 	var classAnns []Annotation
-	for p.peek().Kind == TokenAt {
+	for p.peek().Kind == TokenAt && !p.isAtInterface() {
 		ann, err := p.parseAnnotation()
 		if err == nil {
 			classAnns = append(classAnns, ann)
@@ -209,6 +214,9 @@ func (p *astParser) parseTopLevel(pkg string) (*TypeDecl, error) {
 	}
 	kind := ""
 	switch {
+	case p.isAtInterface():
+		kind = "annotation"
+		p.next()
 	case p.matchIdent("class"):
 		kind = "class"
 		p.next()
@@ -291,6 +299,9 @@ func isModifier(s string) bool {
 
 func (p *astParser) parseClassBody(td *TypeDecl) {
 	p.next()
+	if td.Kind == "enum" {
+		td.EnumConstants = p.parseEnumConstants()
+	}
 	depth := 1
 	for depth > 0 && p.peek().Kind != TokenEOF {
 		if p.peek().Kind == TokenRBrace {
@@ -716,6 +727,57 @@ func (p *astParser) skipNestedType() {
 		p.next()
 	}
 	p.skipBlock()
+}
+
+func (p *astParser) parseEnumConstants() []string {
+	var constants []string
+	for p.peek().Kind != TokenEOF && p.peek().Kind != TokenRBrace && p.peek().Kind != TokenSemi {
+		prev := p.pos
+		for p.peek().Kind == TokenAt {
+			_, _ = p.parseAnnotation()
+		}
+		if p.peek().Kind != TokenIdent {
+			break
+		}
+		constants = append(constants, p.next().Lex)
+		if p.peek().Kind == TokenLParen {
+			p.skipParens()
+		}
+		if p.peek().Kind == TokenLBrace {
+			p.skipBlock()
+		}
+		if p.peek().Kind == TokenComma {
+			p.next()
+			continue
+		}
+		if p.peek().Kind == TokenSemi {
+			p.next()
+			break
+		}
+		if p.peek().Kind == TokenRBrace {
+			break
+		}
+		p.advanceOrBail(prev)
+	}
+	return constants
+}
+
+func (p *astParser) skipParens() {
+	if p.peek().Kind != TokenLParen {
+		return
+	}
+	depth := 0
+	for p.peek().Kind != TokenEOF {
+		t := p.next()
+		if t.Kind == TokenLParen {
+			depth++
+		} else if t.Kind == TokenRParen {
+			depth--
+			if depth <= 0 {
+				return
+			}
+		}
+	}
 }
 
 func (p *astParser) skipBalancedUntilSemiOrType() {

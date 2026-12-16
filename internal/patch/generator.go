@@ -111,10 +111,14 @@ func Generate(code *ir.Contract, report *diff.Report, opts Options) ([]byte, *Pa
 			op["parameters"] = paramsToOAS(ep.Parameters, componentsSchemas)
 		}
 		if ep.RequestBody != nil {
+			ct := ep.RequestContentType
+			if ct == "" {
+				ct = "application/json"
+			}
 			op["requestBody"] = map[string]any{
 				"required": true,
 				"content": map[string]any{
-					"application/json": map[string]any{"schema": schemaToOAS(ep.RequestBody, nil, componentsSchemas)},
+					ct: map[string]any{"schema": schemaToOAS(ep.RequestBody, nil, componentsSchemas)},
 				},
 			}
 		}
@@ -263,6 +267,31 @@ func schemaToOAS(s *ir.Schema, visited map[*ir.Schema]bool, components map[strin
 			m["title"] = s.Description
 		}
 	}
+	if s.Example != "" {
+		m["example"] = s.Example
+	}
+	if len(s.Enum) > 0 {
+		enums := make([]any, len(s.Enum))
+		for i, v := range s.Enum {
+			enums[i] = v
+		}
+		m["enum"] = enums
+	}
+	if s.MinLength != nil {
+		m["minLength"] = *s.MinLength
+	}
+	if s.MaxLength != nil {
+		m["maxLength"] = *s.MaxLength
+	}
+	if s.Minimum != nil {
+		m["minimum"] = *s.Minimum
+	}
+	if s.Maximum != nil {
+		m["maximum"] = *s.Maximum
+	}
+	if s.Pattern != "" {
+		m["pattern"] = s.Pattern
+	}
 	if s.Nullable {
 		m["nullable"] = true
 	}
@@ -293,6 +322,31 @@ func buildObjectSchema(s *ir.Schema, visited map[*ir.Schema]bool, components map
 		if !strings.Contains(s.Description, "\n") && len([]rune(s.Description)) <= 24 {
 			m["title"] = s.Description
 		}
+	}
+	if s.Example != "" {
+		m["example"] = s.Example
+	}
+	if len(s.Enum) > 0 {
+		enums := make([]any, len(s.Enum))
+		for i, v := range s.Enum {
+			enums[i] = v
+		}
+		m["enum"] = enums
+	}
+	if s.MinLength != nil {
+		m["minLength"] = *s.MinLength
+	}
+	if s.MaxLength != nil {
+		m["maxLength"] = *s.MaxLength
+	}
+	if s.Minimum != nil {
+		m["minimum"] = *s.Minimum
+	}
+	if s.Maximum != nil {
+		m["maximum"] = *s.Maximum
+	}
+	if s.Pattern != "" {
+		m["pattern"] = s.Pattern
 	}
 	if s.Nullable {
 		m["nullable"] = true

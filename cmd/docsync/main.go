@@ -272,6 +272,7 @@ func newPatch() *cobra.Command {
 	var syncApifox bool
 	var targetFolder int
 	var targetFolderPath string
+	var overwriteBehavior string
 	var dryRun bool
 	var lang, configPath string
 	cmd := &cobra.Command{
@@ -279,12 +280,15 @@ func newPatch() *cobra.Command {
 		Short:        "Generate incremental OpenAPI patch for drifted endpoints",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			co, cfgTargetFolder, err := mergePatchOptions(cmd, &sf, configPath, lang, syncApifox)
+			co, cfgTargetFolder, cfgOverwrite, err := mergePatchOptions(cmd, &sf, configPath, lang, syncApifox)
 			if err != nil {
 				return err
 			}
 			if !cmd.Flags().Changed("target-folder") && cfgTargetFolder > 0 {
 				targetFolder = cfgTargetFolder
+			}
+			if !cmd.Flags().Changed("apifox-overwrite") && cfgOverwrite != "" {
+				overwriteBehavior = cfgOverwrite
 			}
 			if endpointsFile != "" {
 				fileEps, err := readLinesFile(endpointsFile)
@@ -293,7 +297,7 @@ func newPatch() *cobra.Command {
 				}
 				endpoints = append(endpoints, fileEps...)
 			}
-			return runPatch(sf, co, output, format, endpoints, syncApifox, targetFolder, targetFolderPath, dryRun, os.Stdout, os.Stderr)
+			return runPatch(sf, co, output, format, endpoints, syncApifox, targetFolder, targetFolderPath, overwriteBehavior, dryRun, os.Stdout, os.Stderr)
 		},
 	}
 	sf.bind(cmd)
@@ -306,6 +310,7 @@ func newPatch() *cobra.Command {
 	cmd.Flags().BoolVar(&syncApifox, "sync-apifox", false, "import patch into Apifox project")
 	cmd.Flags().IntVar(&targetFolder, "target-folder", 0, "Apifox target folder id")
 	cmd.Flags().StringVar(&targetFolderPath, "target-folder-path", "", "Apifox target folder path (sets x-apifox-folder, auto-creates folders)")
+	cmd.Flags().StringVar(&overwriteBehavior, "apifox-overwrite", "", "Apifox overwrite behavior: OVERWRITE_EXISTING, AUTO_MERGE, KEEP_EXISTING, CREATE_NEW")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview Apifox import without writing")
 	return cmd
 }
@@ -326,7 +331,7 @@ func readLinesFile(path string) ([]string, error) {
 	return out, nil
 }
 
-func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []string, syncApifox bool, targetFolder int, targetFolderPath string, dryRun bool, out, errOut io.Writer) (err error) {
+func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []string, syncApifox bool, targetFolder int, targetFolderPath, overwriteBehavior string, dryRun bool, out, errOut io.Writer) (err error) {
 	docFlags, err := sf.docSourceForCompare(syncApifox)
 	if err != nil {
 		return err
@@ -365,9 +370,10 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 			_, err = (&apifox.Client{
 				ProjectID: sf.apifoxProject, ModuleID: sf.apifoxModule, Token: sf.apifoxToken, BaseURL: sf.apifoxBaseURL,
 			}).ImportOpenAPI(context.Background(), importJSON, apifox.ImportOptions{
-				ModuleID:       sf.apifoxModule,
-				TargetFolderID: targetFolder,
-				DryRun:         dryRun,
+				ModuleID:          sf.apifoxModule,
+				TargetFolderID:    targetFolder,
+				OverwriteBehavior: overwriteBehavior,
+				DryRun:            dryRun,
 			})
 			if err != nil {
 				return err
@@ -483,23 +489,25 @@ func mergeCheckOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang, fo
 	return co, format, failOn, nil
 }
 
-func mergePatchOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang string, syncApifox bool) (checkOpts, int, error) {
+func mergePatchOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang string, syncApifox bool) (checkOpts, int, string, error) {
 	cfg, err := loadConfigFile(configPath)
 	if err != nil {
-		return checkOpts{}, 0, err
+		return checkOpts{}, 0, "", err
 	}
 	co := checkOpts{lang: lang, rules: diff.FilterRules{}}
 	targetFolder := 0
+	overwriteBehavior := ""
 	if cfg != nil {
 		co = applyConfigToFlags(cmd, sf, cfg, syncApifox)
 		if cmd.Flags().Changed("lang") {
 			co.lang = lang
 		}
 		targetFolder = cfg.ApifoxTargetFolder
+		overwriteBehavior = cfg.ApifoxOverwriteBehavior
 	} else if lang != "" {
 		co.lang = lang
 	}
-	return co, targetFolder, nil
+	return co, targetFolder, overwriteBehavior, nil
 }
 
 func shouldFail(report *diff.Report, failOn string) bool {

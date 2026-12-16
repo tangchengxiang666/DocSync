@@ -1,0 +1,62 @@
+package express
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestExpressParser(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "app.ts"), []byte(`
+import express from 'express';
+import userRouter from './users';
+
+const app = express();
+app.use('/api/v1/users', userRouter);
+`), 0o644)
+
+	_ = os.WriteFile(filepath.Join(dir, "users.ts"), []byte(`
+import { Router } from 'express';
+const router = Router();
+
+// 获取用户详情
+router.get('/:id', (req, res) => {
+  const { includeRoles } = req.query;
+  res.json({ id: req.params.id });
+});
+
+// 创建用户
+router.post('/', (req, res) => {
+  const { username, email } = req.body;
+  res.json({ username, email });
+});
+
+export default router;
+`), 0o644)
+
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if len(c.Endpoints) != 2 {
+		t.Fatalf("expected 2 endpoints, got %d (%+v)", len(c.Endpoints), c.Endpoints)
+	}
+	for _, ep := range c.Endpoints {
+		switch ep.Method + " " + ep.Path {
+		case "GET /api/v1/users/{id}":
+			if ep.Summary != "获取用户详情" {
+				t.Errorf("expected summary, got %q", ep.Summary)
+			}
+			if len(ep.Parameters) != 2 {
+				t.Errorf("expected path id + query includeRoles, got %+v", ep.Parameters)
+			}
+		case "POST /api/v1/users":
+			if ep.RequestBody == nil || ep.RequestBody.Properties["username"] == nil || ep.RequestBody.Properties["email"] == nil {
+				t.Errorf("expected username/email body props, got %+v", ep.RequestBody)
+			}
+		default:
+			t.Fatalf("unexpected endpoint %s %s", ep.Method, ep.Path)
+		}
+	}
+}

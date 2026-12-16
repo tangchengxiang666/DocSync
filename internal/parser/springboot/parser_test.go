@@ -16,10 +16,10 @@ func TestParseControllerMappings(t *testing.T) {
 	if err != nil || main == nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if _, ok := detectControllerMode(main); !ok {
+	if _, ok := detectControllerMode(main, nil); !ok {
 		t.Fatalf("expected rest controller, anns=%v", main.Anns)
 	}
-	paths := mappingPaths(classMappings(main))
+	paths := mappingPaths(classMappings(main, nil))
 	if len(paths) != 1 || paths[0] != "/social/report" {
 		t.Fatalf("class paths %v anns=%+v", paths, main.Anns)
 	}
