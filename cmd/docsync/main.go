@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -22,6 +23,19 @@ import (
 
 var version = "dev"
 
+func resolvedVersion() string {
+	if version != "" && version != "dev" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		v := strings.TrimSpace(bi.Main.Version)
+		if v != "" && v != "(devel)" {
+			return v
+		}
+	}
+	return version
+}
+
 func main() {
 	if err := newRoot().Execute(); err != nil {
 		os.Exit(2)
@@ -32,7 +46,7 @@ func newRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:     "docsync",
 		Short:   "API documentation vs code consistency checker",
-		Version: version,
+		Version: resolvedVersion(),
 	}
 	root.PersistentFlags().String("ui-lang", "", "output language: auto, zh, en (default: detect system language)")
 	root.AddCommand(newCheck(), newPatch(), newMCP(), newInit(), newUI())
@@ -199,7 +213,7 @@ func newCheck() *cobra.Command {
 	cmd.Flags().StringVar(&format, "format", "text", "output format: text, markdown, json")
 	cmd.Flags().StringVar(&failOn, "fail-on", "breaking", "fail threshold: breaking, warning, none")
 	cmd.Flags().BoolVar(&noColor, "no-color", false, "disable ANSI colors")
-	cmd.Flags().StringVar(&lang, "lang", "", "parser language (auto, spring-boot, gin, fastapi, nestjs)")
+	cmd.Flags().StringVar(&lang, "lang", "", "parser language (auto, spring-boot, gin, fastapi, flask, nestjs, express)")
 	cmd.Flags().StringVar(&configPath, "config", "", "path to .docsyncrc.yaml (default: discover upward)")
 	return cmd
 }
@@ -301,7 +315,7 @@ func newPatch() *cobra.Command {
 		},
 	}
 	sf.bind(cmd)
-	cmd.Flags().StringVar(&lang, "lang", "", "parser language (auto, spring-boot, gin, fastapi, nestjs)")
+	cmd.Flags().StringVar(&lang, "lang", "", "parser language (auto, spring-boot, gin, fastapi, flask, nestjs, express)")
 	cmd.Flags().StringVar(&configPath, "config", "", "path to .docsyncrc.yaml (default: discover upward)")
 	cmd.Flags().StringVar(&output, "output", "", "write patch to file (default stdout)")
 	cmd.Flags().StringVar(&format, "format", "json", "patch format: json or yaml")
@@ -352,6 +366,10 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 	b, sum, err := runner.PatchWithOptions(code, doc, cmpOpts, co.rules, po)
 	if err != nil {
 		return err
+	}
+
+	if len(endpoints) > 0 && sum.Count == 0 {
+		fmt.Fprintf(errOut, "Warning: --endpoints filter (%s) matched 0 drifted endpoints (check path/method spelling or endpoint may have no drift).\n", strings.Join(endpoints, ", "))
 	}
 
 	if syncApifox {
@@ -405,7 +423,7 @@ func newMCP() *cobra.Command {
 		Short:        "Start MCP server (stdio)",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return mcp.NewServer().Serve(os.Stdin, os.Stdout)
+			return mcp.NewServerWithVersion(resolvedVersion()).Serve(os.Stdin, os.Stdout)
 		},
 	}
 }

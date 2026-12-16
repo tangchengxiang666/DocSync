@@ -304,6 +304,9 @@ func compareSchema(prefix string, code, doc *ir.Schema, request bool, opts Compa
 		}}
 	}
 	if code != nil && doc == nil {
+		if code.Type == "any" {
+			return nil
+		}
 		sev := SeverityWarning
 		msg := "missing in doc"
 		if request && code.Required {
@@ -497,6 +500,9 @@ func schemaTypesLooselyEqual(a, b *ir.Schema) bool {
 	}
 	if a == nil || b == nil {
 		return false
+	}
+	if a.Type == "any" || b.Type == "any" {
+		return true
 	}
 	if a.Type != b.Type {
 		return false

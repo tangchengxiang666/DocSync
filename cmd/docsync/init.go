@@ -58,7 +58,7 @@ func newInit() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&opts.src, "src", "", "source directory (auto-detected if omitted)")
-	cmd.Flags().StringVar(&opts.lang, "lang", "", "parser: auto, spring-boot, gin, fastapi, nestjs (auto-detected if omitted)")
+	cmd.Flags().StringVar(&opts.lang, "lang", "", "parser: auto, spring-boot, gin, fastapi, flask, nestjs, express (auto-detected if omitted)")
 	cmd.Flags().StringVar(&opts.spec, "spec", "", "local OpenAPI 3.0 file path")
 	cmd.Flags().StringVar(&opts.specURL, "spec-url", "", "remote OpenAPI HTTP(S) URL")
 	cmd.Flags().StringVar(&opts.apifoxProject, "apifox-project", "", "Apifox project ID")
@@ -178,16 +178,20 @@ func normalizeInitLang(lang string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(lang)) {
 	case "auto":
 		return "auto", nil
-	case "spring-boot", "springboot", "java":
+	case "spring-boot", "springboot", "java", "kotlin", "kt":
 		return "spring-boot", nil
 	case "gin", "go":
 		return "gin", nil
 	case "fastapi", "python", "py":
 		return "fastapi", nil
+	case "flask":
+		return "flask", nil
 	case "nestjs", "nest", "ts", "typescript":
 		return "nestjs", nil
+	case "express", "js", "javascript":
+		return "express", nil
 	default:
-		return "", fmt.Errorf("unknown parser %q (supported: auto, spring-boot, gin, fastapi, nestjs)", lang)
+		return "", fmt.Errorf("unknown parser %q (supported: auto, spring-boot, gin, fastapi, flask, nestjs, express)", lang)
 	}
 }
 
@@ -228,11 +232,11 @@ func renderInitConfig(lang, src, spec, specURL, apifoxProject string) string {
 	b.WriteString("# =============================================================================\n\n")
 
 	b.WriteString("# 1. 目标后端框架解析器\n")
-	b.WriteString("#    可选值：auto（自动探测）| spring-boot | gin | fastapi | nestjs\n")
+	b.WriteString("#    可选值：auto（自动探测）| spring-boot | gin | fastapi | flask | nestjs | express\n")
 	fmt.Fprintf(&b, "parser: %s\n\n", lang)
 
 	b.WriteString("# 2. 业务源码目录（相对路径以本配置文件所在目录为基准）\n")
-	b.WriteString("#    示例：./src/main/java（Spring Boot）、./internal（Go）、./app（FastAPI）、./src（NestJS）\n")
+	b.WriteString("#    示例：./src/main/java（Spring Boot）、./internal（Go）、./app（FastAPI/Flask）、./src（NestJS/Express）\n")
 	fmt.Fprintf(&b, "src: %s\n\n", yamlQuoteIfNeeded(src))
 
 	b.WriteString("# 3. 文档源配置（spec / spec_url / apifox_project 三选一，请仅保留你使用的一种）\n")

@@ -4,6 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/tangchengxiang666/DocSync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
 
 func TestFlaskParser(t *testing.T) {
@@ -50,5 +53,56 @@ def create_user():
 		default:
 			t.Fatalf("unexpected endpoint %s %s", ep.Method, ep.Path)
 		}
+	}
+}
+
+func TestFlaskResponseFieldsAndOpaqueFallback(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "tasks.py"), []byte(`
+from flask import Blueprint, jsonify
+
+bp = Blueprint('tasks', __name__, url_prefix='/flask/tasks')
+
+@bp.get('/<int:task_id>')
+def get_task(task_id):
+    return jsonify(id=task_id, title='demo')
+
+@bp.get('/dynamic')
+def get_dynamic():
+    return build_response()
+`), 0o644)
+
+	code, err := New().Parse(dir)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	doc := &ir.Contract{
+		Endpoints: []ir.Endpoint{
+			{
+				Method: "GET",
+				Path:   "/flask/tasks/{task_id}",
+				Parameters: []ir.Parameter{
+					{Name: "task_id", In: "path", Required: true, Schema: &ir.Schema{Type: "integer"}},
+				},
+				Responses: map[string]*ir.Schema{
+					"200": {
+						Type: "object",
+						Properties: map[string]*ir.Schema{
+							"id":    {Type: "integer"},
+							"title": {Type: "string"},
+						},
+					},
+				},
+			},
+			{
+				Method:    "GET",
+				Path:      "/flask/tasks/dynamic",
+				Responses: map[string]*ir.Schema{}, // bodyless 200 (only description in OpenAPI)
+			},
+		},
+	}
+	rep := diff.Compare(code, doc)
+	if rep.DriftedEndpoints != 0 {
+		t.Fatalf("expected 0 drifts for Flask response extraction and opaque fallback, got %+v", rep.Endpoints)
 	}
 }

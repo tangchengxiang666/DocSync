@@ -20,11 +20,20 @@ import (
 
 // Server implements MCP over stdio JSON-RPC.
 type Server struct {
-	log io.Writer
+	log     io.Writer
+	version string
 }
 
 func NewServer() *Server {
-	return &Server{log: os.Stderr}
+	return NewServerWithVersion("0.5.1")
+}
+
+func NewServerWithVersion(ver string) *Server {
+	v := strings.TrimSpace(strings.TrimPrefix(ver, "v"))
+	if v == "" || v == "dev" {
+		v = "0.5.1"
+	}
+	return &Server{log: os.Stderr, version: v}
 }
 
 func (s *Server) Serve(in io.Reader, out io.Writer) error {
@@ -93,7 +102,7 @@ func (s *Server) dispatch(req jsonRPCRequest) (any, *jsonRPCError) {
 		return map[string]any{
 			"protocolVersion": protocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "docsync", "version": "0.3.0"},
+			"serverInfo":      map[string]any{"name": "docsync", "version": s.version},
 		}, nil
 	case "ping":
 		return map[string]any{}, nil

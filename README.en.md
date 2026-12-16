@@ -105,7 +105,7 @@ docsync mcp    # Start MCP server over stdio
 | Flag | Description |
 |------|-------------|
 | `--src` | Source root directory (optional when set in `.docsyncrc.yaml`) |
-| `--lang` | Parser: `auto` (default), `spring-boot`, `gin`, `fastapi`, `nestjs` |
+| `--lang` | Parser: `auto` (default), `spring-boot`, `gin`, `fastapi`, `flask`, `nestjs`, `express` |
 | `--config` | Explicit path to `.docsyncrc.yaml` (auto-discovered upward by default) |
 | `--spec` | Local OpenAPI 3.0 file (mutually exclusive with `--spec-url` / `--apifox-project`) |
 | `--spec-url` | Remote OpenAPI HTTP(S) URL |
@@ -172,7 +172,7 @@ docsync check
 Example config:
 
 ```yaml
-parser: auto            # auto | spring-boot | gin | fastapi | nestjs
+parser: auto            # auto | spring-boot | gin | fastapi | flask | nestjs | express
 src: ./examples/spring-boot-demo/src/main/java
 spec: ./examples/spring-boot-demo/openapi.yaml
 format: text

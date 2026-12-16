@@ -2,6 +2,8 @@ package runner
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -108,13 +110,23 @@ func ParseCode(opts ScanOptions) (*ir.Contract, bool, error) {
 		return nil, false, err
 	}
 	if len(opts.Files) > 0 {
+		resolvedFiles, err := resolveInputFiles(opts.Src, opts.Files)
+		if err != nil {
+			return nil, false, err
+		}
 		inc, ok := p.(parser.IncrementalParser)
 		if !ok {
 			c, err := p.Parse(opts.Src)
 			return c, false, err
 		}
-		c, err := inc.ParseChanged(opts.Src, opts.Files)
-		return c, true, err
+		c, err := inc.ParseChanged(opts.Src, resolvedFiles)
+		if err != nil {
+			return nil, true, err
+		}
+		if len(c.Endpoints) == 0 {
+			return nil, true, fmt.Errorf("--file matched 0 endpoints in --src %q (check that the file is a controller/router inside --src)", opts.Src)
+		}
+		return c, true, nil
 	}
 	if opts.GitDiffBase == "" && !opts.GitStaged {
 		c, err := p.Parse(opts.Src)
@@ -194,6 +206,38 @@ func ParseSpecHeaders(values []string) (map[string]string, error) {
 			return nil, fmt.Errorf("empty header key in %q", v)
 		}
 		out[key] = strings.TrimSpace(v[i+1:])
+	}
+	return out, nil
+}
+
+// resolveInputFiles validates --file inputs against both cwd and --src so missing paths fail loudly.
+func resolveInputFiles(srcDir string, files []string) ([]string, error) {
+	out := make([]string, 0, len(files))
+	for _, raw := range files {
+		f := strings.TrimSpace(raw)
+		if f == "" {
+			continue
+		}
+		if info, err := os.Stat(f); err == nil && !info.IsDir() {
+			if abs, err := filepath.Abs(f); err == nil {
+				out = append(out, abs)
+			} else {
+				out = append(out, f)
+			}
+			continue
+		}
+		if srcDir != "" && !filepath.IsAbs(f) {
+			joined := filepath.Join(srcDir, f)
+			if info, err := os.Stat(joined); err == nil && !info.IsDir() {
+				if abs, err := filepath.Abs(joined); err == nil {
+					out = append(out, abs)
+				} else {
+					out = append(out, joined)
+				}
+				continue
+			}
+		}
+		return nil, fmt.Errorf("--file %q not found (checked relative to current directory and --src %q)", f, srcDir)
 	}
 	return out, nil
 }

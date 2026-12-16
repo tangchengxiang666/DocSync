@@ -307,7 +307,9 @@ func buildEndpoints(idx map[string]*tsType, routes []methodRoute) []ir.Endpoint 
 		if rt == "" {
 			rt = unwrapPromise(r.returnType)
 		}
-		if rt != "" && rt != "void" {
+		if rt == "void" {
+			ep.Responses = nil
+		} else if rt != "" {
 			if sch := typeSchema(idx, rt, map[string]bool{}, 0); sch != nil {
 				ep.Responses["200"] = sch
 			}
