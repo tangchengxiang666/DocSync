@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="680" viewBox="0 0 1200 680" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="680" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1120"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1200" height="680" rx="16" fill="url(#bg)"/>
+  <rect x="1" y="1" width="1198" height="678" rx="15" stroke="#1E293B" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="36" y="46" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="22" font-weight="700">DocSync End-to-End Workflow</text>
+  <text x="36" y="70" fill="#94A3B8" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="13.5">Zero-runtime static check on examples/spring-boot-demo  -&gt;  Minimal OpenAPI 3.0 Patch  -&gt;  Safe Sync to Apifox</text>
+  <rect x="970" y="26" width="194" height="32" rx="16" fill="#064E3B" stroke="#10B981" stroke-opacity="0.5"/>
+  <text x="1067" y="47" text-anchor="middle" fill="#6EE7B7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="600">No Server Startup Needed</text>
+
+  <!-- ==================== PANEL 1: CODE DIFF ==================== -->
+  <rect x="36" y="96" width="356" height="548" rx="12" fill="#0F172A" stroke="#1E293B" stroke-width="1.5"/>
+  <rect x="36" y="96" width="356" height="40" rx="12" fill="#1E293B"/>
+  <rect x="36" y="124" width="356" height="12" fill="#1E293B"/>
+  <circle cx="56" cy="116" r="5" fill="#EF4444"/>
+  <circle cx="72" cy="116" r="5" fill="#F59E0B"/>
+  <circle cx="88" cy="116" r="5" fill="#10B981"/>
+  <text x="108" y="120" fill="#E2E8F0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="600">1. Backend Code Changed (git diff)</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">
+    <text x="52" y="162" fill="#64748B">// PageQueryDTO.java</text>
+    <text x="52" y="182" fill="#CBD5E1">public class PageQueryDTO {</text>
+    <text x="52" y="202" fill="#CBD5E1">  private Integer pageNo;</text>
+    <text x="52" y="222" fill="#CBD5E1">  private Integer pageSize;</text>
+    <rect x="44" y="229" width="340" height="20" rx="4" fill="#7F1D1D" fill-opacity="0.45"/>
+    <text x="52" y="243" fill="#FCA5A5">- private Long startTime;</text>
+    <rect x="44" y="251" width="340" height="20" rx="4" fill="#064E3B" fill-opacity="0.55"/>
+    <text x="52" y="265" fill="#6EE7B7">+ private String startTime;</text>
+    <text x="52" y="285" fill="#CBD5E1">}</text>
+
+    <text x="52" y="320" fill="#64748B">// ReportPageVO.java</text>
+    <text x="52" y="340" fill="#CBD5E1">public class ReportPageVO {</text>
+    <text x="52" y="360" fill="#CBD5E1">  private Long id;</text>
+    <text x="52" y="380" fill="#CBD5E1">  private String title;</text>
+    <rect x="44" y="387" width="340" height="20" rx="4" fill="#064E3B" fill-opacity="0.55"/>
+    <text x="52" y="401" fill="#6EE7B7">+ private Long auditorAvatarId;</text>
+    <text x="52" y="421" fill="#CBD5E1">}</text>
+
+    <text x="52" y="456" fill="#64748B">// ReportController.java</text>
+    <rect x="44" y="464" width="340" height="20" rx="4" fill="#064E3B" fill-opacity="0.55"/>
+    <text x="52" y="478" fill="#6EE7B7">+ @PostMapping("/export")</text>
+    <rect x="44" y="486" width="340" height="20" rx="4" fill="#064E3B" fill-opacity="0.55"/>
+    <text x="52" y="500" fill="#6EE7B7">+ public void export(@RequestBody</text>
+    <rect x="44" y="508" width="340" height="20" rx="4" fill="#064E3B" fill-opacity="0.55"/>
+    <text x="52" y="522" fill="#6EE7B7">+     PageQueryDTO query) { ... }</text>
+
+    <rect x="44" y="544" width="340" height="20" rx="4" fill="#7F1D1D" fill-opacity="0.45"/>
+    <text x="52" y="558" fill="#FCA5A5">- @DeleteMapping("/legacy")</text>
+    <text x="52" y="592" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">OpenAPI / Apifox doc was NOT updated yet.</text>
+    <text x="52" y="612" fill="#64748B" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">Frontend still reads integer startTime &amp; old routes.</text>
+  </g>
+
+  <!-- Arrow 1 -> 2 -->
+  <path d="M396 370h16m0 0-5-5m5 5-5 5" stroke="#10B981" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- ==================== PANEL 2: DOCSYNC CHECK ==================== -->
+  <rect x="416" y="96" width="376" height="548" rx="12" fill="#0F172A" stroke="#1E293B" stroke-width="1.5"/>
+  <rect x="416" y="96" width="376" height="40" rx="12" fill="#1E293B"/>
+  <rect x="416" y="124" width="376" height="12" fill="#1E293B"/>
+  <circle cx="436" cy="116" r="5" fill="#EF4444"/>
+  <circle cx="452" cy="116" r="5" fill="#F59E0B"/>
+  <circle cx="468" cy="116" r="5" fill="#10B981"/>
+  <text x="488" y="120" fill="#E2E8F0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="600">2. docsync check (Drift Report)</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5">
+    <text x="432" y="160" fill="#38BDF8">$ docsync check --src ./src/main/java \</text>
+    <text x="444" y="178" fill="#38BDF8">--spec ./openapi.yaml</text>
+
+    <text x="432" y="210" fill="#F8FAFC" font-weight="600">DocSync Report — 4 endpoints checked</text>
+    <text x="432" y="228" fill="#94A3B8">(3 drifted: 1 breaking, 1 warning, 1 zombie)</text>
+
+    <!-- BREAKING card -->
+    <rect x="428" y="246" width="352" height="122" rx="8" fill="#450A0A" fill-opacity="0.55" stroke="#EF4444" stroke-opacity="0.45"/>
+    <text x="440" y="268" fill="#F87171" font-weight="700">[BREAKING] POST /social/report/page</text>
+    <text x="440" y="290" fill="#FCA5A5">~ requestBody.startTime:</text>
+    <text x="452" y="308" fill="#FECACA">type changed (integer -&gt; string)</text>
+    <text x="440" y="330" fill="#FDE68A">+ response.200.data.list[]</text>
+    <text x="452" y="348" fill="#FDE68A">.auditorAvatarId (missing in doc)</text>
+
+    <!-- WARNING card -->
+    <rect x="428" y="382" width="352" height="66" rx="8" fill="#451A03" fill-opacity="0.55" stroke="#F59E0B" stroke-opacity="0.45"/>
+    <text x="440" y="404" fill="#FBBF24" font-weight="700">[WARNING]  POST /social/report/export</text>
+    <text x="440" y="426" fill="#FDE68A">+ endpoint exists in code, missing in doc</text>
+
+    <!-- ZOMBIE card -->
+    <rect x="428" y="462" width="352" height="66" rx="8" fill="#1E1B4B" fill-opacity="0.65" stroke="#818CF8" stroke-opacity="0.45"/>
+    <text x="440" y="484" fill="#A5B4FC" font-weight="700">[ZOMBIE]   DELETE /social/report/legacy</text>
+    <text x="440" y="506" fill="#C7D2FE">- exists in doc, not found in code</text>
+
+    <!-- Exit code -->
+    <rect x="428" y="544" width="352" height="34" rx="6" fill="#1E293B"/>
+    <text x="440" y="565" fill="#F87171" font-weight="700">Exit code: 1</text>
+    <text x="536" y="565" fill="#94A3B8">(CI gate blocks breaking drift)</text>
+
+    <text x="432" y="608" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">Also supports --apifox-project, --git-diff origin/main,</text>
+    <text x="432" y="626" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">PR Markdown comments &amp; JetBrains IDE live board.</text>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <path d="M796 370h16m0 0-5-5m5 5-5 5" stroke="#10B981" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- ==================== PANEL 3: PATCH & APIFOX SYNC ==================== -->
+  <rect x="816" y="96" width="348" height="548" rx="12" fill="#0F172A" stroke="#1E293B" stroke-width="1.5"/>
+  <rect x="816" y="96" width="348" height="40" rx="12" fill="#1E293B"/>
+  <rect x="816" y="124" width="348" height="12" fill="#1E293B"/>
+  <circle cx="836" cy="116" r="5" fill="#EF4444"/>
+  <circle cx="852" cy="116" r="5" fill="#F59E0B"/>
+  <circle cx="868" cy="116" r="5" fill="#10B981"/>
+  <text x="888" y="120" fill="#E2E8F0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="600">3. Patch &amp; Sync to Apifox</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.3">
+    <text x="832" y="160" fill="#38BDF8">$ docsync patch --sync-apifox \</text>
+    <text x="844" y="178" fill="#38BDF8">--apifox-project 7319597</text>
+
+    <!-- Minimal OpenAPI patch box -->
+    <rect x="828" y="196" width="324" height="252" rx="8" fill="#0B1120" stroke="#334155"/>
+    <text x="840" y="216" fill="#94A3B8">// Incremental OpenAPI 3.0.3 Patch</text>
+    <text x="840" y="236" fill="#CBD5E1">{ "openapi": "3.0.3",</text>
+    <text x="840" y="254" fill="#CBD5E1">  "paths": {</text>
+    <text x="840" y="272" fill="#6EE7B7">    "/social/report/page": { "post": ... },</text>
+    <text x="840" y="290" fill="#6EE7B7">    "/social/report/export": { "post": ... }</text>
+    <text x="840" y="308" fill="#CBD5E1">  },</text>
+    <text x="840" y="326" fill="#CBD5E1">  "components": { "schemas": {</text>
+    <text x="840" y="344" fill="#38BDF8">    "PageQueryDTO": {</text>
+    <text x="840" y="362" fill="#6EE7B7">      "startTime": { "type": "string" }</text>
+    <text x="840" y="380" fill="#38BDF8">    },</text>
+    <text x="840" y="398" fill="#38BDF8">    "ReportPageVO": {</text>
+    <text x="840" y="416" fill="#6EE7B7">      "auditorAvatarId": { "type": "integer" }</text>
+    <text x="840" y="434" fill="#CBD5E1">    } } } }</text>
+
+    <!-- Apifox Sync Result Box -->
+    <rect x="828" y="462" width="324" height="164" rx="8" fill="#064E3B" fill-opacity="0.35" stroke="#10B981" stroke-opacity="0.55"/>
+    <text x="842" y="486" fill="#34D399" font-weight="700" font-size="12.5">Apifox Sync Complete</text>
+    <text x="842" y="510" fill="#D1FAE5">✓ Updated  POST /social/report/page</text>
+    <text x="842" y="530" fill="#D1FAE5">✓ Created  POST /social/report/export</text>
+    <text x="842" y="550" fill="#D1FAE5">✓ Synced   2 reusable $ref schemas</text>
+    <text x="842" y="572" fill="#A7F3D0">✓ Untouched endpoints: 0 overwritten</text>
+    <text x="842" y="594" fill="#94A3B8">  Re-run docsync check -&gt; 0 breaking!</text>
+  </g>
+</svg>

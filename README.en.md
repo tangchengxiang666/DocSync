@@ -6,7 +6,11 @@
 [![CI](https://github.com/tangchengxiang666/DocSync/actions/workflows/ci.yml/badge.svg)](https://github.com/tangchengxiang666/DocSync/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**Zero-runtime API spec drift detector & sync tool (v0.5)** — statically scan your source code without starting the server, detect every drift between code and Swagger 2.0 / OpenAPI 3.0 & 3.1 / Apifox specs via CLI, interactive TUI, CI, AI Agent (MCP), or the companion JetBrains plugin.
+**Check whether your backend code matches your OpenAPI / Swagger / Apifox documentation, and sync changed endpoints back to Apifox.**
+
+Zero-runtime static analysis — no server startup required. Detects breaking contract drifts (type changes, removed response fields, new required params), generates minimal incremental OpenAPI patches, and syncs safely to Apifox. Supports **Spring Boot (Java & Kotlin)**, **Gin**, **FastAPI**, **Flask**, **NestJS**, and **Express** across **Swagger 2.0 / OpenAPI 3.0 & 3.1**, via CLI, interactive TUI, CI gates, MCP Server, and the open-source [JetBrains IDE plugin](https://github.com/tangchengxiang666/DocSync-JetBrains).
+
+![DocSync End-to-End Workflow: Code Diff -> Drift Report -> Incremental Patch -> Apifox Sync](./docs/assets/demo-workflow.svg)
 
 ## Key Features
 
@@ -21,11 +25,18 @@
 - **Precision Incremental Scanning**: `--git-diff`, `--git-staged`, and `--file` scan only affected controllers (with reverse DTO/VO dependency graph tracing)
 - **Rich Incremental Patch (`patch`)**: 4-tier field & endpoint description extraction (`@Schema` / `@Operation` / JavaDoc / comments + existing doc preservation + MCP overrides), reusable `components.schemas` + `$ref` shared models, and targeted Apifox sync (`--apifox-module`, `--target-folder`)
 - **Interactive TUI (`ui`)**: Bubble Tea terminal UI with severity filtering, search, live patch preview, module/folder picker, and live Apifox sync progress bar
-- **JetBrains / IntelliJ IDEA Plugin**: gutter icon next to Spring Boot endpoints for 1-click sync/preview, split-pane drift explorer with module filtering, instant jump-to-controller & generic-aware DTO/VO field navigation, and Spring Cloud multi-module mappings
+- **Open-Source JetBrains IDE Plugin ([DocSync-JetBrains](https://github.com/tangchengxiang666/DocSync-JetBrains))**: gutter icons across IntelliJ IDEA / GoLand / PyCharm / WebStorm for 1-click sync & preview, split-pane drift explorer, jump-to-controller & DTO/VO field navigation, and multi-module auto-grouping sync
 - **Native MCP Server (`mcp`)**: stdio MCP server exposing `check_api_drift`, `generate_openapi_patch`, and `sync_to_apifox` for Cursor / Claude / Codex
 - **Auto Localized Output**: automatically adapts to OS language (`zh` / `en`) with `--ui-lang zh|en` override
 
-## Example Output
+## End-to-End Demo (`examples/spring-boot-demo`)
+
+Suppose a backend PR makes 3 changes while the OpenAPI / Apifox spec is still outdated:
+1. Changes `PageQueryDTO.startTime` from `Long` to `String` (breaking change)
+2. Adds `auditorAvatarId` to `ReportPageVO`
+3. Adds `POST /social/report/export` and deletes `DELETE /social/report/legacy`
+
+### 1. Detect Drift (`docsync check`)
 
 ```text
 DocSync Report — Checked 4 endpoints (3 drifted, 1 breaking, 1 warning, 1 zombie)
@@ -40,6 +51,35 @@ DocSync Report — Checked 4 endpoints (3 drifted, 1 breaking, 1 warning, 1 zomb
 [ZOMBIE]   DELETE /social/report/legacy
   - endpoint exists in doc, not found in code
 ```
+> Exits with code `1` on `BREAKING` changes so CI blocks the PR before frontend integration breaks.
+
+### 2. Generate Incremental Patch (`docsync patch`)
+
+Includes **only** the 2 drifted endpoints with reusable `components.schemas` + `$ref` (untouched endpoints are never emitted):
+
+```json
+{
+  "openapi": "3.0.3",
+  "paths": {
+    "/social/report/page": { "post": { "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageQueryDTO" } } } } } },
+    "/social/report/export": { "post": { "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageQueryDTO" } } } } } }
+  },
+  "components": {
+    "schemas": {
+      "PageQueryDTO": { "type": "object", "properties": { "startTime": { "type": "string" }, "pageNo": { "type": "integer" }, "pageSize": { "type": "integer" } } },
+      "ReportPageVO": { "type": "object", "properties": { "id": { "type": "integer" }, "title": { "type": "string" }, "auditorAvatarId": { "type": "integer" } } }
+    }
+  }
+}
+```
+
+### 3. Sync Safely Back to Apifox (`docsync patch --sync-apifox`)
+
+```bash
+docsync patch --src ./src/main/java --apifox-project 7319597 --sync-apifox --apifox-overwrite AUTO_MERGE
+```
+- Updates `POST /social/report/page` (`startTime -> string`, adds `auditorAvatarId`) and creates `POST /social/report/export` with shared `$ref` schemas;
+- Leaves all untouched endpoints and existing auth headers intact; re-running `docsync check` reports 0 breaking drifts.
 
 ## Installation (No Source Code Required)
 
