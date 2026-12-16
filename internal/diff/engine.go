@@ -317,6 +317,14 @@ func walkSchema(path string, code, doc *ir.Schema, request bool, items *[]DriftI
 	}
 	visited[path] = true
 
+	if code.Type == "any" || doc.Type == "any" {
+		return
+	}
+	if (code.Type == "null" && doc.Type == "object" && len(doc.Properties) == 0) ||
+		(doc.Type == "null" && code.Type == "object" && len(code.Properties) == 0) {
+		return
+	}
+
 	if code.Type == "array" || doc.Type == "array" {
 		if code.Type != doc.Type {
 			reportTypeChanged(path, code, doc, request, items)

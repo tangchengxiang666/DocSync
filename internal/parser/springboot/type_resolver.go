@@ -272,7 +272,8 @@ func (r *Resolver) JavaTypeToSchema(jt JavaType, ctxPkg string, imports map[stri
 		}
 		return &ir.Schema{Type: "array", Items: r.JavaTypeToSchema(jt.Args[0], ctxPkg, imports, star, copyVisited(visited), depth+1)}
 	}
-	if simpleTypeName(jt.Name) == "any" {
+	switch simpleTypeName(jt.Name) {
+	case "any", "Void", "void", "?":
 		return &ir.Schema{Type: "any"}
 	}
 	if ti := r.ResolveSimple(jt.Name, ctxPkg, imports, star); ti != nil && ti.Decl.Kind == "enum" {
@@ -318,6 +319,9 @@ func (r *Resolver) JavaTypeToSchema(jt JavaType, ctxPkg string, imports map[stri
 	effStar := mergeStarImports(ti.Decl.StarImports, star)
 	fields := r.collectFields(ti, subst, effImports, effStar, visited, depth+1)
 	for _, fd := range fields {
+		if fieldIgnored(fd) {
+			continue
+		}
 		propName := fieldJSONName(fd)
 		sch := r.JavaTypeToSchema(fd.Type, ti.Decl.Package, effImports, effStar, copyVisited(visited), depth+1)
 		sch.Description = fieldDescription(fd)
@@ -498,6 +502,154 @@ func intFormat(name string) string {
 		return "int32"
 	}
 	return ""
+}
+
+func fieldIgnored(f FieldDecl) bool {
+	if containsMod(f.Modifiers, "transient") {
+		return true
+	}
+	for _, ann := range f.Anns {
+		switch ann.Name {
+		case "JsonIgnore":
+			if v, ok := ann.Args["value"]; ok && strings.Contains(strings.ToLower(v), "false") {
+				continue
+			}
+			return true
+		case "JSONField":
+			if v, ok := ann.Args["serialize"]; ok && strings.Contains(strings.ToLower(v), "false") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ResolveConstExpr evaluates static String constant references and '+' concatenations
+// such as `PushApiConstants.INNER_SEND_PATH` or `PREFIX + "/send"`.
+func (r *Resolver) ResolveConstExpr(raw string, ctx *TypeDecl, depth int) (string, bool) {
+	if depth > 8 {
+		return "", false
+	}
+	expr := strings.TrimSpace(raw)
+	if expr == "" {
+		return "", false
+	}
+	if strings.HasPrefix(expr, "/") && !strings.Contains(expr, "+") {
+		return expr, true
+	}
+	parts := splitPlusExpr(expr)
+	if len(parts) == 0 {
+		return "", false
+	}
+	var b strings.Builder
+	for _, part := range parts {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		if len(p) >= 2 && ((p[0] == '"' && p[len(p)-1] == '"') || (p[0] == '\'' && p[len(p)-1] == '\'')) {
+			b.WriteString(p[1 : len(p)-1])
+			continue
+		}
+		val, ok := r.lookupConstValue(p, ctx, depth+1)
+		if !ok {
+			return "", false
+		}
+		b.WriteString(val)
+	}
+	return b.String(), true
+}
+
+func (r *Resolver) lookupConstValue(ident string, ctx *TypeDecl, depth int) (string, bool) {
+	clean := strings.ReplaceAll(ident, " ", "")
+	if dot := strings.LastIndex(clean, "."); dot > 0 {
+		typeName := clean[:dot]
+		fieldName := clean[dot+1:]
+		var ctxPkg string
+		var imports map[string]string
+		var star []string
+		if ctx != nil {
+			ctxPkg = ctx.Package
+			imports = ctx.Imports
+			star = ctx.StarImports
+		}
+		ti := r.ResolveSimple(typeName, ctxPkg, imports, star)
+		if ti == nil {
+			return "", false
+		}
+		return r.evalFieldInType(ti.Decl, fieldName, depth)
+	}
+	if ctx != nil {
+		if v, ok := r.evalFieldInType(ctx, clean, depth); ok {
+			return v, true
+		}
+		if imp, ok := ctx.Imports[clean]; ok {
+			if dot := strings.LastIndex(imp, "."); dot > 0 {
+				if ti := r.byFQCN[imp[:dot]]; ti != nil {
+					if v, ok := r.evalFieldInType(ti.Decl, imp[dot+1:], depth); ok {
+						return v, true
+					}
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+func (r *Resolver) evalFieldInType(td *TypeDecl, fieldName string, depth int) (string, bool) {
+	if td == nil {
+		return "", false
+	}
+	for _, f := range td.Fields {
+		if f.Name == fieldName && strings.TrimSpace(f.InitExpr) != "" {
+			return r.ResolveConstExpr(f.InitExpr, td, depth+1)
+		}
+	}
+	if td.Extends.Name != "" {
+		if parent := r.ResolveSimple(td.Extends.Name, td.Package, td.Imports, td.StarImports); parent != nil {
+			return r.evalFieldInType(parent.Decl, fieldName, depth+1)
+		}
+	}
+	return "", false
+}
+
+func splitPlusExpr(expr string) []string {
+	var parts []string
+	var cur strings.Builder
+	inQuote := byte(0)
+	escaped := false
+	for i := 0; i < len(expr); i++ {
+		ch := expr[i]
+		if escaped {
+			cur.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if inQuote != 0 {
+			cur.WriteByte(ch)
+			if ch == '\\' {
+				escaped = true
+			} else if ch == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			inQuote = ch
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == '+' {
+			parts = append(parts, cur.String())
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(ch)
+	}
+	if cur.Len() > 0 {
+		parts = append(parts, cur.String())
+	}
+	return parts
 }
 
 func fieldJSONName(f FieldDecl) string {

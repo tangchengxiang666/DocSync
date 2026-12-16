@@ -18,6 +18,7 @@ type FieldDecl struct {
 	Name      string
 	Anns      []Annotation
 	Doc       string
+	InitExpr  string
 	Line      int
 }
 
@@ -363,6 +364,10 @@ func (p *astParser) tryParseMember(td *TypeDecl) (memberResult, bool) {
 				return memberResult{method: md}, true
 			case TokenSemi, TokenEq, TokenComma:
 				fd := &FieldDecl{Modifiers: mods, Type: jt, Name: name, Anns: anns, Line: p.toks[start].Line}
+				if p.peek().Kind == TokenEq {
+					p.next()
+					fd.InitExpr = p.readFieldInitExpr()
+				}
 				p.skipUntilSemi()
 				return memberResult{field: fd}, true
 			default:
@@ -652,6 +657,38 @@ func (p *astParser) skipBlock() {
 		}
 		p.next()
 	}
+}
+
+func (p *astParser) readFieldInitExpr() string {
+	var parts []string
+	depth := 0
+	for p.peek().Kind != TokenEOF {
+		t := p.peek()
+		if depth == 0 && (t.Kind == TokenSemi || t.Kind == TokenComma) {
+			break
+		}
+		if t.Kind == TokenLBrace {
+			p.skipBlock()
+			return ""
+		}
+		switch t.Kind {
+		case TokenLParen, TokenLBracket:
+			depth++
+		case TokenRParen, TokenRBracket:
+			if depth > 0 {
+				depth--
+			}
+		}
+		if len(parts) < 64 {
+			if t.Kind == TokenString {
+				parts = append(parts, `"`+t.Lex+`"`)
+			} else {
+				parts = append(parts, t.Lex)
+			}
+		}
+		p.next()
+	}
+	return strings.TrimSpace(strings.Join(parts, " "))
 }
 
 func (p *astParser) skipUntilSemi() {
