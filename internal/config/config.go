@@ -21,10 +21,11 @@ type Config struct {
 	ApifoxBaseURL      string `yaml:"apifox_base_url"`
 	ApifoxModuleID     int    `yaml:"apifox_module_id"`
 	ApifoxTargetFolder int    `yaml:"apifox_target_folder"`
-	Format        string `yaml:"format"`
-	FailOn        string `yaml:"fail_on"`
-	UILang        string `yaml:"ui_lang"`
-	Rules         Rules  `yaml:"rules"`
+	Format             string `yaml:"format"`
+	FailOn             string `yaml:"fail_on"`
+	UILang             string `yaml:"ui_lang"`
+	CheckDescriptions  bool   `yaml:"check_descriptions"`
+	Rules              Rules  `yaml:"rules"`
 
 	BaseDir string `yaml:"-"`
 }
@@ -53,6 +54,7 @@ var validUILang = map[string]bool{"auto": true, "zh": true, "zh-cn": true, "en":
 var validChangeTypes = map[string]bool{
 	"added": true, "removed": true, "type_changed": true, "required_changed": true,
 	"missing_in_doc": true, "missing_in_code": true, "path_param_name": true,
+	"description_changed": true,
 }
 
 // Load parses and validates a YAML config file.

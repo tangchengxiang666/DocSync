@@ -13,14 +13,23 @@ const (
 type ChangeType string
 
 const (
-	ChangeTypeAdded          ChangeType = "added"
-	ChangeTypeRemoved        ChangeType = "removed"
-	ChangeTypeTypeChanged    ChangeType = "type_changed"
-	ChangeTypeRequiredChanged ChangeType = "required_changed"
-	ChangeTypeMissingInDoc   ChangeType = "missing_in_doc"
-	ChangeTypeMissingInCode  ChangeType = "missing_in_code"
-	ChangeTypePathParamName  ChangeType = "path_param_name"
+	ChangeTypeAdded              ChangeType = "added"
+	ChangeTypeRemoved            ChangeType = "removed"
+	ChangeTypeTypeChanged        ChangeType = "type_changed"
+	ChangeTypeRequiredChanged    ChangeType = "required_changed"
+	ChangeTypeMissingInDoc       ChangeType = "missing_in_doc"
+	ChangeTypeMissingInCode      ChangeType = "missing_in_code"
+	ChangeTypePathParamName      ChangeType = "path_param_name"
+	ChangeTypeDescriptionChanged ChangeType = "description_changed"
 )
+
+// CompareOptions controls diff behavior.
+type CompareOptions struct {
+	// Scoped skips ZOMBIE detection for doc-only endpoints (used in incremental/file scans).
+	Scoped bool
+	// CheckDescriptions enables detecting @Schema(description) and comment description changes.
+	CheckDescriptions bool
+}
 
 // DriftItem is a single difference.
 type DriftItem struct {

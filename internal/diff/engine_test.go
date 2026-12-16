@@ -51,7 +51,7 @@ func TestArrayNilItemsNoPanic(t *testing.T) {
 	code := &ir.Schema{Type: "array", Items: nil}
 	doc := &ir.Schema{Type: "array", Items: &ir.Schema{Type: "string"}}
 	var items []DriftItem
-	walkSchema("body", code, doc, true, &items, map[string]bool{})
+	walkSchema("body", code, doc, true, CompareOptions{}, &items, map[string]bool{})
 }
 
 func TestPathParamTypeChangeBreaking(t *testing.T) {
@@ -73,7 +73,7 @@ func TestIntegerFormatCompatible(t *testing.T) {
 	code := &ir.Schema{Type: "integer", Format: "int32"}
 	doc := &ir.Schema{Type: "integer"}
 	var items []DriftItem
-	walkSchema("f", code, doc, false, &items, map[string]bool{})
+	walkSchema("f", code, doc, false, CompareOptions{}, &items, map[string]bool{})
 	if len(items) != 0 {
 		t.Fatalf("%+v", items)
 	}
@@ -86,7 +86,7 @@ func TestObjectVsStringBreaking(t *testing.T) {
 	code := &ir.Schema{Type: "object", Properties: map[string]*ir.Schema{}}
 	doc := &ir.Schema{Type: "string"}
 	var items []DriftItem
-	walkSchema("f", code, doc, false, &items, map[string]bool{})
+	walkSchema("f", code, doc, false, CompareOptions{}, &items, map[string]bool{})
 	if len(items) != 1 || items[0].ChangeType != ChangeTypeTypeChanged {
 		t.Fatalf("%+v", items)
 	}
@@ -96,7 +96,7 @@ func TestFormatChangeReported(t *testing.T) {
 	code := &ir.Schema{Type: "string", Format: "uuid"}
 	doc := &ir.Schema{Type: "string", Format: "date-time"}
 	var items []DriftItem
-	walkSchema("f", code, doc, false, &items, map[string]bool{})
+	walkSchema("f", code, doc, false, CompareOptions{}, &items, map[string]bool{})
 	if len(items) != 1 || items[0].ChangeType != ChangeTypeTypeChanged {
 		t.Fatalf("%+v", items)
 	}

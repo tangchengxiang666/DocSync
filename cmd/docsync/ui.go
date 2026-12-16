@@ -80,7 +80,10 @@ func newUI() *cobra.Command {
 			if cfg != nil {
 				rules = cfg.Rules.ToFilterRules()
 			}
-			rep := runner.CompareWithRules(code, doc, scoped, rules)
+			rep := runner.CompareWithOptions(code, doc, diff.CompareOptions{
+				Scoped:            scoped,
+				CheckDescriptions: sf.checkDescriptions,
+			}, rules)
 			bar.Done()
 
 			return tui.Run(tui.Options{

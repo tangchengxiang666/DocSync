@@ -51,8 +51,9 @@ type sourceFlags struct {
 	gitDiff       string
 	gitStaged     bool
 	files         []string
-	noCache       bool
-	cacheTTL      int
+	noCache           bool
+	cacheTTL          int
+	checkDescriptions bool
 }
 
 func (s *sourceFlags) bind(cmd *cobra.Command) {
@@ -69,6 +70,7 @@ func (s *sourceFlags) bind(cmd *cobra.Command) {
 	cmd.Flags().StringArrayVar(&s.files, "file", nil, "limit scan to specific source file(s), repeatable")
 	cmd.Flags().BoolVar(&s.noCache, "no-cache", false, "disable local Apifox export cache")
 	cmd.Flags().IntVar(&s.cacheTTL, "cache-ttl", int(apifox.DefaultCacheTTL/time.Second), "local Apifox export cache TTL in seconds (0 to disable)")
+	cmd.Flags().BoolVar(&s.checkDescriptions, "check-descriptions", false, "detect @Schema(description) and comment description changes")
 }
 
 func (s *sourceFlags) resolvedCacheTTL() time.Duration {
@@ -239,7 +241,10 @@ func runCheck(sf sourceFlags, co checkOpts, format, failOn string, noColor bool,
 		return 2, err
 	}
 	bar.Step(2, i18n.T(uiLang, "progress.diff"))
-	report := runner.CompareWithRules(code, doc, scoped, co.rules)
+	report := runner.CompareWithOptions(code, doc, diff.CompareOptions{
+		Scoped:            scoped,
+		CheckDescriptions: sf.checkDescriptions,
+	}, co.rules)
 	bar.Done()
 
 	switch format {
@@ -338,7 +343,8 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 		return err
 	}
 	po := patch.Options{Format: format, Endpoints: endpoints, TargetFolderPath: targetFolderPath}
-	b, sum, err := runner.PatchWithRules(code, doc, scoped, co.rules, po)
+	cmpOpts := diff.CompareOptions{Scoped: scoped, CheckDescriptions: sf.checkDescriptions}
+	b, sum, err := runner.PatchWithOptions(code, doc, cmpOpts, co.rules, po)
 	if err != nil {
 		return err
 	}
@@ -349,7 +355,7 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 		} else {
 			importJSON := b
 			if !strings.EqualFold(format, "json") {
-				importJSON, _, err = runner.PatchWithRules(code, doc, scoped, co.rules, patch.Options{
+				importJSON, _, err = runner.PatchWithOptions(code, doc, cmpOpts, co.rules, patch.Options{
 					Format: "json", Endpoints: endpoints, TargetFolderPath: targetFolderPath,
 				})
 				if err != nil {
@@ -440,6 +446,9 @@ func applyConfigToFlags(cmd *cobra.Command, sf *sourceFlags, cfg *config.Config,
 	}
 	if cfg.ApifoxModuleID > 0 && !cmd.Flags().Changed("apifox-module") {
 		sf.apifoxModule = cfg.ApifoxModuleID
+	}
+	if cfg.CheckDescriptions && !cmd.Flags().Changed("check-descriptions") {
+		sf.checkDescriptions = true
 	}
 	return co
 }
