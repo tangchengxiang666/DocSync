@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/tangchengxiang666/DocSync/internal/adapter/apifox"
 	"github.com/tangchengxiang666/DocSync/internal/config"
@@ -48,6 +50,9 @@ type sourceFlags struct {
 	apifoxBaseURL string
 	gitDiff       string
 	gitStaged     bool
+	files         []string
+	noCache       bool
+	cacheTTL      int
 }
 
 func (s *sourceFlags) bind(cmd *cobra.Command) {
@@ -61,6 +66,16 @@ func (s *sourceFlags) bind(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&s.apifoxBaseURL, "apifox-base-url", "", "Apifox API base URL")
 	cmd.Flags().StringVar(&s.gitDiff, "git-diff", "", "git base ref for incremental scan")
 	cmd.Flags().BoolVar(&s.gitStaged, "git-staged", false, "only scan staged git changes")
+	cmd.Flags().StringArrayVar(&s.files, "file", nil, "limit scan to specific source file(s), repeatable")
+	cmd.Flags().BoolVar(&s.noCache, "no-cache", false, "disable local Apifox export cache")
+	cmd.Flags().IntVar(&s.cacheTTL, "cache-ttl", int(apifox.DefaultCacheTTL/time.Second), "local Apifox export cache TTL in seconds (0 to disable)")
+}
+
+func (s *sourceFlags) resolvedCacheTTL() time.Duration {
+	if s.noCache || s.cacheTTL <= 0 {
+		return 0
+	}
+	return time.Duration(s.cacheTTL) * time.Second
 }
 
 func (s *sourceFlags) validateGit() error {
@@ -110,6 +125,7 @@ func (s *sourceFlags) docSourceForCompare(patchSync bool) (runner.DocSource, err
 		}
 		return runner.DocSource{
 			ApifoxProjectID: s.apifoxProject, ApifoxModuleID: s.apifoxModule, ApifoxToken: s.apifoxToken, ApifoxBaseURL: s.apifoxBaseURL,
+			CacheTTL: s.resolvedCacheTTL(),
 		}, nil
 	}
 
@@ -129,6 +145,7 @@ func (s *sourceFlags) docSourceForCompare(patchSync bool) (runner.DocSource, err
 	return runner.DocSource{
 		SpecFile: s.spec, SpecURL: s.specURL, SpecHeaders: headers,
 		ApifoxProjectID: s.apifoxProject, ApifoxModuleID: s.apifoxModule, ApifoxToken: s.apifoxToken, ApifoxBaseURL: s.apifoxBaseURL,
+		CacheTTL: s.resolvedCacheTTL(),
 	}, nil
 }
 
@@ -141,6 +158,7 @@ func compareDocSource(src runner.DocSource) runner.DocSource {
 	}
 	return runner.DocSource{
 		ApifoxProjectID: src.ApifoxProjectID, ApifoxModuleID: src.ApifoxModuleID, ApifoxToken: src.ApifoxToken, ApifoxBaseURL: src.ApifoxBaseURL,
+		CacheTTL: src.CacheTTL,
 	}
 }
 
@@ -206,7 +224,7 @@ func runCheck(sf sourceFlags, co checkOpts, format, failOn string, noColor bool,
 		return 2, err
 	}
 
-	bar := progress.NewStderr(3)
+	bar := progress.NewStderr(2)
 	defer bar.Done()
 
 	lang := co.lang
@@ -214,18 +232,13 @@ func runCheck(sf sourceFlags, co checkOpts, format, failOn string, noColor bool,
 		lang = "auto"
 	}
 	bar.Step(1, i18n.T(uiLang, "progress.parse"))
-	code, scoped, err := runner.ParseCode(runner.ScanOptions{
-		Src: sf.src, Lang: lang, GitDiffBase: sf.gitDiff, GitStaged: sf.gitStaged,
-	})
+	code, doc, scoped, err := runner.LoadCodeAndDoc(runner.ScanOptions{
+		Src: sf.src, Lang: lang, GitDiffBase: sf.gitDiff, GitStaged: sf.gitStaged, Files: sf.files,
+	}, compareSrc)
 	if err != nil {
-		return 2, fmt.Errorf("parse source: %w", err)
+		return 2, err
 	}
-	bar.Step(2, i18n.T(uiLang, "progress.load"))
-	doc, err := runner.LoadDoc(compareSrc)
-	if err != nil {
-		return 2, fmt.Errorf("load spec: %w", err)
-	}
-	bar.Step(3, i18n.T(uiLang, "progress.diff"))
+	bar.Step(2, i18n.T(uiLang, "progress.diff"))
 	report := runner.CompareWithRules(code, doc, scoped, co.rules)
 	bar.Done()
 
@@ -291,15 +304,11 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 	if lang == "" {
 		lang = "auto"
 	}
-	code, scoped, err := runner.ParseCode(runner.ScanOptions{
-		Src: sf.src, Lang: lang, GitDiffBase: sf.gitDiff, GitStaged: sf.gitStaged,
-	})
+	code, doc, scoped, err := runner.LoadCodeAndDoc(runner.ScanOptions{
+		Src: sf.src, Lang: lang, GitDiffBase: sf.gitDiff, GitStaged: sf.gitStaged, Files: sf.files,
+	}, compareSrc)
 	if err != nil {
-		return fmt.Errorf("parse source: %w", err)
-	}
-	doc, err := runner.LoadDoc(compareSrc)
-	if err != nil {
-		return fmt.Errorf("load spec: %w", err)
+		return err
 	}
 	po := patch.Options{Format: format, Endpoints: endpoints}
 	b, sum, err := runner.PatchWithRules(code, doc, scoped, co.rules, po)
@@ -311,9 +320,12 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 		if sum.Count == 0 {
 			fmt.Fprintln(errOut, "No drifted endpoints; skipping Apifox import.")
 		} else {
-			importJSON, _, err := runner.PatchWithRules(code, doc, scoped, co.rules, patch.Options{Format: "json", Endpoints: endpoints})
-			if err != nil {
-				return err
+			importJSON := b
+			if !strings.EqualFold(format, "json") {
+				importJSON, _, err = runner.PatchWithRules(code, doc, scoped, co.rules, patch.Options{Format: "json", Endpoints: endpoints})
+				if err != nil {
+					return err
+				}
 			}
 			_, err = (&apifox.Client{
 				ProjectID: sf.apifoxProject, ModuleID: sf.apifoxModule, Token: sf.apifoxToken, BaseURL: sf.apifoxBaseURL,

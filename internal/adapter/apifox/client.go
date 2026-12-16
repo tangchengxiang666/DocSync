@@ -27,6 +27,7 @@ type Client struct {
 	BaseURL    string
 	APIVersion string
 	HTTPClient *http.Client
+	CacheTTL   time.Duration
 }
 
 // ImportOptions configures incremental import.
@@ -75,6 +76,11 @@ func (c *Client) Load() (*ir.Contract, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cached, ok := loadApifoxCache(nc.BaseURL, nc.ProjectID, nc.ModuleID, nc.CacheTTL); ok {
+		if contract, parseErr := openapi.LoadBytes(cached, true); parseErr == nil {
+			return contract, nil
+		}
+	}
 	exportReq := map[string]any{
 		"scope": map[string]any{"type": "ALL"},
 		"options": map[string]any{
@@ -99,6 +105,9 @@ func (c *Client) Load() (*ir.Contract, error) {
 	oas, err := unwrapOpenAPIData(data)
 	if err != nil {
 		return nil, err
+	}
+	if nc.CacheTTL > 0 {
+		saveApifoxCache(nc.BaseURL, nc.ProjectID, nc.ModuleID, oas)
 	}
 	return openapi.LoadBytes(oas, true)
 }
@@ -140,6 +149,7 @@ func (c *Client) ImportOpenAPI(ctx context.Context, patchJSON []byte, opts Impor
 	if err != nil {
 		return nil, err
 	}
+	InvalidateCache(nc.BaseURL, nc.ProjectID, moduleID)
 	return &ImportResult{Raw: data}, nil
 }
 

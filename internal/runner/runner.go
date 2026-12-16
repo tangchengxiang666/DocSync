@@ -3,6 +3,7 @@ package runner
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tangchengxiang666/DocSync/internal/adapter/apifox"
@@ -17,21 +18,23 @@ import (
 
 // DocSource selects exactly one OpenAPI document origin.
 type DocSource struct {
-	SpecFile          string
-	SpecURL           string
-	SpecHeaders       map[string]string
-	ApifoxProjectID   string
-	ApifoxModuleID    int
-	ApifoxToken       string
-	ApifoxBaseURL     string
+	SpecFile        string
+	SpecURL         string
+	SpecHeaders     map[string]string
+	ApifoxProjectID string
+	ApifoxModuleID  int
+	ApifoxToken     string
+	ApifoxBaseURL   string
+	CacheTTL        time.Duration
 }
 
 // ScanOptions configures source parsing.
 type ScanOptions struct {
-	Src          string
-	Lang         string
-	GitDiffBase  string
-	GitStaged    bool
+	Src         string
+	Lang        string
+	GitDiffBase string
+	GitStaged   bool
+	Files       []string
 }
 
 // LoadDoc loads the OpenAPI contract from the configured source.
@@ -64,14 +67,54 @@ func LoadDoc(src DocSource) (*ir.Contract, error) {
 		ModuleID:  src.ApifoxModuleID,
 		Token:     src.ApifoxToken,
 		BaseURL:   src.ApifoxBaseURL,
+		CacheTTL:  src.CacheTTL,
 	}).Load()
 }
 
-// ParseCode parses sources, optionally in git incremental mode.
+// LoadCodeAndDoc parses source code and loads the OpenAPI document concurrently.
+func LoadCodeAndDoc(scanOpts ScanOptions, docSrc DocSource) (*ir.Contract, *ir.Contract, bool, error) {
+	var (
+		code    *ir.Contract
+		scoped  bool
+		codeErr error
+		doc     *ir.Contract
+		docErr  error
+		wg      sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		code, scoped, codeErr = ParseCode(scanOpts)
+	}()
+	go func() {
+		defer wg.Done()
+		doc, docErr = LoadDoc(docSrc)
+	}()
+	wg.Wait()
+
+	if codeErr != nil {
+		return nil, nil, false, fmt.Errorf("parse source: %w", codeErr)
+	}
+	if docErr != nil {
+		return nil, nil, false, fmt.Errorf("load spec: %w", docErr)
+	}
+	return code, doc, scoped, nil
+}
+
+// ParseCode parses sources, optionally in git incremental or targeted file mode.
 func ParseCode(opts ScanOptions) (*ir.Contract, bool, error) {
 	p, _, err := parser.Resolve(opts.Lang, opts.Src)
 	if err != nil {
 		return nil, false, err
+	}
+	if len(opts.Files) > 0 {
+		inc, ok := p.(parser.IncrementalParser)
+		if !ok {
+			c, err := p.Parse(opts.Src)
+			return c, false, err
+		}
+		c, err := inc.ParseChanged(opts.Src, opts.Files)
+		return c, true, err
 	}
 	if opts.GitDiffBase == "" && !opts.GitStaged {
 		c, err := p.Parse(opts.Src)

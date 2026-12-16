@@ -61,25 +61,21 @@ func newUI() *cobra.Command {
 			if lang == "" {
 				lang = "auto"
 			}
-			bar := progress.NewStderr(3)
+			bar := progress.NewStderr(2)
 			defer bar.Done()
 
 			bar.Step(1, i18n.T(uiLang, "progress.parse"))
-			code, scoped, err := runner.ParseCode(runner.ScanOptions{
+			code, doc, scoped, err := runner.LoadCodeAndDoc(runner.ScanOptions{
 				Src:         sf.src,
 				Lang:        lang,
 				GitDiffBase: sf.gitDiff,
 				GitStaged:   sf.gitStaged,
-			})
+				Files:       sf.files,
+			}, compareSrc)
 			if err != nil {
-				return fmt.Errorf("parse source: %w", err)
+				return err
 			}
-			bar.Step(2, i18n.T(uiLang, "progress.load"))
-			doc, err := runner.LoadDoc(compareSrc)
-			if err != nil {
-				return fmt.Errorf("load spec: %w", err)
-			}
-			bar.Step(3, i18n.T(uiLang, "progress.diff"))
+			bar.Step(2, i18n.T(uiLang, "progress.diff"))
 			var rules diff.FilterRules
 			if cfg != nil {
 				rules = cfg.Rules.ToFilterRules()
