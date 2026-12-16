@@ -16,14 +16,19 @@ type endpointKey struct {
 // CompareScoped is like Compare but skips ZOMBIE detection for doc-only endpoints
 // (incremental scans may omit controllers that still exist in the full codebase).
 func CompareScoped(code, doc *ir.Contract) *Report {
-	return compareInternal(code, doc, true)
+	return CompareWithOptions(code, doc, CompareOptions{Scoped: true})
 }
 
 func Compare(code, doc *ir.Contract) *Report {
-	return compareInternal(code, doc, false)
+	return CompareWithOptions(code, doc, CompareOptions{})
 }
 
-func compareInternal(code, doc *ir.Contract, scoped bool) *Report {
+// CompareWithOptions compares code and doc contracts with configurable diff options.
+func CompareWithOptions(code, doc *ir.Contract, opts CompareOptions) *Report {
+	return compareInternal(code, doc, opts)
+}
+
+func compareInternal(code, doc *ir.Contract, opts CompareOptions) *Report {
 	if code == nil {
 		code = &ir.Contract{}
 	}
@@ -67,7 +72,7 @@ func compareInternal(code, doc *ir.Contract, scoped bool) *Report {
 		ce := codeMap[k]
 		de := docMap[k]
 		if len(ce) == 0 && len(de) > 0 {
-			if scoped {
+			if opts.Scoped {
 				continue
 			}
 			for _, ep := range de {
@@ -101,7 +106,7 @@ func compareInternal(code, doc *ir.Contract, scoped bool) *Report {
 			epC := ce[0]
 			epD := de[0]
 			checked++
-			items := compareEndpoints(epC, epD)
+			items := compareEndpoints(epC, epD, opts)
 			if len(items) > 0 {
 				sev := maxSeverity(items)
 				drifts = append(drifts, EndpointDrift{
@@ -132,12 +137,15 @@ func compareInternal(code, doc *ir.Contract, scoped bool) *Report {
 	return report
 }
 
-func compareEndpoints(code, doc ir.Endpoint) []DriftItem {
+func compareEndpoints(code, doc ir.Endpoint, opts CompareOptions) []DriftItem {
 	var items []DriftItem
+	if opts.CheckDescriptions {
+		items = append(items, compareDescription("summary", code.Summary, doc.Summary)...)
+	}
 	items = append(items, comparePathParamNames(code.Path, doc.Path)...)
-	items = append(items, compareParams(code.Parameters, doc.Parameters)...)
-	items = append(items, compareSchema("requestBody", code.RequestBody, doc.RequestBody, true)...)
-	items = append(items, compareResponse(code.Responses, doc.Responses)...)
+	items = append(items, compareParams(code.Parameters, doc.Parameters, opts)...)
+	items = append(items, compareSchema("requestBody", code.RequestBody, doc.RequestBody, true, opts)...)
+	items = append(items, compareResponse(code.Responses, doc.Responses, opts)...)
 	return items
 }
 
@@ -176,7 +184,7 @@ func pathParamNames(p string) []string {
 	return names
 }
 
-func compareParams(codeParams, docParams []ir.Parameter) []DriftItem {
+func compareParams(codeParams, docParams []ir.Parameter, opts CompareOptions) []DriftItem {
 	codeMap := map[string]ir.Parameter{}
 	docMap := map[string]ir.Parameter{}
 	for _, p := range codeParams {
@@ -205,6 +213,9 @@ func compareParams(codeParams, docParams []ir.Parameter) []DriftItem {
 				Path: k, Message: fmt.Sprintf("type changed (%s -> %s)", typeLabel(dp.Schema), typeLabel(cp.Schema)),
 				OldType: typeLabel(dp.Schema), NewType: typeLabel(cp.Schema),
 			})
+		}
+		if opts.CheckDescriptions {
+			items = append(items, compareDescription(k, cp.Description, dp.Description)...)
 		}
 	}
 	for k, dp := range docMap {
@@ -256,10 +267,10 @@ func compareRequiredChange(path string, codeReq, docReq bool, request bool) []Dr
 	return items
 }
 
-func compareResponse(code, doc map[string]*ir.Schema) []DriftItem {
+func compareResponse(code, doc map[string]*ir.Schema, opts CompareOptions) []DriftItem {
 	cs := pickResponse(code)
 	ds := pickResponse(doc)
-	return compareSchema("response.200", cs, ds, false)
+	return compareSchema("response.200", cs, ds, false, opts)
 }
 
 func pickResponse(m map[string]*ir.Schema) *ir.Schema {
@@ -277,7 +288,7 @@ func pickResponse(m map[string]*ir.Schema) *ir.Schema {
 	return nil
 }
 
-func compareSchema(prefix string, code, doc *ir.Schema, request bool) []DriftItem {
+func compareSchema(prefix string, code, doc *ir.Schema, request bool, opts CompareOptions) []DriftItem {
 	if code == nil && doc == nil {
 		return nil
 	}
@@ -304,11 +315,11 @@ func compareSchema(prefix string, code, doc *ir.Schema, request bool) []DriftIte
 		}}
 	}
 	var items []DriftItem
-	walkSchema(prefix, code, doc, request, &items, map[string]bool{})
+	walkSchema(prefix, code, doc, request, opts, &items, map[string]bool{})
 	return items
 }
 
-func walkSchema(path string, code, doc *ir.Schema, request bool, items *[]DriftItem, visited map[string]bool) {
+func walkSchema(path string, code, doc *ir.Schema, request bool, opts CompareOptions, items *[]DriftItem, visited map[string]bool) {
 	if code == nil || doc == nil {
 		return
 	}
@@ -337,7 +348,7 @@ func walkSchema(path string, code, doc *ir.Schema, request bool, items *[]DriftI
 		if di == nil {
 			di = &ir.Schema{Type: "any"}
 		}
-		walkSchema(path+"[]", ci, di, request, items, visited)
+		walkSchema(path+"[]", ci, di, request, opts, items, visited)
 		return
 	}
 
@@ -373,12 +384,15 @@ func walkSchema(path string, code, doc *ir.Schema, request bool, items *[]DriftI
 				continue
 			}
 			*items = append(*items, compareFieldRequired(fp, cs.Required, ds.Required, request)...)
+			if opts.CheckDescriptions {
+				*items = append(*items, compareDescription(fp, cs.Description, ds.Description)...)
+			}
 			if cs.Type == "array" && ds.Type == "array" {
-				walkSchema(fp+"[]", safeItems(cs), safeItems(ds), request, items, visited)
+				walkSchema(fp+"[]", safeItems(cs), safeItems(ds), request, opts, items, visited)
 				continue
 			}
 			if cs.Type == "object" || ds.Type == "object" || len(cs.Properties) > 0 || len(ds.Properties) > 0 {
-				walkSchema(fp, cs, ds, request, items, visited)
+				walkSchema(fp, cs, ds, request, opts, items, visited)
 				continue
 			}
 			if !schemaTypesLooselyEqual(cs, ds) {
@@ -399,6 +413,40 @@ func walkSchema(path string, code, doc *ir.Schema, request bool, items *[]DriftI
 			}
 		}
 	}
+}
+
+func compareDescription(path, codeDesc, docDesc string) []DriftItem {
+	cd := normalizeDesc(codeDesc)
+	dd := normalizeDesc(docDesc)
+	// Skip when code has no description so manual doc descriptions in Apifox don't cause false positives.
+	if cd == "" || cd == dd {
+		return nil
+	}
+	var msg string
+	if dd == "" {
+		msg = fmt.Sprintf("description added in code (%q)", truncateDesc(cd))
+	} else {
+		msg = fmt.Sprintf("description changed (%q -> %q)", truncateDesc(dd), truncateDesc(cd))
+	}
+	return []DriftItem{{
+		Severity:   SeverityWarning,
+		ChangeType: ChangeTypeDescriptionChanged,
+		Path:       path,
+		Message:    msg,
+	}}
+}
+
+func normalizeDesc(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.TrimSpace(s)
+}
+
+func truncateDesc(s string) string {
+	r := []rune(s)
+	if len(r) <= 48 {
+		return s
+	}
+	return string(r[:45]) + "..."
 }
 
 func safeItems(s *ir.Schema) *ir.Schema {

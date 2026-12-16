@@ -19,6 +19,7 @@ type Options struct {
 	Version           string
 	ExistingDoc       *ir.Contract
 	FieldDescriptions map[string]string
+	TargetFolderPath  string
 }
 
 // PatchSummary describes generated patch metadata.
@@ -102,6 +103,9 @@ func Generate(code *ir.Contract, report *diff.Report, opts Options) ([]byte, *Pa
 		op := map[string]any{}
 		if ep.Summary != "" {
 			op["summary"] = ep.Summary
+		}
+		if fp := strings.Trim(strings.TrimSpace(opts.TargetFolderPath), "/"); fp != "" {
+			op["x-apifox-folder"] = fp
 		}
 		if len(ep.Parameters) > 0 {
 			op["parameters"] = paramsToOAS(ep.Parameters, componentsSchemas)

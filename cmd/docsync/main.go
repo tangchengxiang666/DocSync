@@ -51,8 +51,9 @@ type sourceFlags struct {
 	gitDiff       string
 	gitStaged     bool
 	files         []string
-	noCache       bool
-	cacheTTL      int
+	noCache           bool
+	cacheTTL          int
+	checkDescriptions bool
 }
 
 func (s *sourceFlags) bind(cmd *cobra.Command) {
@@ -69,6 +70,7 @@ func (s *sourceFlags) bind(cmd *cobra.Command) {
 	cmd.Flags().StringArrayVar(&s.files, "file", nil, "limit scan to specific source file(s), repeatable")
 	cmd.Flags().BoolVar(&s.noCache, "no-cache", false, "disable local Apifox export cache")
 	cmd.Flags().IntVar(&s.cacheTTL, "cache-ttl", int(apifox.DefaultCacheTTL/time.Second), "local Apifox export cache TTL in seconds (0 to disable)")
+	cmd.Flags().BoolVar(&s.checkDescriptions, "check-descriptions", false, "detect @Schema(description) and comment description changes")
 }
 
 func (s *sourceFlags) resolvedCacheTTL() time.Duration {
@@ -239,7 +241,10 @@ func runCheck(sf sourceFlags, co checkOpts, format, failOn string, noColor bool,
 		return 2, err
 	}
 	bar.Step(2, i18n.T(uiLang, "progress.diff"))
-	report := runner.CompareWithRules(code, doc, scoped, co.rules)
+	report := runner.CompareWithOptions(code, doc, diff.CompareOptions{
+		Scoped:            scoped,
+		CheckDescriptions: sf.checkDescriptions,
+	}, co.rules)
 	bar.Done()
 
 	switch format {
@@ -266,6 +271,7 @@ func newPatch() *cobra.Command {
 	var endpointsFile string
 	var syncApifox bool
 	var targetFolder int
+	var targetFolderPath string
 	var dryRun bool
 	var lang, configPath string
 	cmd := &cobra.Command{
@@ -287,7 +293,7 @@ func newPatch() *cobra.Command {
 				}
 				endpoints = append(endpoints, fileEps...)
 			}
-			return runPatch(sf, co, output, format, endpoints, syncApifox, targetFolder, dryRun, os.Stdout, os.Stderr)
+			return runPatch(sf, co, output, format, endpoints, syncApifox, targetFolder, targetFolderPath, dryRun, os.Stdout, os.Stderr)
 		},
 	}
 	sf.bind(cmd)
@@ -299,6 +305,7 @@ func newPatch() *cobra.Command {
 	cmd.Flags().StringVar(&endpointsFile, "endpoints-file", "", "file containing endpoint filters (one per line)")
 	cmd.Flags().BoolVar(&syncApifox, "sync-apifox", false, "import patch into Apifox project")
 	cmd.Flags().IntVar(&targetFolder, "target-folder", 0, "Apifox target folder id")
+	cmd.Flags().StringVar(&targetFolderPath, "target-folder-path", "", "Apifox target folder path (sets x-apifox-folder, auto-creates folders)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview Apifox import without writing")
 	return cmd
 }
@@ -319,7 +326,7 @@ func readLinesFile(path string) ([]string, error) {
 	return out, nil
 }
 
-func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []string, syncApifox bool, targetFolder int, dryRun bool, out, errOut io.Writer) (err error) {
+func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []string, syncApifox bool, targetFolder int, targetFolderPath string, dryRun bool, out, errOut io.Writer) (err error) {
 	docFlags, err := sf.docSourceForCompare(syncApifox)
 	if err != nil {
 		return err
@@ -335,8 +342,9 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 	if err != nil {
 		return err
 	}
-	po := patch.Options{Format: format, Endpoints: endpoints}
-	b, sum, err := runner.PatchWithRules(code, doc, scoped, co.rules, po)
+	po := patch.Options{Format: format, Endpoints: endpoints, TargetFolderPath: targetFolderPath}
+	cmpOpts := diff.CompareOptions{Scoped: scoped, CheckDescriptions: sf.checkDescriptions}
+	b, sum, err := runner.PatchWithOptions(code, doc, cmpOpts, co.rules, po)
 	if err != nil {
 		return err
 	}
@@ -347,7 +355,9 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 		} else {
 			importJSON := b
 			if !strings.EqualFold(format, "json") {
-				importJSON, _, err = runner.PatchWithRules(code, doc, scoped, co.rules, patch.Options{Format: "json", Endpoints: endpoints})
+				importJSON, _, err = runner.PatchWithOptions(code, doc, cmpOpts, co.rules, patch.Options{
+					Format: "json", Endpoints: endpoints, TargetFolderPath: targetFolderPath,
+				})
 				if err != nil {
 					return err
 				}
@@ -436,6 +446,9 @@ func applyConfigToFlags(cmd *cobra.Command, sf *sourceFlags, cfg *config.Config,
 	}
 	if cfg.ApifoxModuleID > 0 && !cmd.Flags().Changed("apifox-module") {
 		sf.apifoxModule = cfg.ApifoxModuleID
+	}
+	if cfg.CheckDescriptions && !cmd.Flags().Changed("check-descriptions") {
+		sf.checkDescriptions = true
 	}
 	return co
 }

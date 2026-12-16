@@ -143,12 +143,12 @@ func Compare(code, doc *ir.Contract, scoped bool) *diff.Report {
 
 // CompareWithRules runs diff and applies filter rules.
 func CompareWithRules(code, doc *ir.Contract, scoped bool, rules diff.FilterRules) *diff.Report {
-	var rep *diff.Report
-	if scoped {
-		rep = diff.CompareScoped(code, doc)
-	} else {
-		rep = diff.Compare(code, doc)
-	}
+	return CompareWithOptions(code, doc, diff.CompareOptions{Scoped: scoped}, rules)
+}
+
+// CompareWithOptions runs diff with explicit CompareOptions and applies filter rules.
+func CompareWithOptions(code, doc *ir.Contract, opts diff.CompareOptions, rules diff.FilterRules) *diff.Report {
+	rep := diff.CompareWithOptions(code, doc, opts)
 	if rules.IsZero() {
 		return rep
 	}
@@ -166,7 +166,12 @@ func Patch(code, doc *ir.Contract, scoped bool, po patch.Options) ([]byte, *patc
 
 // PatchWithRules generates patch using filter rules.
 func PatchWithRules(code, doc *ir.Contract, scoped bool, rules diff.FilterRules, po patch.Options) ([]byte, *patch.PatchSummary, error) {
-	rep := CompareWithRules(code, doc, scoped, rules)
+	return PatchWithOptions(code, doc, diff.CompareOptions{Scoped: scoped}, rules, po)
+}
+
+// PatchWithOptions generates patch using explicit CompareOptions and filter rules.
+func PatchWithOptions(code, doc *ir.Contract, opts diff.CompareOptions, rules diff.FilterRules, po patch.Options) ([]byte, *patch.PatchSummary, error) {
+	rep := CompareWithOptions(code, doc, opts, rules)
 	if po.ExistingDoc == nil {
 		po.ExistingDoc = doc
 	}
