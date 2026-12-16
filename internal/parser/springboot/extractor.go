@@ -19,7 +19,7 @@ func extractContract(types []*TypeDecl, resolver *Resolver, file string) []ir.En
 		if !ok {
 			continue
 		}
-		basePaths := mappingPaths(classMappings(td))
+		basePaths := resolveMappingPaths(classMappings(td), td, resolver)
 		if len(basePaths) == 0 {
 			basePaths = []string{""}
 		}
@@ -89,6 +89,22 @@ func isMappingAnn(name string) bool {
 		return true
 	}
 	return false
+}
+
+func resolveMappingPaths(anns []Annotation, td *TypeDecl, resolver *Resolver) []string {
+	rawPaths := mappingPaths(anns)
+	if len(rawPaths) == 0 || resolver == nil {
+		return rawPaths
+	}
+	out := make([]string, 0, len(rawPaths))
+	for _, p := range rawPaths {
+		if resolved, ok := resolver.ResolveConstExpr(p, td, 0); ok {
+			out = append(out, resolved)
+		} else {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func mappingPaths(anns []Annotation) []string {
@@ -161,7 +177,7 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 			continue
 		}
 		methods = append(methods, mappingHTTPMethods(ann.Name, ann.Args)...)
-		subPaths = append(subPaths, annPaths(ann)...)
+		subPaths = append(subPaths, resolveMappingPaths([]Annotation{ann}, td, resolver)...)
 	}
 	if len(methods) == 0 {
 		return nil
