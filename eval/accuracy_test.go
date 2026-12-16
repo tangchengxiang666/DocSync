@@ -14,12 +14,12 @@ import (
 )
 
 type evalCase struct {
-	name             string
-	lang             string
-	files            map[string]string
-	spec             string
-	expectedRoutes   []string // "METHOD /path"
-	expectedDrifts   []string // "METHOD /path:changeType:path"
+	name           string
+	lang           string
+	files          map[string]string
+	spec           string
+	expectedRoutes []string // "METHOD /path"
+	expectedDrifts []string // "METHOD /path:changeType:path"
 }
 
 type metrics struct {
@@ -75,212 +75,21 @@ func scoreSet(actual, expected []string) metrics {
 
 func TestAccuracyBenchmark(t *testing.T) {
 	cases := []evalCase{
-		{
-			name: "Spring Boot (Java + Meta-Ann + ConstRoute)",
-			lang: "spring-boot",
-			files: map[string]string{
-				"ApiConst.java": `package demo;
-public class ApiConst { public static final String USERS = "/users"; }`,
-				"AdminApi.java": `package demo;
-@RestController
-@RequestMapping("/api/admin")
-public @interface AdminApi {}`,
-				"UserController.java": `package demo;
-@AdminApi
-public class UserController {
-    @GetMapping(ApiConst.USERS + "/{id}")
-    public UserResp getUser(@PathVariable Long id) { return null; }
-
-    @PostMapping(ApiConst.USERS)
-    public UserResp createUser(@RequestBody CreateReq req) { return null; }
-}
-class CreateReq {
-    @JsonProperty("user_name")
-    public String userName;
-    @JsonIgnore
-    public String internalSecret;
-}
-class UserResp {
-    public Long id;
-    public String name;
-}`,
-			},
-			spec: `{
-  "openapi": "3.0.3",
-  "info": {"title": "Spring Eval", "version": "1.0"},
-  "paths": {
-    "/api/admin/users/{id}": {
-      "get": {
-        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}}],
-        "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "integer"}, "name": {"type": "string"}}}}}}}
-      }
-    },
-    "/api/admin/users": {
-      "post": {
-        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"user_name": {"type": "integer"}}}}}},
-        "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "integer"}, "name": {"type": "string"}}}}}}}
-      }
-    }
-  }
-}`,
-			expectedRoutes: []string{"GET /api/admin/users/{id}", "POST /api/admin/users"},
-			expectedDrifts: []string{"POST /api/admin/users:type_changed:requestBody.user_name"},
-		},
-		{
-			name: "Spring Boot (Kotlin + DataClass)",
-			lang: "spring-boot",
-			files: map[string]string{
-				"OrderController.kt": `package demo
-import org.springframework.web.bind.annotation.*
-data class OrderDto(val id: Long, val amount: Double)
-@RestController
-@RequestMapping("/kt/orders")
-class OrderController {
-    @GetMapping("/{id}")
-    fun get(@PathVariable id: Long): OrderDto = TODO()
-}`,
-			},
-			spec: `{
-  "openapi": "3.1.0",
-  "info": {"title": "Kotlin Eval", "version": "1.0"},
-  "paths": {
-    "/kt/orders/{id}": {
-      "get": {
-        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
-        "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "integer"}, "amount": {"type": "string"}}}}}}}
-      }
-    }
-  }
-}`,
-			expectedRoutes: []string{"GET /kt/orders/{id}"},
-			expectedDrifts: []string{"GET /kt/orders/{id}:type_changed:response.200.amount"},
-		},
-		{
-			name: "Gin (Go AST)",
-			lang: "gin",
-			files: map[string]string{
-				"main.go": `package main
-import "github.com/gin-gonic/gin"
-type ItemReq struct { Title string ` + "`json:\"title\"`" + ` }
-func createItem(c *gin.Context) {
-	var req ItemReq
-	_ = c.ShouldBindJSON(&req)
-}
-func getItem(c *gin.Context) { _ = c.Param("id") }
-func main() {
-	r := gin.Default()
-	v1 := r.Group("/v1")
-	v1.GET("/items/:id", getItem)
-	v1.POST("/items", createItem)
-}`,
-			},
-			spec: `{
-  "openapi": "3.0.3",
-  "info": {"title": "Gin Eval", "version": "1.0"},
-  "paths": {
-    "/v1/items/{id}": {
-      "get": {"parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}}}
-    },
-    "/v1/items": {
-      "post": {"requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"title": {"type": "integer"}}}}}}, "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}}}
-    }
-  }
-}`,
-			expectedRoutes: []string{"GET /v1/items/{id}", "POST /v1/items"},
-			expectedDrifts: []string{"POST /v1/items:type_changed:requestBody.title"},
-		},
-		{
-			name: "FastAPI (Python + OAS 3.1)",
-			lang: "fastapi",
-			files: map[string]string{
-				"app.py": `from fastapi import FastAPI
-from pydantic import BaseModel
-
-app = FastAPI()
-
-class UserIn(BaseModel):
-    email: str
-
-@app.post("/py/users")
-def create_user(user: UserIn):
-    return {"ok": True}
-`,
-			},
-			spec: `{
-  "openapi": "3.1.0",
-  "info": {"title": "FastAPI Eval", "version": "1.0"},
-  "paths": {
-    "/py/users": {
-      "post": {
-        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["email"], "properties": {"email": {"type": ["integer", "null"]}}}}}},
-        "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}}
-      }
-    }
-  }
-}`,
-			expectedRoutes: []string{"POST /py/users"},
-			expectedDrifts: []string{"POST /py/users:type_changed:requestBody.email"},
-		},
-		{
-			name: "Flask (Python Blueprint)",
-			lang: "flask",
-			files: map[string]string{
-				"routes.py": `from flask import Blueprint, request
-bp = Blueprint('tasks', __name__, url_prefix='/flask/tasks')
-
-@bp.route('/<int:task_id>', methods=['GET'])
-def get_task(task_id):
-    return {}
-`,
-			},
-			spec: `{
-  "openapi": "3.0.3",
-  "info": {"title": "Flask Eval", "version": "1.0"},
-  "paths": {
-    "/flask/tasks/{task_id}": {
-      "get": {
-        "parameters": [{"name": "task_id", "in": "path", "required": true, "schema": {"type": "string"}}],
-        "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}}
-      }
-    }
-  }
-}`,
-			expectedRoutes: []string{"GET /flask/tasks/{task_id}"},
-			expectedDrifts: []string{"GET /flask/tasks/{task_id}:type_changed:path.task_id"},
-		},
-		{
-			name: "Express (TS + Swagger 2.0)",
-			lang: "express",
-			files: map[string]string{
-				"app.ts": `import express from 'express';
-import prodRouter from './products';
-const app = express();
-app.use('/products', prodRouter);`,
-				"products.ts": `import { Router } from 'express';
-const router = Router();
-router.get('/:id', (req, res) => { res.json({}); });
-router.post('/', (req, res) => { const { sku } = req.body; res.json({ sku }); });
-export default router;`,
-			},
-			spec: `{
-  "swagger": "2.0",
-  "paths": {
-    "/products/{id}": {
-      "get": {
-        "parameters": [{"name": "id", "in": "path", "required": true, "type": "string"}],
-        "responses": {"200": {"description": "OK", "schema": {"type": "object"}}}
-      }
-    }
-  }
-}`,
-			expectedRoutes: []string{"GET /products/{id}", "POST /products"},
-			expectedDrifts: []string{"POST /products:missing_in_doc:endpoint"},
-		},
+		springJavaSuite(),
+		springKotlinSuite(),
+		ginGoSuite(),
+		fastAPISuite(),
+		flaskSuite(),
+		nestJSSuite(),
+		expressSwagger2Suite(),
 	}
 
 	var totalRoute, totalDrift metrics
+	totalExpectedRoutes := 0
+	totalExpectedDrifts := 0
 	var sb strings.Builder
-	sb.WriteString("\n| Suite | Route P/R/F1 | Drift P/R/F1 |\n|---|---|---|\n")
+	sb.WriteString("\n| Suite | Routes | Route P / R / F1 | Drift Cases | Drift P / R / F1 |\n")
+	sb.WriteString("|---|---:|---|---:|---|\n")
 
 	for _, tc := range cases {
 		dir := t.TempDir()
@@ -325,20 +134,59 @@ export default router;`,
 		totalDrift.tp += dm.tp
 		totalDrift.fp += dm.fp
 		totalDrift.fn += dm.fn
+		totalExpectedRoutes += len(tc.expectedRoutes)
+		totalExpectedDrifts += len(tc.expectedDrifts)
 
-		sb.WriteString(fmt.Sprintf("| %s | %.2f / %.2f / %.2f | %.2f / %.2f / %.2f |\n",
-			tc.name, rm.precision(), rm.recall(), rm.f1(), dm.precision(), dm.recall(), dm.f1()))
+		sb.WriteString(fmt.Sprintf("| %s | %d | %.2f / %.2f / %.2f | %d | %.2f / %.2f / %.2f |\n",
+			tc.name, len(tc.expectedRoutes), rm.precision(), rm.recall(), rm.f1(),
+			len(tc.expectedDrifts), dm.precision(), dm.recall(), dm.f1()))
 
 		if rm.f1() < 0.95 {
-			t.Errorf("%s: route F1=%.2f < 0.95 (actual=%v expected=%v)", tc.name, rm.f1(), actualRoutes, tc.expectedRoutes)
+			t.Errorf("%s: route F1=%.2f < 0.95\n  actual=%v\n  expected=%v", tc.name, rm.f1(), actualRoutes, tc.expectedRoutes)
 		}
 		if dm.f1() < 0.95 {
-			t.Errorf("%s: drift F1=%.2f < 0.95 (actual=%v expected=%v)", tc.name, dm.f1(), actualDrifts, tc.expectedDrifts)
+			t.Errorf("%s: drift F1=%.2f < 0.95\n  actual=%v\n  expected=%v", tc.name, dm.f1(), actualDrifts, tc.expectedDrifts)
 		}
 	}
 
-	sb.WriteString(fmt.Sprintf("| **Overall (Micro)** | **%.2f / %.2f / %.2f** | **%.2f / %.2f / %.2f** |\n",
+	sb.WriteString(fmt.Sprintf("| **Overall (Micro)** | **%d** | **%.2f / %.2f / %.2f** | **%d** | **%.2f / %.2f / %.2f** |\n",
+		totalExpectedRoutes,
 		totalRoute.precision(), totalRoute.recall(), totalRoute.f1(),
+		totalExpectedDrifts,
 		totalDrift.precision(), totalDrift.recall(), totalDrift.f1()))
 	t.Log(sb.String())
+}
+
+// TestStaticAnalysisBoundaries documents known static-analysis limits transparently
+// (dynamic loop-registered routes, reflection-assembled responses, etc.) without inflating core F1.
+func TestStaticAnalysisBoundaries(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "dynamic.ts"), []byte(`
+import express from 'express';
+const app = express();
+const resources = ['users', 'roles', 'tenants'];
+for (const r of resources) {
+  app.get('/dynamic/' + r, (req, res) => res.json([]));
+}
+app.get('/static/health', (req, res) => res.json({ ok: true }));
+`), 0o644)
+
+	p, _, err := parser.Resolve("express", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := p.Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundStatic := false
+	for _, ep := range c.Endpoints {
+		if ep.Method == "GET" && ep.Path == "/static/health" {
+			foundStatic = true
+		}
+	}
+	if !foundStatic {
+		t.Fatalf("expected static route /static/health to be discovered, got %+v", c.Endpoints)
+	}
+	t.Logf("Static boundary check: discovered %d/4 routes (1 static route found; 3 runtime-loop routes intentionally outside static analysis scope)", len(c.Endpoints))
 }

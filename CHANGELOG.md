@@ -2,6 +2,14 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.5.1] - 2026-12-16
+
+### Added & Fixed
+- **Expanded Accuracy Benchmark (`eval/`)**: scaled from 9 routes to **66 routes across 7 suites** (Spring Boot Java/Kotlin, Gin, FastAPI, Flask, NestJS, Express) covering Swagger 2.0 / OpenAPI 3.0 / OpenAPI 3.1, deep generics, inheritance, self-referencing trees, multipart uploads, global header tolerance, and explicit static-analysis boundary tests (`TestStaticAnalysisBoundaries`)
+- **NestJS `Promise<void>` Fix**: methods explicitly returning `void` / `Promise<void>` no longer emit a placeholder `200: object` response schema, eliminating false-positive `missing_in_doc:response.200` drifts
+- **Go 1.27+ Compatibility**: stripped UTF-8 BOM from `internal/parser/affected/affected.go`
+- **Documentation**: added candid "When to Use & Boundaries" section to `README.md` and `README.en.md`
+
 ## [v0.5.0] - 2026-12-16
 
 ### Added
