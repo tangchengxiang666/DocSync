@@ -104,7 +104,7 @@ docsync mcp    # 启动 MCP Server（stdio）
 | 参数 | 说明 |
 |------|------|
 | `--src` | 源码根目录（可在 `.docsyncrc.yaml` 中配置） |
-| `--lang` | 解析器：`auto`（默认）、`spring-boot`、`gin`、`fastapi`、`nestjs` |
+| `--lang` | 解析器：`auto`（默认）、`spring-boot`、`gin`、`fastapi`、`flask`、`nestjs`、`express` |
 | `--config` | 显式指定 `.docsyncrc.yaml`（默认从当前目录向上发现） |
 | `--spec` | 本地 OpenAPI 文件（与 `--spec-url` / `--apifox-project` 三选一） |
 | `--spec-url` | 远程 OpenAPI URL（http/https） |
@@ -171,7 +171,7 @@ docsync check
 配置示例：
 
 ```yaml
-parser: auto            # auto | spring-boot | gin | fastapi | nestjs
+parser: auto            # auto | spring-boot | gin | fastapi | flask | nestjs | express
 src: ./examples/spring-boot-demo/src/main/java
 spec: ./examples/spring-boot-demo/openapi.yaml
 format: text

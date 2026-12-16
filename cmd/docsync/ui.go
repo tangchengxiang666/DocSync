@@ -102,7 +102,7 @@ func newUI() *cobra.Command {
 		},
 	}
 	sf.bind(cmd)
-	cmd.Flags().StringVar(&lang, "lang", "", "parser: auto, spring-boot, gin, fastapi, nestjs")
+	cmd.Flags().StringVar(&lang, "lang", "", "parser: auto, spring-boot, gin, fastapi, flask, nestjs, express")
 	cmd.Flags().StringVar(&configPath, "config", "", "path to .docsyncrc.yaml")
 	cmd.Flags().IntVar(&targetFolder, "target-folder", 0, "Apifox target folder id when syncing from TUI")
 	cmd.Flags().StringVar(&exportPath, "export", "docsync-patch.json", "default output file when pressing 'w' to export patch")

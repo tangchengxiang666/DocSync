@@ -28,13 +28,13 @@ inputs:
     required: false
     default: ""
   lang:
-    description: Parser language (auto, spring-boot, gin, fastapi, nestjs)
+    description: Parser language (auto, spring-boot, gin, fastapi, flask, nestjs, express)
     required: false
   config:
     description: Path to .docsyncrc.yaml
     required: false
   version:
-    description: DocSync release version (e.g. v0.3.0, latest, or source to build from action repo)
+    description: DocSync release version (e.g. v0.5.1, latest, or source to build from action repo)
     required: false
     default: latest
 runs:

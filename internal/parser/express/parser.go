@@ -23,6 +23,7 @@ var (
 	reQueryDestr   = regexp.MustCompile(`(?:const|let|var)\s*\{\s*([^}]+)\}\s*=\s*req\.query`)
 	reBodyDot      = regexp.MustCompile(`\breq\.body\.([A-Za-z_$][A-Za-z0-9_$]*)`)
 	reBodyDestr    = regexp.MustCompile(`(?:const|let|var)\s*\{\s*([^}]+)\}\s*=\s*req\.body`)
+	reResJSONObj   = regexp.MustCompile(`\bres\.(?:status\([^)]*\)\.)?(?:json|send)\s*\(\s*\{([^}]+)\}\s*\)`)
 	reColonParam   = regexp.MustCompile(`:([A-Za-z_][A-Za-z0-9_]*)`)
 	reLineComment  = regexp.MustCompile(`^\s*//\s*(.+)$`)
 )
@@ -186,7 +187,7 @@ func (p *Parser) parseFiles(srcDir string, files []string, filter map[string]boo
 				ep.RequestBody = &ir.Schema{Type: "object", Properties: props}
 			}
 
-			ep.Responses = map[string]*ir.Schema{"200": {Type: "object"}}
+			ep.Responses = map[string]*ir.Schema{"200": extractExpressResponseSchema(bodyBlock)}
 			endpoints = append(endpoints, ep)
 		}
 	}
@@ -286,4 +287,45 @@ func extractReqFields(block string, reDot, reDestr *regexp.Regexp) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func extractExpressResponseSchema(block string) *ir.Schema {
+	props := map[string]*ir.Schema{}
+	for _, m := range reResJSONObj.FindAllStringSubmatch(block, -1) {
+		for _, part := range strings.Split(m[1], ",") {
+			p := strings.TrimSpace(part)
+			if p == "" || strings.HasPrefix(p, "...") {
+				continue
+			}
+			if colon := strings.IndexByte(p, ':'); colon > 0 {
+				k := strings.Trim(strings.TrimSpace(p[:colon]), `"'`)
+				if isJSIdent(k) {
+					props[k] = &ir.Schema{Type: "any"}
+				}
+			} else if isJSIdent(p) {
+				// ES6 shorthand: res.json({ id, title })
+				props[p] = &ir.Schema{Type: "any"}
+			}
+		}
+	}
+	if len(props) > 0 {
+		return &ir.Schema{Type: "object", Properties: props}
+	}
+	// Fallback to opaque "any" so documented response fields are not falsely reported as removed.
+	return &ir.Schema{Type: "any"}
+}
+
+func isJSIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, r := range s {
+		if i == 0 && !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_' || r == '$') {
+			return false
+		}
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '$') {
+			return false
+		}
+	}
+	return true
 }

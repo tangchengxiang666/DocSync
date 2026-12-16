@@ -24,6 +24,10 @@ var (
 	reFlaskParam    = regexp.MustCompile(`<((?:[A-Za-z_]+:)?[A-Za-z_][A-Za-z0-9_]*)>`)
 	reArgsGet       = regexp.MustCompile(`request\.args(?:\.get\s*\(\s*['"]([^'"]+)['"]|\[\s*['"]([^'"]+)['"]\s*\])`)
 	reJSONGet       = regexp.MustCompile(`(?:request\.(?:get_json\(\)|json)|data)(?:\.get\s*\(\s*['"]([^'"]+)['"]|\[\s*['"]([^'"]+)['"]\s*\])`)
+	reJsonifyCall   = regexp.MustCompile(`jsonify\s*\(([^)]+)\)`)
+	reReturnDict    = regexp.MustCompile(`return\s+\{([^}]+)\}`)
+	reDictKeyVal    = regexp.MustCompile(`['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*:`)
+	reKwargKey      = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)\s*=`)
 	reDocstring     = regexp.MustCompile(`^\s*(?:"""|''')(.+?)(?:"""|''')?\s*$`)
 )
 
@@ -125,6 +129,7 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 
 			queryParams := extractQueryParams(bodyBlock)
 			bodyProps := extractBodyProps(bodyBlock)
+			respSchema := extractResponseSchema(bodyBlock)
 
 			for _, method := range methods {
 				ep := ir.Endpoint{
@@ -132,7 +137,7 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 					Path:       ir.NormalizeHTTPPath(oasPath),
 					Summary:    summary,
 					Parameters: append(append([]ir.Parameter(nil), pathParams...), queryParams...),
-					Responses:  map[string]*ir.Schema{"200": {Type: "object"}},
+					Responses:  map[string]*ir.Schema{"200": respSchema},
 					SourceFile: f,
 					Line:       idx + 1,
 				}
@@ -269,4 +274,32 @@ func extractBodyProps(block string) map[string]*ir.Schema {
 		}
 	}
 	return props
+}
+
+func extractResponseSchema(block string) *ir.Schema {
+	props := map[string]*ir.Schema{}
+	for _, m := range reJsonifyCall.FindAllStringSubmatch(block, -1) {
+		inner := strings.TrimSpace(m[1])
+		if strings.HasPrefix(inner, "{") {
+			for _, km := range reDictKeyVal.FindAllStringSubmatch(inner, -1) {
+				props[km[1]] = &ir.Schema{Type: "any"}
+			}
+		} else {
+			for _, km := range reKwargKey.FindAllStringSubmatch(inner, -1) {
+				props[km[1]] = &ir.Schema{Type: "any"}
+			}
+		}
+	}
+	if len(props) == 0 {
+		for _, m := range reReturnDict.FindAllStringSubmatch(block, -1) {
+			for _, km := range reDictKeyVal.FindAllStringSubmatch(m[1], -1) {
+				props[km[1]] = &ir.Schema{Type: "any"}
+			}
+		}
+	}
+	if len(props) > 0 {
+		return &ir.Schema{Type: "object", Properties: props}
+	}
+	// Fallback to opaque "any" so documented response fields are not falsely reported as removed.
+	return &ir.Schema{Type: "any"}
 }

@@ -4,6 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/tangchengxiang666/DocSync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
 
 func TestExpressParser(t *testing.T) {
@@ -58,5 +61,57 @@ export default router;
 		default:
 			t.Fatalf("unexpected endpoint %s %s", ep.Method, ep.Path)
 		}
+	}
+}
+
+func TestExpressResponseFieldsAndOpaqueFallback(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "tasks.ts"), []byte(`
+import { Router } from 'express';
+const router = Router();
+
+router.get('/tasks/:id', (req, res) => {
+  res.json({ id: req.params.id, title: 'demo' });
+});
+
+router.get('/tasks-dynamic', (req, res) => {
+  res.json(buildPayload());
+});
+
+export default router;
+`), 0o644)
+
+	code, err := New().Parse(dir)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	doc := &ir.Contract{
+		Endpoints: []ir.Endpoint{
+			{
+				Method: "GET",
+				Path:   "/tasks/{id}",
+				Parameters: []ir.Parameter{
+					{Name: "id", In: "path", Required: true, Schema: &ir.Schema{Type: "string"}},
+				},
+				Responses: map[string]*ir.Schema{
+					"200": {
+						Type: "object",
+						Properties: map[string]*ir.Schema{
+							"id":    {Type: "string"},
+							"title": {Type: "string"},
+						},
+					},
+				},
+			},
+			{
+				Method:    "GET",
+				Path:      "/tasks-dynamic",
+				Responses: map[string]*ir.Schema{}, // bodyless 200
+			},
+		},
+	}
+	rep := diff.Compare(code, doc)
+	if rep.DriftedEndpoints != 0 {
+		t.Fatalf("expected 0 drifts for Express response extraction and opaque fallback, got %+v", rep.Endpoints)
 	}
 }

@@ -846,7 +846,7 @@ export default router;`,
       },
       "post": {
         "parameters": [{"name": "body", "in": "body", "required": true, "schema": {"$ref": "#/definitions/ProductBody"}}],
-        "responses": {"200": {"description": "OK", "schema": {"type": "object"}}}
+        "responses": {"200": {"description": "OK", "schema": {"type": "object", "properties": {"sku": {"type": "string"}, "name": {"type": "string"}}}}}
       }
     },
     "/catalog/products/{sku}": {
@@ -859,7 +859,7 @@ export default router;`,
           {"name": "sku", "in": "path", "required": true, "type": "string"},
           {"name": "body", "in": "body", "required": true, "schema": {"type": "object", "properties": {"name": {"type": "string"}}}}
         ],
-        "responses": {"200": {"description": "OK", "schema": {"type": "object"}}}
+        "responses": {"200": {"description": "OK", "schema": {"type": "object", "properties": {"name": {"type": "string"}}}}}
       },
       "delete": {
         "parameters": [{"name": "sku", "in": "path", "required": true, "type": "string"}],

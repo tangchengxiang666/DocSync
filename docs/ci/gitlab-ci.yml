@@ -6,7 +6,7 @@ docsync_check:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   before_script:
     - apk add --no-cache curl git
-    - curl -fsSL https://raw.githubusercontent.com/tangchengxiang666/DocSync/main/scripts/install.sh | sh
+    - curl -fsSL https://raw.githubusercontent.com/tangchengxiang666/DocSync/main/install.sh | sh
     - export PATH="$HOME/.local/bin:$PATH"
   script:
     - git fetch origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
