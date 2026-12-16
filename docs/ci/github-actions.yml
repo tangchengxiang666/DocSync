@@ -1,0 +1,76 @@
+# 复制此文件到你的仓库 .github/workflows/docsync-check.yml
+name: DocSync API Drift Check
+
+on:
+  pull_request:
+    branches: [main, master, dev]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  docsync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install DocSync CLI
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/tangchengxiang666/DocSync/main/scripts/install.sh | sh
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Run DocSync Check (Incremental)
+        id: check
+        continue-on-error: true
+        env:
+          APIFOX_ACCESS_TOKEN: ${{ secrets.APIFOX_ACCESS_TOKEN }}
+        run: |
+          docsync check \
+            --git-diff "origin/${{ github.base_ref }}" \
+            --format markdown \
+            --fail-on breaking \
+            --ui-lang zh > docsync-report.md
+          echo "exit_code=$?" >> $GITHUB_OUTPUT
+
+      - name: Comment PR with Drift Report
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.existsSync('docsync-report.md')
+              ? fs.readFileSync('docsync-report.md', 'utf8')
+              : 'DocSync 未生成报告，请查看 Workflow 日志。';
+            const marker = '<!-- docsync-drift-report -->';
+            const content = `${marker}\n${body}`;
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body: content,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body: content,
+              });
+            }
+
+      - name: Fail on Breaking Drift
+        if: steps.check.outputs.exit_code != '0'
+        run: |
+          echo "检测到破坏性 API 文档漂移，请先同步文档后再合并 PR。"
+          exit 1

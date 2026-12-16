@@ -32,9 +32,10 @@ type Client struct {
 
 // ImportOptions configures incremental import.
 type ImportOptions struct {
-	ModuleID       int
-	TargetFolderID int
-	DryRun         bool
+	ModuleID          int
+	TargetFolderID    int
+	OverwriteBehavior string // OVERWRITE_EXISTING (default), AUTO_MERGE, KEEP_EXISTING, CREATE_NEW
+	DryRun            bool
 }
 
 // ImportResult is the outcome of an import operation.
@@ -117,11 +118,15 @@ func (c *Client) ImportOpenAPI(ctx context.Context, patchJSON []byte, opts Impor
 	if err != nil {
 		return nil, err
 	}
+	behavior := strings.ToUpper(strings.TrimSpace(opts.OverwriteBehavior))
+	if behavior == "" {
+		behavior = "OVERWRITE_EXISTING"
+	}
 	reqBody := map[string]any{
 		"input": string(patchJSON),
 		"options": map[string]any{
-			"endpointOverwriteBehavior":     "OVERWRITE_EXISTING",
-			"schemaOverwriteBehavior":       "OVERWRITE_EXISTING",
+			"endpointOverwriteBehavior":     behavior,
+			"schemaOverwriteBehavior":       behavior,
 			"updateFolderOfChangedEndpoint": false,
 			"prependBasePath":               false,
 			"deleteUnmatchedResources":      false,

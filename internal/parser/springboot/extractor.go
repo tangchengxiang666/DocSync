@@ -8,7 +8,7 @@ import (
 
 var skipParamTypes = map[string]bool{
 	"HttpServletRequest": true, "HttpServletResponse": true,
-	"Principal": true, "MultipartFile": true,
+	"Principal": true,
 	"BindingResult": true, "Model": true, "ModelMap": true,
 }
 
@@ -194,8 +194,16 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 				Summary:    methodSummary(m),
 				SourceFile: file, Line: m.Line,
 			}
+			var multipartProps map[string]*ir.Schema
 			for _, p := range m.Params {
 				if skipParam(p) {
+					continue
+				}
+				if partName, partSch, ok := multipartParamSchema(p, td.Package, resolver, imports, star); ok {
+					if multipartProps == nil {
+						multipartProps = map[string]*ir.Schema{}
+					}
+					multipartProps[partName] = partSch
 					continue
 				}
 				if par := paramToIR(p, td.Package, resolver, imports, star); par != nil {
@@ -203,6 +211,13 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 				}
 				if body := bodySchema(p, td.Package, resolver, imports, star); body != nil {
 					ep.RequestBody = body
+				}
+			}
+			if len(multipartProps) > 0 && ep.RequestBody == nil {
+				ep.RequestContentType = "multipart/form-data"
+				ep.RequestBody = &ir.Schema{
+					Type:       "object",
+					Properties: multipartProps,
 				}
 			}
 			rt := m.ReturnType
@@ -329,6 +344,55 @@ func bodySchema(p ParamDecl, pkg string, resolver *Resolver, imports map[string]
 		}
 	}
 	return nil
+}
+
+func multipartParamSchema(p ParamDecl, pkg string, resolver *Resolver, imports map[string]string, star []string) (string, *ir.Schema, bool) {
+	isPartAnn := false
+	partName := p.Name
+	required := true
+	for _, ann := range p.Anns {
+		if ann.Name == "RequestPart" {
+			isPartAnn = true
+			partName = annParamName(ann, p.Name)
+			if v, ok := ann.Args["required"]; ok {
+				required = strings.EqualFold(trimQuotes(v), "true")
+			}
+		} else if ann.Name == "RequestParam" && isMultipartFileType(p.Type) {
+			partName = annParamName(ann, p.Name)
+			if v, ok := ann.Args["required"]; ok {
+				required = strings.EqualFold(trimQuotes(v), "true")
+			}
+		}
+	}
+	isFile := isMultipartFileType(p.Type)
+	if !isPartAnn && !isFile {
+		return "", nil, false
+	}
+	var sch *ir.Schema
+	if isFile {
+		if p.Type.ArrayDims > 0 || isArrayType(p.Type.Name) {
+			sch = &ir.Schema{Type: "array", Items: &ir.Schema{Type: "string", Format: "binary"}}
+		} else {
+			sch = &ir.Schema{Type: "string", Format: "binary"}
+		}
+	} else {
+		sch = resolver.JavaTypeToSchema(p.Type, pkg, imports, star, nil, 0)
+	}
+	sch.Required = required
+	if desc := paramDescription(p.Anns); desc != "" && sch.Description == "" {
+		sch.Description = desc
+	}
+	return partName, sch, true
+}
+
+func isMultipartFileType(jt JavaType) bool {
+	if simpleTypeName(jt.Name) == "MultipartFile" {
+		return true
+	}
+	if isArrayType(jt.Name) && len(jt.Args) > 0 && simpleTypeName(jt.Args[0].Name) == "MultipartFile" {
+		return true
+	}
+	return false
 }
 
 func isVoid(jt JavaType) bool {

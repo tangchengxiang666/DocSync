@@ -17,10 +17,11 @@ type Config struct {
 	Src           string `yaml:"src"`
 	Spec          string `yaml:"spec"`
 	SpecURL       string `yaml:"spec_url"`
-	ApifoxProject      string `yaml:"apifox_project"`
-	ApifoxBaseURL      string `yaml:"apifox_base_url"`
-	ApifoxModuleID     int    `yaml:"apifox_module_id"`
-	ApifoxTargetFolder int    `yaml:"apifox_target_folder"`
+	ApifoxProject           string `yaml:"apifox_project"`
+	ApifoxBaseURL           string `yaml:"apifox_base_url"`
+	ApifoxModuleID          int    `yaml:"apifox_module_id"`
+	ApifoxTargetFolder      int    `yaml:"apifox_target_folder"`
+	ApifoxOverwriteBehavior string `yaml:"apifox_overwrite_behavior"`
 	Format             string `yaml:"format"`
 	FailOn             string `yaml:"fail_on"`
 	UILang             string `yaml:"ui_lang"`
@@ -50,6 +51,12 @@ var validFailOn = map[string]bool{"breaking": true, "warning": true, "none": tru
 var validFormat = map[string]bool{"text": true, "markdown": true, "json": true}
 var validSeverity = map[string]bool{"breaking": true, "warning": true, "ignore": true}
 var validUILang = map[string]bool{"auto": true, "zh": true, "zh-cn": true, "en": true, "en-us": true}
+var validOverwriteBehaviors = map[string]bool{
+	"OVERWRITE_EXISTING": true,
+	"AUTO_MERGE":         true,
+	"KEEP_EXISTING":      true,
+	"CREATE_NEW":         true,
+}
 
 var validChangeTypes = map[string]bool{
 	"added": true, "removed": true, "type_changed": true, "required_changed": true,
@@ -100,6 +107,12 @@ func (c *Config) validate() error {
 		ul := strings.ToLower(strings.TrimSpace(c.UILang))
 		if !validUILang[ul] {
 			return fmt.Errorf("invalid ui_lang %q", c.UILang)
+		}
+	}
+	if c.ApifoxOverwriteBehavior != "" {
+		ob := strings.ToUpper(strings.TrimSpace(c.ApifoxOverwriteBehavior))
+		if !validOverwriteBehaviors[ob] {
+			return fmt.Errorf("invalid apifox_overwrite_behavior %q (supported: OVERWRITE_EXISTING, AUTO_MERGE, KEEP_EXISTING, CREATE_NEW)", c.ApifoxOverwriteBehavior)
 		}
 	}
 	for k, v := range c.Rules.SeverityOverrides {

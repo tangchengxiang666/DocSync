@@ -70,7 +70,7 @@ func TestDocSourceMutualExclusion(t *testing.T) {
 func TestPatchOutput(t *testing.T) {
 	src, spec := demoPaths(t)
 	var buf bytes.Buffer
-	err := runPatch(sourceFlags{src: src, spec: spec}, checkOpts{}, "", "json", nil, false, 0, "", false, &buf, ioDiscard{})
+	err := runPatch(sourceFlags{src: src, spec: spec}, checkOpts{}, "", "json", nil, false, 0, "", "", false, &buf, ioDiscard{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestPatchSyncApifoxWithSpec(t *testing.T) {
 	var out, errOut bytes.Buffer
 	err := runPatch(sourceFlags{
 		src: src, spec: spec, apifoxProject: "12345",
-	}, checkOpts{}, "", "json", nil, true, 0, "", true, &out, &errOut)
+	}, checkOpts{}, "", "json", nil, true, 0, "", "", true, &out, &errOut)
 	if err != nil {
 		t.Fatal(err)
 	}

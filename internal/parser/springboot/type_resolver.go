@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -277,7 +278,11 @@ func (r *Resolver) JavaTypeToSchema(jt JavaType, ctxPkg string, imports map[stri
 		return &ir.Schema{Type: "any"}
 	}
 	if ti := r.ResolveSimple(jt.Name, ctxPkg, imports, star); ti != nil && ti.Decl.Kind == "enum" {
-		return &ir.Schema{Type: "string"}
+		s := &ir.Schema{Type: "string"}
+		if len(ti.Decl.EnumConstants) > 0 {
+			s.Enum = append([]string(nil), ti.Decl.EnumConstants...)
+		}
+		return s
 	}
 	switch mapPrimitive(jt.Name) {
 	case "string":
@@ -326,6 +331,7 @@ func (r *Resolver) JavaTypeToSchema(jt JavaType, ctxPkg string, imports map[stri
 		sch := r.JavaTypeToSchema(fd.Type, ti.Decl.Package, effImports, effStar, copyVisited(visited), depth+1)
 		sch.Description = fieldDescription(fd)
 		sch.Required = fieldRequired(fd)
+		applyFieldConstraints(fd, sch)
 		props[propName] = sch
 		if sch.Required {
 			required = append(required, propName)
@@ -655,20 +661,77 @@ func splitPlusExpr(expr string) []string {
 func fieldJSONName(f FieldDecl) string {
 	for _, ann := range f.Anns {
 		if ann.Name == "JsonProperty" || ann.Name == "JSONField" {
-			if v, ok := ann.Args[""]; ok && v != "" {
+			if v, ok := ann.Args["name"]; ok && trimQuotes(v) != "" {
 				return trimQuotes(v)
 			}
-			if v, ok := ann.Args["value"]; ok {
+			if v, ok := ann.Args[""]; ok && trimQuotes(v) != "" {
+				return trimQuotes(v)
+			}
+			if v, ok := ann.Args["value"]; ok && trimQuotes(v) != "" {
 				return trimQuotes(v)
 			}
 		}
 		if ann.Name == "Schema" {
-			if v, ok := ann.Args["name"]; ok && v != "" {
+			if v, ok := ann.Args["name"]; ok && trimQuotes(v) != "" {
 				return trimQuotes(v)
 			}
 		}
 	}
 	return f.Name
+}
+
+func applyFieldConstraints(f FieldDecl, sch *ir.Schema) {
+	if sch == nil {
+		return
+	}
+	for _, ann := range f.Anns {
+		switch ann.Name {
+		case "Schema":
+			if v, ok := ann.Args["example"]; ok {
+				if ex := trimQuotes(v); ex != "" {
+					sch.Example = ex
+				}
+			}
+		case "Size", "Length":
+			if v, ok := ann.Args["min"]; ok {
+				if n, err := strconv.Atoi(trimQuotes(v)); err == nil {
+					sch.MinLength = &n
+				}
+			}
+			if v, ok := ann.Args["max"]; ok {
+				if n, err := strconv.Atoi(trimQuotes(v)); err == nil {
+					sch.MaxLength = &n
+				}
+			}
+		case "Min", "DecimalMin":
+			raw := ann.Args["value"]
+			if raw == "" {
+				raw = ann.Args[""]
+			}
+			if num, err := parseFloatConst(raw); err == nil {
+				sch.Minimum = &num
+			}
+		case "Max", "DecimalMax":
+			raw := ann.Args["value"]
+			if raw == "" {
+				raw = ann.Args[""]
+			}
+			if num, err := parseFloatConst(raw); err == nil {
+				sch.Maximum = &num
+			}
+		case "Pattern":
+			if v, ok := ann.Args["regexp"]; ok {
+				if rx := trimQuotes(v); rx != "" {
+					sch.Pattern = rx
+				}
+			}
+		}
+	}
+}
+
+func parseFloatConst(raw string) (float64, error) {
+	s := strings.TrimRight(trimQuotes(raw), "lLfFdD")
+	return strconv.ParseFloat(strings.TrimSpace(s), 64)
 }
 
 func fieldRequired(f FieldDecl) bool {
