@@ -263,6 +263,7 @@ func newPatch() *cobra.Command {
 	var sf sourceFlags
 	var output, format string
 	var endpoints []string
+	var endpointsFile string
 	var syncApifox bool
 	var targetFolder int
 	var dryRun bool
@@ -279,6 +280,13 @@ func newPatch() *cobra.Command {
 			if !cmd.Flags().Changed("target-folder") && cfgTargetFolder > 0 {
 				targetFolder = cfgTargetFolder
 			}
+			if endpointsFile != "" {
+				fileEps, err := readLinesFile(endpointsFile)
+				if err != nil {
+					return fmt.Errorf("read --endpoints-file: %w", err)
+				}
+				endpoints = append(endpoints, fileEps...)
+			}
 			return runPatch(sf, co, output, format, endpoints, syncApifox, targetFolder, dryRun, os.Stdout, os.Stderr)
 		},
 	}
@@ -288,10 +296,27 @@ func newPatch() *cobra.Command {
 	cmd.Flags().StringVar(&output, "output", "", "write patch to file (default stdout)")
 	cmd.Flags().StringVar(&format, "format", "json", "patch format: json or yaml")
 	cmd.Flags().StringArrayVar(&endpoints, "endpoints", nil, "filter endpoints (e.g. POST /api/foo)")
+	cmd.Flags().StringVar(&endpointsFile, "endpoints-file", "", "file containing endpoint filters (one per line)")
 	cmd.Flags().BoolVar(&syncApifox, "sync-apifox", false, "import patch into Apifox project")
 	cmd.Flags().IntVar(&targetFolder, "target-folder", 0, "Apifox target folder id")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview Apifox import without writing")
 	return cmd
+}
+
+func readLinesFile(path string) ([]string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, line := range strings.Split(string(b), "\n") {
+		s := strings.TrimSpace(line)
+		if s == "" || strings.HasPrefix(s, "#") {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []string, syncApifox bool, targetFolder int, dryRun bool, out, errOut io.Writer) (err error) {
