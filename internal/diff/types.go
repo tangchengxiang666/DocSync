@@ -34,10 +34,12 @@ type DriftItem struct {
 
 // EndpointDrift groups drift for one endpoint.
 type EndpointDrift struct {
-	Method   string      `json:"method"`
-	Path     string      `json:"path"`
-	Severity Severity    `json:"severity"`
-	Items    []DriftItem `json:"items"`
+	Method     string      `json:"method"`
+	Path       string      `json:"path"`
+	Severity   Severity    `json:"severity"`
+	SourceFile string      `json:"sourceFile,omitempty"`
+	Line       int         `json:"line,omitempty"`
+	Items      []DriftItem `json:"items"`
 }
 
 // Report is the full diff result.
