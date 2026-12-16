@@ -6,11 +6,13 @@
 [![CI](https://github.com/tangchengxiang666/DocSync/actions/workflows/ci.yml/badge.svg)](https://github.com/tangchengxiang666/DocSync/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**Zero-runtime API spec drift detector & sync tool (v0.4)** — statically scan your source code without starting the server, detect every drift between code and OpenAPI / Swagger / Apifox specs via CLI, interactive TUI, CI, AI Agent (MCP), or the **IntelliJ IDEA visual plugin**.
+**Zero-runtime API spec drift detector & sync tool (v0.5)** — statically scan your source code without starting the server, detect every drift between code and Swagger 2.0 / OpenAPI 3.0 & 3.1 / Apifox specs via CLI, interactive TUI, CI, AI Agent (MCP), or the companion JetBrains plugin.
 
 ## Key Features
 
-- **Pure Go, Zero CGO, Blazing Fast**: static parsers for **Spring Boot (Java)**, **Gin (Go)**, **FastAPI (Python)**, and **NestJS (TypeScript)** (`--lang auto`), featuring multi-core `WalkDir` parsing, persistent local AST caching, concurrent code + remote spec loading, and short-TTL Apifox export caching
+- **Pure Go, Zero CGO, Multi-Framework**: static parsers for **Spring Boot (Java & Kotlin)**, **Gin (Go)**, **FastAPI (Python)**, **Flask (Python)**, **NestJS (TypeScript)**, and **Express (JS/TS)** (`--lang auto`), featuring multi-core `WalkDir` parsing, persistent local AST caching, concurrent code + remote spec loading, and short-TTL Apifox export caching
+- **Swagger 2.0 / OpenAPI 3.0 / OpenAPI 3.1**: full compatibility with `basePath`, `in: body`/`formData`, OAS 3.1 `type: ["string", "null"]`, nullable `anyOf`/`oneOf`, and sibling `$ref` descriptions
+- **Accuracy Benchmark (`eval/`)**: reproducible cross-language Precision / Recall / F1 evaluation suite (`go test -v ./eval/...`)
 - **Multiple Spec Sources & Smart Global Headers**: load OpenAPI 3.0 (JSON / YAML) from local files, remote HTTP(S) URLs, or Apifox projects; automatically avoids false-positive removals for gateway/auth headers and preserves them on sync
 - **Structured Drift Classification**:
   - `BREAKING`: removed response fields, type changes, newly required request fields/parameters, optional-to-required changes
@@ -189,15 +191,23 @@ rules:
 
 **Precedence**: explicit CLI flags > config file > built-in defaults. Relative `src` and `spec` paths are resolved relative to the config file directory.
 
-## JetBrains / IntelliJ IDEA Plugin
+## When to Use & Boundaries
 
-The companion **DocSync for JetBrains** plugin (IntelliJ IDEA 2024.1+) brings visual drift inspection and one-click Apifox sync directly into the IDE:
+- **Best fit**:
+  - Teams maintaining API specs in **Apifox** or contract-first OpenAPI repositories where docs easily drift behind code;
+  - Teams wanting **zero-runtime CI breaking-change gates** in milliseconds without booting microservices, databases, or auth stacks;
+  - AI coding workflows (Cursor / Claude / Codex) syncing incremental patches via MCP.
+- **Known boundaries**:
+  - **Static analysis vs runtime testing**: DocSync does not execute runtime interceptors, global exception wrappers (`@RestControllerAdvice`), or custom runtime serializers. Pair it with runtime contract testers like **Schemathesis** if you need live HTTP response verification.
+  - **Code-generated docs**: if your docs are always generated at runtime by `springdoc`, `swag`, or FastAPI without external spec maintenance, DocSync's sync value is smaller (still useful for zero-runtime CI breaking-change checks against a baseline spec).
 
-- **Endpoint Gutter Icons**: click the DocSync icon next to any Spring Boot mapping method (`@GetMapping`, `@PostMapping`, `@RequestMapping`, etc.) to sync that single endpoint, preview its OpenAPI 3.0.3 patch, or check drift
-- **Visual Drift Explorer ToolWindow**: TUI-inspired split pane with severity/module/keyword filtering, batch checkbox sync, and one-click path copy
-- **Instant Source Navigation**: double-click an endpoint row to jump directly to its Controller method; double-click any drifted field row to jump through generics (`CommonResult<PageResult<T>>`) and collections straight to the DTO/VO field declaration
-- **Spring Cloud Multi-Module Support**: auto-discovers Maven/Gradle modules for per-module scanning, result filtering, and `Module ↔ Apifox Module/Folder` mappings (with `Shift`/`Ctrl` multi-select)
-- **Native Settings UI**: Kotlin UI DSL v2 dynamic doc-source selector, `PasswordSafe` encrypted token storage, one-click CLI installer/updater (auto-skips if up to date), and MCP JSON quick-setup
+## Companion JetBrains IDE Plugin (Maintained Separately)
+
+> Note: This repository contains the Go CLI / TUI / MCP server only. The companion **DocSync for JetBrains** plugin (IntelliJ IDEA, GoLand, PyCharm, WebStorm 2024.1+) is maintained and distributed separately outside this repository.
+
+- **Multi-Language Gutter Icons**: 1-click sync/preview/check next to Spring Boot (`.java`), Gin (`.go`), FastAPI (`.py`), and NestJS (`.ts`) routes
+- **Visual Drift Explorer**: grouped multi-module scanning & batch sync, auto-save before scan/sync, optional description-drift toggle, and right-click ignore rules
+- **Instant Source Navigation**: double-click endpoints or DTO/VO fields (with generic unwrapping for Java/Spring) to jump straight to source
 
 ## MCP Server (Cursor / Claude / Codex)
 
@@ -235,7 +245,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: tangchengxiang666/DocSync/action@v0.4.3
+      - uses: tangchengxiang666/DocSync/action@v0.5.0
         with:
           src: ./src/main/java
           spec: ./openapi.yaml

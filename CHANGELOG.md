@@ -2,6 +2,37 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.5.0] - 2026-12-16
+
+### Added
+- **Swagger 2.0 & OpenAPI 3.1 Full Compatibility**:
+  - Swagger 2.0: supports `basePath`, `in: body`, `in: formData` (`type: file` → `binary`), inline parameter schemas, `response.schema`, and `#/definitions/*`
+  - OpenAPI 3.1: supports JSON Schema `type: ["string", "null"]`, `anyOf`/`oneOf` nullable unwrapping, and sibling `description` alongside `$ref`
+- **Expanded Framework Coverage**:
+  - **Spring Boot Kotlin (`.kt`)**: parses `data class`, `enum class`, use-site annotations (`@field:NotBlank`, `@field:Schema`), nullable types, and expression-body functions
+  - **Express (JS/TS)**: cross-file `app.use('/prefix', router)` resolution, `:id` path params, `req.query` & `req.body` extraction
+  - **Flask (Python)**: `Blueprint(url_prefix=...)`, `register_blueprint`, `@bp.route` / `@bp.post` decorators, `<int:id>` / `<uuid:uid>` converters
+- **Spring Meta-Annotation Expansion & Rich Schema Extraction**:
+  - Recursively expands custom composed annotations (`@interface`, e.g. `@AdminApi` wrapping `@RestController` + `@RequestMapping`)
+  - Extracts Java `enum` values, `@Schema(example)`, JSR-303 constraints (`@Size`/`@Length`/`@Min`/`@Max`/`@Pattern`), `@JsonProperty`/`@JSONField(name=...)` aliases, and `@RequestPart` / `MultipartFile` (`multipart/form-data`)
+- **Optional `--check-descriptions` & Apifox Controls**:
+  - `--check-descriptions` / `.docsyncrc.yaml` `check_descriptions: true` to detect `@Schema(description)` and comment changes without false positives when code has no comments
+  - `--target-folder-path` (`x-apifox-folder` auto-matching/creation) and `--apifox-overwrite` (`OVERWRITE_EXISTING` / `AUTO_MERGE` / `KEEP_EXISTING` / `CREATE_NEW`)
+- **Accuracy Benchmark Suite (`eval/`) & CI/CD Templates**:
+  - Added reproducible cross-language accuracy benchmark (`go test -v ./eval/...`) measuring Precision / Recall / F1
+  - Added ready-to-copy `docs/ci/github-actions.yml` (PR drift table comments) and `docs/ci/gitlab-ci.yml`
+
+### Fixed
+- Stripped UTF-8 BOM from `internal/parser/affected/affected.go` for Go 1.27+ compatibility
+- Fixed `CONST + "/{id}"` static constant route concatenation in Spring Boot parser
+
+## [v0.4.4] - 2026-12-16
+
+### Added & Fixed
+- **Cross-Class Static Constant Route Evaluation**: resolves static `String` constants and `+` concatenations in Spring `@RequestMapping` / `@GetMapping` / `@PostMapping`
+- **DTO Noise Reduction**: ignores `@JsonIgnore`, `@JSONField(serialize=false)`, and `transient` fields; treats `Void`/`void`/`?` as `any` and tolerates `null ↔ empty object`
+- **Large Batch Sync (`--endpoints-file`)**: avoids Windows 32KB `CreateProcess error=206` limit when syncing hundreds of endpoints
+
 ## [v0.4.3] - 2026-12-16
 
 ### Added & Improved
