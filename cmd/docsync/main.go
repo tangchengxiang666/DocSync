@@ -35,7 +35,7 @@ func newRoot() *cobra.Command {
 		Version: version,
 	}
 	root.PersistentFlags().String("ui-lang", "", "output language: auto, zh, en (default: detect system language)")
-	root.AddCommand(newCheck(), newPatch(), newMCP(), newInit(), newUI(), newApifoxFolders())
+	root.AddCommand(newCheck(), newPatch(), newMCP(), newInit(), newUI())
 	return root
 }
 
