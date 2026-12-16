@@ -6,20 +6,22 @@
 [![CI](https://github.com/tangchengxiang666/DocSync/actions/workflows/ci.yml/badge.svg)](https://github.com/tangchengxiang666/DocSync/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**Zero-runtime API spec drift detector & sync tool** — statically scan your source code without starting the server, detect every drift between code and OpenAPI / Swagger / Apifox specs, block breaking changes in CI, and sync updates via CLI or AI Agent (MCP).
+**Zero-runtime API spec drift detector & sync tool (v0.4)** — statically scan your source code without starting the server, detect every drift between code and OpenAPI / Swagger / Apifox specs via CLI, interactive TUI, CI, AI Agent (MCP), or the **IntelliJ IDEA visual plugin**.
 
 ## Key Features
 
-- **Pure Go, zero CGO**: declarative static analysis for **Spring Boot (Java)**, **Gin (Go)**, **FastAPI (Python)**, and **NestJS (TypeScript)** with automatic framework detection (`--lang auto`)
-- **Multiple Spec Sources**: load OpenAPI 3.0 (JSON / YAML) from local files, remote HTTP(S) URLs, or Apifox projects
+- **Pure Go, Zero CGO, Blazing Fast**: static parsers for **Spring Boot (Java)**, **Gin (Go)**, **FastAPI (Python)**, and **NestJS (TypeScript)** (`--lang auto`), featuring multi-core `WalkDir` parsing, persistent local AST caching, concurrent code + remote spec loading, and short-TTL Apifox export caching
+- **Multiple Spec Sources & Smart Global Headers**: load OpenAPI 3.0 (JSON / YAML) from local files, remote HTTP(S) URLs, or Apifox projects; automatically avoids false-positive removals for gateway/auth headers and preserves them on sync
 - **Structured Drift Classification**:
   - `BREAKING`: removed response fields, type changes, newly required request fields/parameters, optional-to-required changes
   - `WARNING`: undocumented endpoints, newly added optional request fields or response fields, path parameter name mismatches
   - `ZOMBIE`: stale endpoints that exist in docs but were removed from code
-- **Incremental `git diff` Mode**: `--git-diff` / `--git-staged` scans only changed controllers and controllers transitively affected by modified DTOs/VOs
-- **Incremental OpenAPI Patch (`patch`)**: generate OpenAPI 3.0.3 patches containing only drifted endpoints and safely sync back to Apifox without touching untouched endpoints
+- **Precision Incremental Scanning**: `--git-diff`, `--git-staged`, and `--file` scan only affected controllers (with reverse DTO/VO dependency graph tracing)
+- **Rich Incremental Patch (`patch`)**: 4-tier field & endpoint description extraction (`@Schema` / `@Operation` / JavaDoc / comments + existing doc preservation + MCP overrides), reusable `components.schemas` + `$ref` shared models, and targeted Apifox sync (`--apifox-module`, `--target-folder`)
+- **Interactive TUI (`ui`)**: Bubble Tea terminal UI with severity filtering, search, live patch preview, module/folder picker, and live Apifox sync progress bar
+- **JetBrains / IntelliJ IDEA Plugin**: gutter icon next to Spring Boot endpoints for 1-click sync/preview, split-pane drift explorer with module filtering, instant jump-to-controller & generic-aware DTO/VO field navigation, and Spring Cloud multi-module mappings
 - **Native MCP Server (`mcp`)**: stdio MCP server exposing `check_api_drift`, `generate_openapi_patch`, and `sync_to_apifox` for Cursor / Claude / Codex
-- **Flexible Rules & Reports**: `.docsyncrc.yaml` ignore rules & severity overrides; `text` / `markdown` / `json` outputs with configurable `--fail-on` exit codes
+- **Auto Localized Output**: automatically adapts to OS language (`zh` / `en`) with `--ui-lang zh|en` override
 
 ## Example Output
 
@@ -107,10 +109,13 @@ docsync mcp    # Start MCP server over stdio
 | `--spec-url` | Remote OpenAPI HTTP(S) URL |
 | `--spec-header` | Extra HTTP header for `--spec-url` (`Key:Value`, repeatable) |
 | `--apifox-project` | Apifox project ID |
+| `--apifox-module` | Apifox target module ID (for multi-module projects) |
 | `--apifox-token` | Apifox access token (or `APIFOX_ACCESS_TOKEN` env var) |
 | `--apifox-base-url` | Apifox API base URL (default `https://api.apifox.com`) |
 | `--git-diff` | Incremental scan against a git base ref (e.g. `origin/main`) |
 | `--git-staged` | Scan staged git changes only |
+| `--file` | Limit scan to specific source file(s), repeatable |
+| `--cache-ttl` / `--no-cache` | Local Apifox export cache TTL in seconds (default 45s; auto-invalidated on sync) |
 
 ### `check` Flags
 
@@ -184,6 +189,16 @@ rules:
 
 **Precedence**: explicit CLI flags > config file > built-in defaults. Relative `src` and `spec` paths are resolved relative to the config file directory.
 
+## JetBrains / IntelliJ IDEA Plugin
+
+The companion **DocSync for JetBrains** plugin (IntelliJ IDEA 2024.1+) brings visual drift inspection and one-click Apifox sync directly into the IDE:
+
+- **Endpoint Gutter Icons**: click the DocSync icon next to any Spring Boot mapping method (`@GetMapping`, `@PostMapping`, `@RequestMapping`, etc.) to sync that single endpoint, preview its OpenAPI 3.0.3 patch, or check drift
+- **Visual Drift Explorer ToolWindow**: TUI-inspired split pane with severity/module/keyword filtering, batch checkbox sync, and one-click path copy
+- **Instant Source Navigation**: double-click an endpoint row to jump directly to its Controller method; double-click any drifted field row to jump through generics (`CommonResult<PageResult<T>>`) and collections straight to the DTO/VO field declaration
+- **Spring Cloud Multi-Module Support**: auto-discovers Maven/Gradle modules for per-module scanning, result filtering, and `Module ↔ Apifox Module/Folder` mappings (with `Shift`/`Ctrl` multi-select)
+- **Native Settings UI**: Kotlin UI DSL v2 dynamic doc-source selector, `PasswordSafe` encrypted token storage, one-click CLI installer/updater (auto-skips if up to date), and MCP JSON quick-setup
+
 ## MCP Server (Cursor / Claude / Codex)
 
 Add DocSync to your MCP client configuration:
@@ -220,7 +235,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: tangchengxiang666/DocSync/action@v0.3.0
+      - uses: tangchengxiang666/DocSync/action@v0.4.3
         with:
           src: ./src/main/java
           spec: ./openapi.yaml
@@ -233,12 +248,15 @@ jobs:
 ## Architecture
 
 ```text
-cmd/docsync          CLI (cobra) + check / patch / mcp subcommands
-internal/parser      Multi-language static parsers (Spring Boot / Gin / FastAPI / NestJS) -> IR
+cmd/docsync          CLI (cobra) + init / check / patch / ui / mcp subcommands
+internal/parser      Multi-language concurrent parsers (Spring Boot + AST cache / Gin / FastAPI / NestJS) -> IR
 internal/config      .docsyncrc.yaml discovery, loading & validation
-internal/diff        IR drift engine (including CompareScoped) & rule filter
-internal/adapter     OpenAPI file / HTTP(S) URL / Apifox -> IR
-internal/patch       Incremental OpenAPI 3.0.3 patch generator
+internal/diff        IR drift engine (CompareScoped / smart global headers) & rule filter
+internal/adapter     OpenAPI file / HTTP(S) URL / Apifox (short-TTL cache + auto-invalidation) -> IR
+internal/patch       Incremental OpenAPI 3.0.3 patch (4-tier descriptions + components.schemas $ref)
+internal/tui         Bubble Tea interactive terminal UI (docsync ui)
+internal/i18n        OS locale auto-detection & zh/en localization
+internal/progress    TTY progress bar
 internal/gitdiff     Safe git changed-files enumeration
 internal/mcp         Pure Go stdio MCP server (JSON-RPC 2.0)
 internal/reporter    text / markdown / json report formatters

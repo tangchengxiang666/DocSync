@@ -2,6 +2,30 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.4.3] - 2026-12-16
+
+### Added & Improved
+- **End-to-End Performance Boost**:
+  - Concurrent code parsing + remote spec loading (`runner.LoadCodeAndDoc`) across `check`, `patch`, and `ui`
+  - Spring Boot parser upgraded to `filepath.WalkDir` (skipping `target`/`build`/`.git`/`node_modules`), multi-core worker pool, single-pass scanning, and persistent local `.gob` AST cache
+  - Short-TTL local cache for Apifox OpenAPI exports (`--cache-ttl`, `--no-cache`, auto-invalidated on `ImportOpenAPI`)
+  - Targeted `--file` flag for fast single-controller scanning and eliminated duplicate `PatchWithRules` calculation during JSON Apifox sync
+- **Smart Global Header Handling**: doc-only global/auth headers (e.g. `Authorization`) are no longer falsely flagged as removed from code, and are preserved when syncing patches back to Apifox
+- **IDE Navigation Metadata**: `EndpointDrift` JSON output now preserves `sourceFile` and `line` (including after `ApplyRules`) for instant IDE jump-to-source & per-module filtering
+
+## [v0.4.2] - 2026-12-16
+
+### Added
+- **Interactive TUI Sync Progress & Target Picker**: live progress bar during Apifox sync and interactive `m` hotkey modal to adjust Apifox `moduleId` and `targetEndpointFolderId` before syncing
+
+## [v0.4.1] - 2026-12-15
+
+### Added
+- **4-Tier Field & Endpoint Descriptions**: extracts descriptions from `@Schema` / `@Operation` / JavaDoc / line comments, preserves existing Apifox/OpenAPI descriptions, and supports MCP `field_descriptions` overrides
+- **Shared `components.schemas` + `$ref` Models**: reusable DTO/VO schemas are hoisted into `components.schemas` so endpoints share data models in Apifox
+- **Apifox Module & Folder Targeting + Progress Bars**: full-stack `--apifox-module` / `--target-folder` support and TTY progress bars for `check` and `ui`
+- **Lean `docsync init`**: no longer auto-generates local `openapi.yaml` when none exists
+
 ## [v0.4.0] - 2026-12-15
 
 ### Added
