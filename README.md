@@ -6,11 +6,13 @@
 [![CI](https://github.com/tangchengxiang666/DocSync/actions/workflows/ci.yml/badge.svg)](https://github.com/tangchengxiang666/DocSync/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-DocSync 是面向多语言 Web 框架与 OpenAPI 3.0 的 **API 文档与代码一致性** 静态检测与同步工具（v0.4）。无需启动服务，即可在本地终端、TUI、CI 或 **IntelliJ IDEA 插件** 中静态对比控制器/DTO 与 OpenAPI / Swagger / Apifox 文档，支持多核并发解析与持久化缓存、增量 `git diff` / `--file` 精准扫描、字段中文说明与共享数据模型提取、Apifox 分模块/分目录安全回写及 MCP Server。
+DocSync 是面向多语言 Web 框架与 **Swagger 2.0 / OpenAPI 3.0 & 3.1** 的 **API 文档与代码一致性** 静态检测与同步工具（v0.5）。无需启动服务，即可在本地终端、TUI、CI 或配套 JetBrains 插件中静态对比控制器/DTO 与 OpenAPI / Swagger / Apifox 文档，支持多核并发解析与持久化缓存、增量 `git diff` / `--file` 精准扫描、字段中文说明/枚举/校验约束与共享数据模型提取、Apifox 分模块/分目录与冲突策略安全回写及 MCP Server。
 
 ## 核心能力
 
-- **纯 Go、零 CGO、极致性能**：**Spring Boot** / **Gin** / **FastAPI** / **NestJS** 静态解析（`--lang auto` 自动探测），内置 `WalkDir` 多核并发解析、本地 AST 持久化缓存、源码与远程文档并发拉取及 Apifox 短期导出缓存
+- **纯 Go、零 CGO、多语言覆盖**：支持 **Spring Boot (Java & Kotlin)** / **Gin (Go)** / **FastAPI (Python)** / **Flask (Python)** / **NestJS (TypeScript)** / **Express (JS/TS)**（`--lang auto` 自动探测），内置 `WalkDir` 多核并发解析、本地 AST 持久化缓存、源码与远程文档并发拉取及 Apifox 短期导出缓存
+- **Swagger 2.0 / OpenAPI 3.0 / OpenAPI 3.1 全兼容**：支持 `basePath`、`in: body`/`formData`、`type: ["string", "null"]`、`anyOf`/`oneOf` 可空联合与 `$ref` 同级描述
+- **准确度评测基准（`eval/`）**：仓库内置跨语言、跨规范自动化评测集（`go test -v ./eval/...`），持续量化验证路由识别与漂移检测 Precision / Recall / F1
 - **多文档源 & 全局请求头智能识别**：支持本地 OpenAPI 3.0、远程 URL 与 Apifox 项目；自动忽略未在 Controller 声明的全局/鉴权请求头误报，并在回写时保留原有 Header
 - **三级漂移门禁**：按 `Method + 路径模板` 递归对比入参与响应体，自动分级 `BREAKING`（破坏性）/ `WARNING`（警告）/ `ZOMBIE`（僵尸接口）
 - **精准增量扫描**：`--git-diff` / `--git-staged` / `--file` 仅扫描受影响 Controller（含 DTO/VO 反向依赖追踪）
@@ -188,15 +190,25 @@ rules:
 
 **优先级**：CLI 显式 flag > 配置文件 > 内置默认值。相对路径 `src` / `spec` 以配置文件所在目录为基准解析。
 
-## JetBrains / IntelliJ IDEA 可视化插件
+## 适用场景与边界
 
-面向 Spring Boot / Spring Cloud 开发团队提供配套的 **DocSync for JetBrains** 插件（兼容 IntelliJ IDEA 2024.1+），将全部检测与同步能力深度融入 IDE：
+- **最适合的场景**：
+  - 接口文档在 **Apifox** 或独立 OpenAPI 仓库中维护（契约优先 / 前后端协作），需要避免“代码改了、文档忘了改”；
+  - 希望在 PR / CI 阶段**无需启动微服务、MySQL、Redis**，毫秒级拦截破坏性 API 变更（Breaking Change）；
+  - 希望让 AI 编程工具（Cursor / Claude / Codex）通过 MCP 自动检查并安全增量回写文档。
+- **已知边界（与互补工具）**：
+  - **静态分析 vs 运行时测试**：DocSync 仅做静态源码解析，不会执行运行期拦截器、全局异常包装（如 `@RestControllerAdvice`）或自定义 Jackson 运行期序列化逻辑；如需验证真实运行期 HTTP 响应，建议与 **Schemathesis** 等运行时契约测试工具搭配使用。
+  - **代码即文档团队**：若团队文档完全由 `springdoc` / `swag` / FastAPI 在运行期自动生成且无需与外部文档平台同步，DocSync 的日常同步价值较小，仅在需要“零启动 CI Breaking Change 门禁”时有帮助。
 
-- **接口行号旁 Gutter 图标**：在 `@GetMapping` / `@PostMapping` / `@RequestMapping` 等方法左侧显示 DocSync 图标，点击即可一键「同步当前接口到 Apifox」「预览 OpenAPI 3.0.3 补丁」「检测漂移」
-- **底部可视化接口比对面板**：类似 TUI 的原生分栏界面，支持按级别（破坏性 / 警告 / 僵尸）、IDEA 模块与关键字实时筛选、批量勾选同步与路径一键复制
-- **秒级源码跳转**：左侧列表双击任意行直达 Controller 方法声明；右侧漂移明细双击字段自动穿透泛型包装类（如 `CommonResult<PageResult<T>>`）与集合，直达对应 DTO/VO 字段定义行
-- **Spring Cloud 多模块支持**：自动发现当前 IDEA 项目全部 Maven/Gradle 模块，支持按模块扫描、按模块筛选及「模块 ↔ Apifox 模块/目录」映射管理（支持 `Shift`/`Ctrl` 多选）
-- **开箱即用设置页**：原生 Kotlin UI DSL v2 动态文档源切换（Apifox / 本地 OpenAPI / 远程 URL / `.docsyncrc.yaml`）、`PasswordSafe` 加密存储 Token、一键安装/更新 CLI（已最新自动跳过）与 MCP 配置一键复制
+## 配套 JetBrains 全家桶插件（独立分发）
+
+> 说明：本开源仓库仅包含 Go CLI / TUI / MCP 核心代码；配套的 **DocSync for JetBrains** 插件（兼容 IntelliJ IDEA / GoLand / PyCharm / WebStorm 2024.1+）目前在独立仓库中维护与分发，不在本仓库源码内。
+
+插件将 CLI 能力直接融入 IDE：
+
+- **多语言行号 Gutter 图标**：支持 Spring Boot (`.java`)、Gin (`.go`)、FastAPI (`.py`)、NestJS (`.ts`)，点击行号旁图标即可一键同步、预览补丁或检测漂移
+- **底部可视化接口比对面板**：支持按多模块映射分组扫描与批量同步、扫描/同步前自动落盘保存、可选「说明变更检测」开关与右键忽略规则
+- **秒级源码跳转**：双击接口直达方法声明，Spring 项目支持双击字段穿透泛型（如 `CommonResult<PageResult<T>>`）直达 DTO/VO 字段定义
 
 ## MCP 配置示例
 
@@ -231,7 +243,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: tangchengxiang666/DocSync/action@v0.4.3
+      - uses: tangchengxiang666/DocSync/action@v0.5.0
         with:
           src: ./src/main/java
           spec: ./openapi.yaml

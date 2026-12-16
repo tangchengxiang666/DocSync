@@ -1,4 +1,4 @@
-﻿package affected
+package affected
 
 func Propagate(seeds map[string]bool, rev map[string][]string) map[string]bool {
 	out := map[string]bool{}
