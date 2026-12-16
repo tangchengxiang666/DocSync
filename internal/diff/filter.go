@@ -51,7 +51,8 @@ func ApplyRules(report *Report, rules FilterRules) *Report {
 		}
 		sev := filterMaxSeverity(items)
 		out.Endpoints = append(out.Endpoints, EndpointDrift{
-			Method: ep.Method, Path: ep.Path, Severity: sev, Items: items,
+			Method: ep.Method, Path: ep.Path, Severity: sev,
+			SourceFile: ep.SourceFile, Line: ep.Line, Items: items,
 		})
 	}
 	recalcCounts(out)
