@@ -88,7 +88,7 @@ func compareInternal(code, doc *ir.Contract, scoped bool) *Report {
 				checked++
 				drifts = append(drifts, EndpointDrift{
 					Method: ep.Method, Path: ep.Path,
-					Severity: SeverityWarning,
+					Severity: SeverityWarning, SourceFile: ep.SourceFile, Line: ep.Line,
 					Items: []DriftItem{{
 						Severity: SeverityWarning, ChangeType: ChangeTypeMissingInDoc,
 						Path: "endpoint", Message: "endpoint exists in code, missing in OpenAPI spec",
@@ -106,7 +106,7 @@ func compareInternal(code, doc *ir.Contract, scoped bool) *Report {
 				sev := maxSeverity(items)
 				drifts = append(drifts, EndpointDrift{
 					Method: epC.Method, Path: epC.Path,
-					Severity: sev, Items: items,
+					Severity: sev, SourceFile: epC.SourceFile, Line: epC.Line, Items: items,
 				})
 			}
 		}
@@ -207,8 +207,13 @@ func compareParams(codeParams, docParams []ir.Parameter) []DriftItem {
 			})
 		}
 	}
-	for k := range docMap {
+	for k, dp := range docMap {
 		if _, ok := codeMap[k]; !ok {
+			// Doc-only headers are commonly injected globally by gateways, filters, or middleware
+			// rather than declared per-controller method; do not report them as removed from code.
+			if dp.In == "header" {
+				continue
+			}
 			items = append(items, DriftItem{
 				Severity: SeverityWarning, ChangeType: ChangeTypeRemoved,
 				Path: k, Message: fmt.Sprintf("- %s (removed from code)", k),
