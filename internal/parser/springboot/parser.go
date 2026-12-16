@@ -1,8 +1,6 @@
 package springboot
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
@@ -19,19 +17,12 @@ func (p *Parser) Parse(srcDir string) (*ir.Contract, error) {
 		return nil, err
 	}
 	var all []ir.Endpoint
-	err := filepath.Walk(srcDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() || !strings.HasSuffix(path, ".java") {
-			return err
-		}
+	for _, path := range resolver.ScannedFiles() {
 		types, err := resolver.TypesForFile(path)
 		if err != nil {
-			return nil
+			continue
 		}
 		all = append(all, extractContract(types, resolver, path)...)
-		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
 	for i := range all {
 		all[i].Method = strings.ToUpper(all[i].Method)

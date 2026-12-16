@@ -1,9 +1,13 @@
 package springboot
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
+	"sync"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
@@ -15,11 +19,12 @@ type TypeInfo struct {
 }
 
 type Resolver struct {
-	byFQCN     map[string]*TypeInfo
-	bySimple   map[string][]*TypeInfo
-	pkgByFile  map[string]string
-	fileTypes  map[string][]*TypeDecl
-	unwrap     map[string]int
+	byFQCN       map[string]*TypeInfo
+	bySimple     map[string][]*TypeInfo
+	pkgByFile    map[string]string
+	fileTypes    map[string][]*TypeDecl
+	scannedFiles []string
+	unwrap       map[string]int
 }
 
 func NewResolver() *Resolver {
@@ -34,33 +39,146 @@ func NewResolver() *Resolver {
 	}
 }
 
+var skipScanDirs = map[string]bool{
+	".git":         true,
+	".idea":        true,
+	".gradle":      true,
+	".mvn":         true,
+	"target":       true,
+	"build":        true,
+	"out":          true,
+	"node_modules": true,
+	"dist":         true,
+	"vendor":       true,
+}
+
+type javaFileMeta struct {
+	path    string
+	modTime int64
+	size    int64
+}
+
+func (r *Resolver) ScannedFiles() []string {
+	return r.scannedFiles
+}
+
 func (r *Resolver) ScanDir(srcDir string) error {
-	return filepath.Walk(srcDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() || !strings.HasSuffix(path, ".java") {
+	var files []javaFileMeta
+	err := filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
 			return err
 		}
-		types, err := r.parseFileCached(path)
-		if err != nil {
+		if d.IsDir() {
+			if path != srcDir && skipScanDirs[d.Name()] {
+				return filepath.SkipDir
+			}
 			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".java") {
+			return nil
+		}
+		info, infoErr := d.Info()
+		if infoErr != nil {
+			return nil
+		}
+		files = append(files, javaFileMeta{
+			path:    path,
+			modTime: info.ModTime().UnixNano(),
+			size:    info.Size(),
+		})
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].path < files[j].path
+	})
+
+	diskCache := loadASTCache(srcDir)
+	parsedResults := make([][]*TypeDecl, len(files))
+	type parseJob struct {
+		idx  int
+		meta javaFileMeta
+	}
+	var misses []parseJob
+
+	for i, fm := range files {
+		if cached, ok := r.fileTypes[fm.path]; ok {
+			parsedResults[i] = cached
+			continue
+		}
+		if ce, ok := diskCache[fm.path]; ok && ce.ModTimeUnixNano == fm.modTime && ce.Size == fm.size {
+			parsedResults[i] = ce.Types
+			continue
+		}
+		misses = append(misses, parseJob{idx: i, meta: fm})
+	}
+
+	if len(misses) > 0 {
+		workers := runtime.NumCPU()
+		if workers < 1 {
+			workers = 1
+		}
+		if workers > len(misses) {
+			workers = len(misses)
+		}
+		jobs := make(chan parseJob, len(misses))
+		for _, j := range misses {
+			jobs <- j
+		}
+		close(jobs)
+
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for j := range jobs {
+					types, parseErr := parseJavaFile(j.meta.path)
+					if parseErr == nil {
+						parsedResults[j.idx] = types
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	newCache := make(map[string]astCacheEntry, len(files))
+	r.scannedFiles = make([]string, 0, len(files))
+	for i, fm := range files {
+		r.scannedFiles = append(r.scannedFiles, fm.path)
+		types := parsedResults[i]
+		if types == nil {
+			continue
+		}
+		r.fileTypes[fm.path] = types
+		newCache[fm.path] = astCacheEntry{
+			ModTimeUnixNano: fm.modTime,
+			Size:            fm.size,
+			Types:           types,
 		}
 		for _, td := range types {
 			fqcn := td.Package + "." + td.Name
 			if td.Package == "" {
 				fqcn = td.Name
 			}
-			ti := &TypeInfo{Decl: td, File: path, FQCN: fqcn}
+			ti := &TypeInfo{Decl: td, File: fm.path, FQCN: fqcn}
 			r.byFQCN[fqcn] = ti
 			r.bySimple[td.Name] = append(r.bySimple[td.Name], ti)
-			r.pkgByFile[path] = td.Package
+			r.pkgByFile[fm.path] = td.Package
 		}
-		return nil
-	})
+	}
+
+	if len(misses) > 0 || len(newCache) != len(diskCache) {
+		saveASTCache(srcDir, newCache)
+	}
+	return nil
 }
 
-func (r *Resolver) parseFileCached(path string) ([]*TypeDecl, error) {
-	if cached, ok := r.fileTypes[path]; ok {
-		return cached, nil
-	}
+func parseJavaFile(path string) ([]*TypeDecl, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -77,6 +195,17 @@ func (r *Resolver) parseFileCached(path string) ([]*TypeDecl, error) {
 	for i := range rest {
 		td := rest[i]
 		out = append(out, &td)
+	}
+	return out, nil
+}
+
+func (r *Resolver) parseFileCached(path string) ([]*TypeDecl, error) {
+	if cached, ok := r.fileTypes[path]; ok {
+		return cached, nil
+	}
+	out, err := parseJavaFile(path)
+	if err != nil {
+		return nil, err
 	}
 	r.fileTypes[path] = out
 	return out, nil
