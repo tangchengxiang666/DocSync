@@ -196,9 +196,13 @@ func (p *astParser) readQualifiedName() string {
 	return b.String()
 }
 
+func (p *astParser) isAtInterface() bool {
+	return p.peek().Kind == TokenAt && p.peek().Lex == "@interface"
+}
+
 func (p *astParser) parseTopLevel(pkg string) (*TypeDecl, error) {
 	var classAnns []Annotation
-	for p.peek().Kind == TokenAt {
+	for p.peek().Kind == TokenAt && !p.isAtInterface() {
 		ann, err := p.parseAnnotation()
 		if err == nil {
 			classAnns = append(classAnns, ann)
@@ -210,6 +214,9 @@ func (p *astParser) parseTopLevel(pkg string) (*TypeDecl, error) {
 	}
 	kind := ""
 	switch {
+	case p.isAtInterface():
+		kind = "annotation"
+		p.next()
 	case p.matchIdent("class"):
 		kind = "class"
 		p.next()

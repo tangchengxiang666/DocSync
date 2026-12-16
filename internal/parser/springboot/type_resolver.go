@@ -75,7 +75,7 @@ func (r *Resolver) ScanDir(srcDir string) error {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(d.Name(), ".java") {
+		if !strings.HasSuffix(d.Name(), ".java") && !strings.HasSuffix(d.Name(), ".kt") {
 			return nil
 		}
 		info, infoErr := d.Info()
@@ -184,6 +184,9 @@ func parseJavaFile(path string) ([]*TypeDecl, error) {
 	if err != nil {
 		return nil, err
 	}
+	if strings.HasSuffix(strings.ToLower(path), ".kt") {
+		return ParseKotlinFile(string(data), ""), nil
+	}
 	main, rest, err := ParseFile(string(data), "")
 	if err != nil {
 		return nil, err
@@ -274,7 +277,7 @@ func (r *Resolver) JavaTypeToSchema(jt JavaType, ctxPkg string, imports map[stri
 		return &ir.Schema{Type: "array", Items: r.JavaTypeToSchema(jt.Args[0], ctxPkg, imports, star, copyVisited(visited), depth+1)}
 	}
 	switch simpleTypeName(jt.Name) {
-	case "any", "Void", "void", "?":
+	case "any", "Any", "Void", "void", "Unit", "?":
 		return &ir.Schema{Type: "any"}
 	}
 	if ti := r.ResolveSimple(jt.Name, ctxPkg, imports, star); ti != nil && ti.Decl.Kind == "enum" {
@@ -464,15 +467,15 @@ func mapPrimitive(name string) string {
 	switch simpleTypeName(name) {
 	case "String", "CharSequence", "LocalDateTime", "LocalDate", "LocalTime", "Instant", "ZonedDateTime", "Date", "UUID":
 		return "string"
-	case "int", "Integer", "long", "Long", "short", "Short", "byte", "Byte", "BigInteger":
+	case "int", "Int", "Integer", "long", "Long", "short", "Short", "byte", "Byte", "BigInteger":
 		return "integer"
 	case "float", "Float", "double", "Double", "BigDecimal":
 		return "number"
 	case "boolean", "Boolean":
 		return "boolean"
-	case "List", "Set", "Collection":
+	case "List", "MutableList", "Set", "MutableSet", "Collection", "Array":
 		return "array"
-	case "Map", "Object":
+	case "Map", "MutableMap", "Object":
 		return "object"
 	}
 	return ""
@@ -480,7 +483,7 @@ func mapPrimitive(name string) string {
 
 func isArrayType(name string) bool {
 	switch simpleTypeName(name) {
-	case "List", "Set", "Collection":
+	case "List", "MutableList", "Set", "MutableSet", "Collection", "Array":
 		return true
 	}
 	return false
@@ -555,6 +558,10 @@ func (r *Resolver) ResolveConstExpr(raw string, ctx *TypeDecl, depth int) (strin
 		}
 		if len(p) >= 2 && ((p[0] == '"' && p[len(p)-1] == '"') || (p[0] == '\'' && p[len(p)-1] == '\'')) {
 			b.WriteString(p[1 : len(p)-1])
+			continue
+		}
+		if strings.HasPrefix(p, "/") {
+			b.WriteString(p)
 			continue
 		}
 		val, ok := r.lookupConstValue(p, ctx, depth+1)

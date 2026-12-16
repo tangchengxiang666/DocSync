@@ -41,10 +41,12 @@ type Rules struct {
 }
 
 var validParsers = map[string]bool{
-	"auto": true, "spring-boot": true, "springboot": true, "java": true,
+	"auto": true, "spring-boot": true, "springboot": true, "java": true, "kotlin": true, "kt": true,
 	"gin": true, "go": true,
 	"fastapi": true, "python": true, "py": true,
+	"flask": true,
 	"nestjs": true, "nest": true, "ts": true, "typescript": true,
+	"express": true, "js": true, "javascript": true,
 }
 
 var validFailOn = map[string]bool{"breaking": true, "warning": true, "none": true}

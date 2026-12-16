@@ -85,6 +85,16 @@ func LoadBytes(data []byte, isJSON bool) (*ir.Contract, error) {
 	norm := normalizeYAML(doc)
 	doc, _ = norm.(map[string]any)
 	l.raw = doc
+	isSwagger2 := false
+	if sw, ok := doc["swagger"].(string); ok && strings.HasPrefix(strings.TrimSpace(sw), "2.") {
+		isSwagger2 = true
+	}
+	basePath := ""
+	if isSwagger2 {
+		if bp, ok := doc["basePath"].(string); ok && bp != "" && bp != "/" {
+			basePath = bp
+		}
+	}
 	paths, _ := doc["paths"].(map[string]any)
 	if paths == nil {
 		return &ir.Contract{}, nil
@@ -94,6 +104,10 @@ func LoadBytes(data []byte, isJSON bool) (*ir.Contract, error) {
 		pItem, _ := pi.(map[string]any)
 		if pItem == nil {
 			continue
+		}
+		fullPath := path
+		if basePath != "" {
+			fullPath = ir.JoinPaths(basePath, path)
 		}
 		pathParams := mergeParams(nil, pItem["parameters"])
 		for method, oi := range pItem {
@@ -107,16 +121,20 @@ func LoadBytes(data []byte, isJSON bool) (*ir.Contract, error) {
 			}
 			ep := ir.Endpoint{
 				Method: m,
-				Path:   ir.NormalizeHTTPPath(path),
+				Path:   ir.NormalizeHTTPPath(fullPath),
 			}
 			if s, ok := op["summary"].(string); ok {
 				ep.Summary = s
 			}
 			params := mergeParams(pathParams, op["parameters"])
 			visited := map[string]bool{}
-			ep.Parameters = l.resolveParameters(params, visited)
+			epParams, swBody, swContentType := l.resolveParameters(params, visited)
+			ep.Parameters = epParams
 			if rb, ok := op["requestBody"]; ok {
-				ep.RequestBody = l.resolveRequestBody(rb, copyRefVisited(visited))
+				ep.RequestBody, ep.RequestContentType = l.resolveRequestBody(rb, copyRefVisited(visited))
+			} else if swBody != nil {
+				ep.RequestBody = swBody
+				ep.RequestContentType = swContentType
 			}
 			ep.Responses = l.resolveResponses(op["responses"], copyRefVisited(visited))
 			endpoints = append(endpoints, ep)
@@ -141,9 +159,11 @@ func mergeParams(a []any, b any) []any {
 	return out
 }
 
-func (l *Loader) resolveParameters(params []any, visited map[string]bool) []ir.Parameter {
+func (l *Loader) resolveParameters(params []any, visited map[string]bool) ([]ir.Parameter, *ir.Schema, string) {
 	byKey := map[string]ir.Parameter{}
 	var order []string
+	var swaggerBody *ir.Schema
+	var formProps map[string]*ir.Schema
 	for _, p := range params {
 		pm, ok := p.(map[string]any)
 		if !ok {
@@ -155,20 +175,69 @@ func (l *Loader) resolveParameters(params []any, visited map[string]bool) []ir.P
 		}
 		name, _ := pm["name"].(string)
 		in, _ := pm["in"].(string)
+		req, _ := pm["required"].(bool)
+		desc, _ := pm["description"].(string)
+
+		// Swagger 2.0 in: body -> RequestBody
+		if in == "body" {
+			sch := l.schemaFrom(pm["schema"], copyRefVisited(visited))
+			if sch != nil {
+				sch.Required = req
+				if desc != "" && sch.Description == "" {
+					sch.Description = desc
+				}
+				swaggerBody = sch
+			}
+			continue
+		}
+		// Swagger 2.0 in: formData -> multipart/form-data RequestBody
+		if in == "formData" {
+			if formProps == nil {
+				formProps = map[string]*ir.Schema{}
+			}
+			var sch *ir.Schema
+			if t, _ := pm["type"].(string); t == "file" {
+				sch = &ir.Schema{Type: "string", Format: "binary"}
+			} else if pm["schema"] != nil {
+				sch = l.schemaFrom(pm["schema"], copyRefVisited(visited))
+			} else {
+				sch = l.schemaFrom(pm, copyRefVisited(visited))
+			}
+			if sch == nil {
+				sch = &ir.Schema{Type: "string"}
+			}
+			sch.Required = req
+			if desc != "" && sch.Description == "" {
+				sch.Description = desc
+			}
+			formProps[name] = sch
+			continue
+		}
+
 		key := in + ":" + name
 		if _, exists := byKey[key]; !exists {
 			order = append(order, key)
 		}
-		req, _ := pm["required"].(bool)
-		desc, _ := pm["description"].(string)
-		sch := l.schemaFrom(pm["schema"], copyRefVisited(visited))
+		var sch *ir.Schema
+		if pm["schema"] != nil {
+			sch = l.schemaFrom(pm["schema"], copyRefVisited(visited))
+		} else if pm["type"] != nil {
+			// Swagger 2.0 inline parameter type/format/items
+			sch = l.schemaFrom(pm, copyRefVisited(visited))
+		}
 		byKey[key] = ir.Parameter{Name: name, In: in, Required: req, Schema: sch, Description: desc}
 	}
 	out := make([]ir.Parameter, 0, len(order))
 	for _, k := range order {
 		out = append(out, byKey[k])
 	}
-	return out
+	if swaggerBody != nil {
+		return out, swaggerBody, "application/json"
+	}
+	if len(formProps) > 0 {
+		return out, &ir.Schema{Type: "object", Properties: formProps}, "multipart/form-data"
+	}
+	return out, nil, ""
 }
 
 func (l *Loader) derefMap(pm map[string]any, visited map[string]bool) map[string]any {
@@ -180,41 +249,46 @@ func (l *Loader) derefMap(pm map[string]any, visited map[string]bool) map[string
 	return pm
 }
 
-func (l *Loader) resolveRequestBody(rb any, visited map[string]bool) *ir.Schema {
+func (l *Loader) resolveRequestBody(rb any, visited map[string]bool) (*ir.Schema, string) {
 	m, ok := rb.(map[string]any)
 	if !ok {
-		return nil
+		return nil, ""
 	}
 	m = l.derefMap(m, visited)
 	if m == nil {
-		return nil
+		return nil, ""
 	}
 	content, _ := m["content"].(map[string]any)
 	if content == nil {
-		return nil
+		return nil, ""
 	}
-	return l.pickJSONSchema(content, visited)
+	return l.pickMediaSchema(content, visited)
 }
 
-func (l *Loader) pickJSONSchema(content map[string]any, visited map[string]bool) *ir.Schema {
+func (l *Loader) pickMediaSchema(content map[string]any, visited map[string]bool) (*ir.Schema, string) {
 	if s := content["application/json"]; s != nil {
 		if sm, ok := s.(map[string]any); ok {
-			return l.schemaFrom(sm["schema"], visited)
+			return l.schemaFrom(sm["schema"], visited), "application/json"
 		}
 	}
 	for _, mt := range sortedMapKeys(content) {
 		if strings.Contains(mt, "json") {
 			if sm, ok := content[mt].(map[string]any); ok {
-				return l.schemaFrom(sm["schema"], visited)
+				return l.schemaFrom(sm["schema"], visited), mt
 			}
 		}
 	}
 	for _, mt := range sortedMapKeys(content) {
 		if sm, ok := content[mt].(map[string]any); ok {
-			return l.schemaFrom(sm["schema"], visited)
+			return l.schemaFrom(sm["schema"], visited), mt
 		}
 	}
-	return nil
+	return nil, ""
+}
+
+func (l *Loader) pickJSONSchema(content map[string]any, visited map[string]bool) *ir.Schema {
+	s, _ := l.pickMediaSchema(content, visited)
+	return s
 }
 
 func (l *Loader) resolveResponses(responses any, visited map[string]bool) map[string]*ir.Schema {
@@ -260,6 +334,10 @@ func (l *Loader) responseSchema(r any, visited map[string]bool) *ir.Schema {
 	if content != nil {
 		return l.pickJSONSchema(content, visited)
 	}
+	// Swagger 2.0 response.schema
+	if swSchema, ok := m["schema"]; ok {
+		return l.schemaFrom(swSchema, visited)
+	}
 	return nil
 }
 
@@ -278,16 +356,54 @@ func (l *Loader) schemaFrom(v any, visited map[string]bool) *ir.Schema {
 		visited[ref] = true
 		defer delete(visited, ref)
 		resolved := l.resolveRefValue(ref, visited)
-		return l.schemaFrom(resolved, visited)
+		sch := l.schemaFrom(resolved, visited)
+		// OpenAPI 3.1 allows sibling description alongside $ref
+		if sch != nil {
+			if d, ok := m["description"].(string); ok && d != "" && sch.Description == "" {
+				cp := *sch
+				cp.Description = d
+				return &cp
+			}
+		}
+		return sch
 	}
 	if allOf, ok := m["allOf"].([]any); ok {
 		return l.mergeAllOf(m, allOf, visited)
 	}
+	// OpenAPI 3.1 nullable union: anyOf / oneOf containing {type: "null"} + 1 concrete schema
+	for _, unionKey := range []string{"anyOf", "oneOf"} {
+		if parts, ok := m[unionKey].([]any); ok && len(parts) > 0 {
+			if sch := l.unwrapNullableUnion(m, parts, visited); sch != nil {
+				return sch
+			}
+		}
+	}
 	s := &ir.Schema{Properties: map[string]*ir.Schema{}}
-	if t, ok := m["type"].(string); ok {
-		s.Type = t
-	} else if m["properties"] != nil {
-		s.Type = "object"
+	switch t := m["type"].(type) {
+	case string:
+		if t == "file" {
+			s.Type = "string"
+			s.Format = "binary"
+		} else {
+			s.Type = t
+		}
+	case []any:
+		// OpenAPI 3.1 JSON Schema type array, e.g. ["string", "null"]
+		for _, elem := range t {
+			ts, ok := elem.(string)
+			if !ok {
+				continue
+			}
+			if ts == "null" {
+				s.Nullable = true
+			} else if s.Type == "" {
+				s.Type = ts
+			}
+		}
+	default:
+		if m["properties"] != nil {
+			s.Type = "object"
+		}
 	}
 	if f, ok := m["format"].(string); ok {
 		s.Format = f
@@ -335,6 +451,34 @@ func (l *Loader) schemaFrom(v any, visited map[string]bool) *ir.Schema {
 		}
 	}
 	return s
+}
+
+func (l *Loader) unwrapNullableUnion(parent map[string]any, parts []any, visited map[string]bool) *ir.Schema {
+	var nonNull []any
+	hasNull := false
+	for _, p := range parts {
+		if pm, ok := p.(map[string]any); ok {
+			if t, _ := pm["type"].(string); t == "null" {
+				hasNull = true
+				continue
+			}
+		}
+		nonNull = append(nonNull, p)
+	}
+	if len(nonNull) == 1 {
+		sch := l.schemaFrom(nonNull[0], copyRefVisited(visited))
+		if sch != nil {
+			cp := *sch
+			if hasNull {
+				cp.Nullable = true
+			}
+			if d, ok := parent["description"].(string); ok && d != "" && cp.Description == "" {
+				cp.Description = d
+			}
+			return &cp
+		}
+	}
+	return nil
 }
 
 func (l *Loader) mergeAllOf(parent map[string]any, parts []any, visited map[string]bool) *ir.Schema {

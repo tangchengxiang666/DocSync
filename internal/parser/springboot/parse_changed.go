@@ -61,7 +61,7 @@ func (p *Parser) ParseChanged(srcDir string, changedFiles []string) (*ir.Contrac
 		if ti == nil {
 			continue
 		}
-		if _, ok := detectControllerMode(ti.Decl); ok {
+		if _, ok := detectControllerMode(ti.Decl, resolver); ok {
 			controllerFiles[ti.File] = true
 		}
 	}
