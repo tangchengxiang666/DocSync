@@ -368,8 +368,13 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 		return err
 	}
 
+	uiLang, err := i18n.Resolve(co.uiLang)
+	if err != nil {
+		return err
+	}
+
 	if len(endpoints) > 0 && sum.Count == 0 {
-		fmt.Fprintf(errOut, "Warning: --endpoints filter (%s) matched 0 drifted endpoints (check path/method spelling or endpoint may have no drift).\n", strings.Join(endpoints, ", "))
+		return fmt.Errorf("%s", i18n.T(uiLang, "patch.no_matching_endpoints", strings.Join(endpoints, ", ")))
 	}
 
 	if syncApifox {

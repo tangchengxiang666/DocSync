@@ -218,7 +218,10 @@ func resolveInputFiles(srcDir string, files []string) ([]string, error) {
 		if f == "" {
 			continue
 		}
-		if info, err := os.Stat(f); err == nil && !info.IsDir() {
+		if info, err := os.Stat(f); err == nil {
+			if info.IsDir() {
+				return nil, fmt.Errorf("--file %q is a directory, expected a source file", f)
+			}
 			if abs, err := filepath.Abs(f); err == nil {
 				out = append(out, abs)
 			} else {
@@ -228,7 +231,10 @@ func resolveInputFiles(srcDir string, files []string) ([]string, error) {
 		}
 		if srcDir != "" && !filepath.IsAbs(f) {
 			joined := filepath.Join(srcDir, f)
-			if info, err := os.Stat(joined); err == nil && !info.IsDir() {
+			if info, err := os.Stat(joined); err == nil {
+				if info.IsDir() {
+					return nil, fmt.Errorf("--file %q is a directory, expected a source file", f)
+				}
 				if abs, err := filepath.Abs(joined); err == nil {
 					out = append(out, abs)
 				} else {

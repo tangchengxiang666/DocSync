@@ -123,3 +123,19 @@ func TestLoadBytes_OpenAPI31(t *testing.T) {
 		t.Fatalf("expected sibling description on $ref for owner, got %+v", props["owner"])
 	}
 }
+
+func TestLoadBytes_RejectsNonOpenAPIDocument(t *testing.T) {
+	if _, err := LoadBytes([]byte("hello: world\n"), false); err == nil {
+		t.Fatal("expected error for non-OpenAPI YAML")
+	}
+	if _, err := LoadBytes([]byte(`{"hello":"world"}`), true); err == nil {
+		t.Fatal("expected error for non-OpenAPI JSON")
+	}
+	c, err := LoadBytes([]byte("openapi: 3.0.3\ninfo:\n  title: Empty\n  version: 1.0.0\npaths: {}\n"), false)
+	if err != nil {
+		t.Fatalf("expected valid OpenAPI with empty paths to succeed, got %v", err)
+	}
+	if len(c.Endpoints) != 0 {
+		t.Fatalf("expected 0 endpoints, got %d", len(c.Endpoints))
+	}
+}

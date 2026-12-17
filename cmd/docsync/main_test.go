@@ -214,6 +214,27 @@ func TestPatchSpecWithApifoxInConfigNoMutex(t *testing.T) {
 	}
 }
 
+func TestPatchUnmatchedEndpointsFailsWithoutWritingOutput(t *testing.T) {
+	src, spec := demoPaths(t)
+	outPath := filepath.Join(t.TempDir(), "should_not_exist.json")
+	var outBuf, errBuf bytes.Buffer
+	err := runPatch(
+		sourceFlags{src: src, spec: spec},
+		checkOpts{lang: "spring-boot", uiLang: "zh"},
+		outPath, "json", []string{"POST /social/report/pagexxx"},
+		false, 0, "", "", false, &outBuf, &errBuf,
+	)
+	if err == nil {
+		t.Fatal("expected error when --endpoints matches 0 drifted endpoints")
+	}
+	if !strings.Contains(err.Error(), "未匹配到任何漂移端点") {
+		t.Fatalf("expected localized zh error, got %q", err.Error())
+	}
+	if _, statErr := os.Stat(outPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected output file not to be created on unmatched --endpoints")
+	}
+}
+
 func yamlQuote(p string) string {
 	return "\"" + strings.ReplaceAll(filepath.ToSlash(p), "\\", "/") + "\""
 }
