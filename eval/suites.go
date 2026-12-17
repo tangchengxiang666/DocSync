@@ -810,6 +810,322 @@ export class OrdersController {
 	}
 }
 
+func djangoDRFSuite() evalCase {
+	return evalCase{
+		name: "Django REST Framework",
+		lang: "django",
+		files: map[string]string{
+			"urls.py": `from django.urls import path
+from rest_framework.routers import DefaultRouter
+from . import views
+router = DefaultRouter()
+router.register(r'drf/orders', views.OrderViewSet, basename='order')
+urlpatterns = [
+    path('drf/health/', views.health),
+    path('drf/profile/', views.ProfileView.as_view()),
+] + router.urls`,
+			"views.py": `from rest_framework.decorators import api_view
+from rest_framework.views import APIView
+from rest_framework.viewsets import ModelViewSet
+from .serializers import OrderSerializer
+
+@api_view(['GET'])
+def health(request):
+    pass
+
+class ProfileView(APIView):
+    def get(self, request):
+        pass
+    def put(self, request):
+        pass
+
+class OrderViewSet(ModelViewSet):
+    serializer_class = OrderSerializer
+
+@api_view(['POST'])
+def metrics(request):
+    pass`,
+			"serializers.py": `from rest_framework import serializers
+class OrderSerializer(serializers.Serializer):
+    sku = serializers.CharField(required=True)
+    qty = serializers.IntegerField(allow_null=True)
+`,
+		},
+		spec: `{
+  "openapi": "3.0.3",
+  "info": {"title": "DRF Eval", "version": "1.0"},
+  "paths": {
+    "/drf/health": {"get": {"responses": {"200": {"description": "OK"}}}},
+    "/drf/profile": {
+      "get": {"responses": {"200": {"description": "OK"}}},
+      "put": {"responses": {"200": {"description": "OK"}}}
+    },
+    "/drf/orders": {
+      "get": {"responses": {"200": {"description": "OK"}}},
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["sku"],
+                "properties": {
+                  "sku": {"type": "string"},
+                  "qty": {"type": "string"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {"200": {"description": "OK"}}
+      }
+    },
+    "/drf/orders/{pk}": {
+      "get": {"responses": {"200": {"description": "OK"}}},
+      "put": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["sku"],
+                "properties": {
+                  "sku": {"type": "string"},
+                  "qty": {"type": "integer", "nullable": true}
+                }
+              }
+            }
+          }
+        },
+        "responses": {"200": {"description": "OK"}}
+      },
+      "patch": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["sku"],
+                "properties": {
+                  "sku": {"type": "string"},
+                  "qty": {"type": "integer", "nullable": true}
+                }
+              }
+            }
+          }
+        },
+        "responses": {"200": {"description": "OK"}}
+      },
+      "delete": {"responses": {"200": {"description": "OK"}}}
+    }
+  }
+}`,
+		expectedRoutes: []string{
+			"GET /drf/health",
+			"GET /drf/profile",
+			"PUT /drf/profile",
+			"GET /drf/orders",
+			"POST /drf/orders",
+			"GET /drf/orders/{pk}",
+			"PUT /drf/orders/{pk}",
+			"PATCH /drf/orders/{pk}",
+			"DELETE /drf/orders/{pk}",
+		},
+		expectedDrifts: []string{
+			"POST /drf/orders:type_changed:requestBody.qty",
+		},
+	}
+}
+
+func aspNetCoreSuite() evalCase {
+	return evalCase{
+		name: "ASP.NET Core",
+		lang: "aspnet",
+		files: map[string]string{
+			"OrdersController.cs": `using Microsoft.AspNetCore.Mvc;
+[ApiController]
+[Route("api/[controller]")]
+public class OrdersController : ControllerBase
+{
+    [HttpGet]
+    public ActionResult<List<OrderDto>> List([FromQuery] string? status) { return null; }
+    [HttpGet("{id:int}")]
+    public ActionResult<OrderDto> Get(int id) { return null; }
+    [HttpPost]
+    public ActionResult<OrderDto> Create([FromBody] CreateOrderDto req) { return null; }
+    [HttpPut("{id:int}")]
+    public ActionResult<OrderDto> Update(int id, [FromBody] CreateOrderDto req) { return null; }
+    [HttpDelete("{id:int}")]
+    public ActionResult Delete(int id) { return null; }
+    [HttpPatch("{id:int}/ship")]
+    public ActionResult<OrderDto> Ship(int id) { return null; }
+    [HttpPost("{id:int}/refund")]
+    public ActionResult<OrderDto> Refund(int id) { return null; }
+}`,
+			"Dtos.cs": `using System.ComponentModel.DataAnnotations;
+public class OrderDto { public int Id { get; set; } public string Sku { get; set; } public int Qty { get; set; } }
+public class CreateOrderDto {
+    [Required] public string Sku { get; set; }
+    public int? Qty { get; set; }
+}`,
+		},
+		spec: `{
+  "openapi": "3.0.3",
+  "info": {"title": "ASP.NET Eval", "version": "1.0"},
+  "paths": {
+    "/api/Orders": {
+      "get": {
+        "parameters": [{"name": "status", "in": "query", "required": false, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "Id": {"type": "integer"},
+                      "Sku": {"type": "string"},
+                      "Qty": {"type": "integer"}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "Sku": {"type": "string"},
+                  "Qty": {"type": "string"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "Id": {"type": "integer"},
+                    "Sku": {"type": "string"},
+                    "Qty": {"type": "integer"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/Orders/{id}": {
+      "get": {
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "Id": {"type": "integer"},
+                    "Sku": {"type": "string"},
+                    "Qty": {"type": "integer"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {"Sku": {"type": "string"}, "Qty": {"type": "integer"}}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "Id": {"type": "integer"},
+                    "Sku": {"type": "string"},
+                    "Qty": {"type": "integer"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+        "responses": {"200": {"description": "OK"}}
+      }
+    },
+    "/api/Orders/{id}/ship": {
+      "patch": {
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "Id": {"type": "integer"},
+                    "Sku": {"type": "string"},
+                    "Qty": {"type": "integer"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}`,
+		expectedRoutes: []string{
+			"GET /api/Orders",
+			"GET /api/Orders/{id}",
+			"POST /api/Orders",
+			"PUT /api/Orders/{id}",
+			"DELETE /api/Orders/{id}",
+			"PATCH /api/Orders/{id}/ship",
+			"POST /api/Orders/{id}/refund",
+		},
+		expectedDrifts: []string{
+			"POST /api/Orders:type_changed:requestBody.Qty",
+			"POST /api/Orders/{id}/refund:missing_in_doc:endpoint",
+		},
+	}
+}
+
 func expressSwagger2Suite() evalCase {
 	return evalCase{
 		name: "Express (TS · Swagger 2.0)",

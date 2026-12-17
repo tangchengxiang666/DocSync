@@ -13,13 +13,14 @@ import (
 
 // Options configures patch generation.
 type Options struct {
-	Format            string
-	Endpoints         []string
-	Title             string
-	Version           string
-	ExistingDoc       *ir.Contract
-	FieldDescriptions map[string]string
-	TargetFolderPath  string
+	Format                string
+	Endpoints             []string
+	Title                 string
+	Version               string
+	ExistingDoc           *ir.Contract
+	FieldDescriptions     map[string]string
+	TargetFolderPath      string
+	MarkZombiesDeprecated bool
 }
 
 // PatchSummary describes generated patch metadata.
@@ -27,6 +28,7 @@ type PatchSummary struct {
 	Endpoints           []string
 	Count               int
 	MissingDescriptions []string
+	DeprecatedZombies   int
 }
 
 // Generate builds a minimal OpenAPI 3.0.3 patch for drifted endpoints.
@@ -51,11 +53,30 @@ func Generate(code *ir.Contract, report *diff.Report, opts Options) ([]byte, *Pa
 
 	seen := map[string]bool{}
 	var selected []ir.Endpoint
+	var zombieSelected []ir.Endpoint
 	for _, ed := range report.Endpoints {
-		if ed.Severity == diff.SeverityZombie || len(ed.Items) == 0 {
+		key := endpointKey(ed.Method, ed.Path)
+		if ed.Severity == diff.SeverityZombie {
+			if !opts.MarkZombiesDeprecated {
+				continue
+			}
+			if filter != nil && !filter[key] {
+				continue
+			}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			ep := ir.Endpoint{Method: ed.Method, Path: ed.Path, Responses: map[string]*ir.Schema{"200": nil}}
+			if existing := findExistingEndpoint(opts.ExistingDoc, ep); existing != nil {
+				ep = cloneEndpoint(*existing)
+			}
+			zombieSelected = append(zombieSelected, ep)
 			continue
 		}
-		key := endpointKey(ed.Method, ed.Path)
+		if len(ed.Items) == 0 {
+			continue
+		}
 		if filter != nil && !filter[key] {
 			continue
 		}
@@ -95,50 +116,14 @@ func Generate(code *ir.Contract, report *diff.Report, opts Options) ([]byte, *Pa
 		collectMissingDescriptions(ep, missingDescs)
 		key := endpointKey(ep.Method, ep.Path)
 		keys = append(keys, key)
-		pathItem, ok := paths[ep.Path].(map[string]any)
-		if !ok {
-			pathItem = map[string]any{}
-			paths[ep.Path] = pathItem
-		}
-		op := map[string]any{}
-		if ep.Summary != "" {
-			op["summary"] = ep.Summary
-		}
-		if fp := strings.Trim(strings.TrimSpace(opts.TargetFolderPath), "/"); fp != "" {
-			op["x-apifox-folder"] = fp
-		}
-		if len(ep.Parameters) > 0 {
-			op["parameters"] = paramsToOAS(ep.Parameters, componentsSchemas)
-		}
-		if ep.RequestBody != nil {
-			ct := ep.RequestContentType
-			if ct == "" {
-				ct = "application/json"
-			}
-			op["requestBody"] = map[string]any{
-				"required": true,
-				"content": map[string]any{
-					ct: map[string]any{"schema": schemaToOAS(ep.RequestBody, nil, componentsSchemas)},
-				},
-			}
-		}
-		resp := map[string]any{}
-		for code, sch := range ep.Responses {
-			if sch == nil {
-				continue
-			}
-			resp[code] = map[string]any{
-				"description": "OK",
-				"content": map[string]any{
-					"application/json": map[string]any{"schema": schemaToOAS(sch, nil, componentsSchemas)},
-				},
-			}
-		}
-		if len(resp) == 0 {
-			resp["200"] = map[string]any{"description": "OK"}
-		}
-		op["responses"] = resp
-		pathItem[strings.ToLower(ep.Method)] = op
+		writeEndpointOperation(paths, ep, componentsSchemas, opts, false)
+	}
+	deprecatedCount := 0
+	for _, ep := range zombieSelected {
+		key := endpointKey(ep.Method, ep.Path)
+		keys = append(keys, key)
+		writeEndpointOperation(paths, ep, componentsSchemas, opts, true)
+		deprecatedCount++
 	}
 
 	doc := map[string]any{
@@ -172,8 +157,59 @@ func Generate(code *ir.Contract, report *diff.Report, opts Options) ([]byte, *Pa
 		Endpoints:           keys,
 		Count:               len(keys),
 		MissingDescriptions: sortedMapKeys(missingDescs),
+		DeprecatedZombies:   deprecatedCount,
 	}
 	return out, sum, nil
+}
+
+func writeEndpointOperation(paths map[string]any, ep ir.Endpoint, componentsSchemas map[string]map[string]any, opts Options, deprecated bool) {
+	pathItem, ok := paths[ep.Path].(map[string]any)
+	if !ok {
+		pathItem = map[string]any{}
+		paths[ep.Path] = pathItem
+	}
+	op := map[string]any{}
+	if deprecated {
+		op["deprecated"] = true
+	}
+	if ep.Summary != "" {
+		op["summary"] = ep.Summary
+	}
+	if fp := strings.Trim(strings.TrimSpace(opts.TargetFolderPath), "/"); fp != "" {
+		op["x-apifox-folder"] = fp
+	}
+	if len(ep.Parameters) > 0 {
+		op["parameters"] = paramsToOAS(ep.Parameters, componentsSchemas)
+	}
+	if ep.RequestBody != nil {
+		ct := ep.RequestContentType
+		if ct == "" {
+			ct = "application/json"
+		}
+		op["requestBody"] = map[string]any{
+			"required": true,
+			"content": map[string]any{
+				ct: map[string]any{"schema": schemaToOAS(ep.RequestBody, nil, componentsSchemas)},
+			},
+		}
+	}
+	resp := map[string]any{}
+	for code, sch := range ep.Responses {
+		if sch == nil {
+			continue
+		}
+		resp[code] = map[string]any{
+			"description": "OK",
+			"content": map[string]any{
+				"application/json": map[string]any{"schema": schemaToOAS(sch, nil, componentsSchemas)},
+			},
+		}
+	}
+	if len(resp) == 0 {
+		resp["200"] = map[string]any{"description": "OK"}
+	}
+	op["responses"] = resp
+	pathItem[strings.ToLower(ep.Method)] = op
 }
 
 func endpointKey(method, path string) string {

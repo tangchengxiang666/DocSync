@@ -1,0 +1,108 @@
+package aspnet
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tangchengxiang666/DocSync/internal/ir"
+)
+
+func TestParseAspNetRoutes(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, dir, "OrdersController.cs", `
+using Microsoft.AspNetCore.Mvc;
+[ApiController]
+[Route("api/[controller]")]
+public class OrdersController : ControllerBase
+{
+    [HttpGet]
+    public ActionResult<List<OrderDto>> List([FromQuery] string? status) { return null; }
+
+    [HttpGet("{id:int}")]
+    public ActionResult<OrderDto> Get(int id) { return null; }
+
+    [HttpPost]
+    public ActionResult<OrderDto> Create([FromBody] CreateOrderDto req) { return null; }
+}
+`)
+	mustWrite(t, dir, "Dtos.cs", `
+using System.ComponentModel.DataAnnotations;
+public class OrderDto { public int Id { get; set; } public string Name { get; set; } }
+public class CreateOrderDto {
+    [Required] public string Sku { get; set; }
+    public int? Qty { get; set; }
+}
+`)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"GET /api/Orders", "GET /api/Orders/{id}", "POST /api/Orders"}
+	got := map[string]bool{}
+	for _, ep := range c.Endpoints {
+		got[epKey(ep)] = true
+	}
+	for _, w := range want {
+		if !got[w] {
+			t.Fatalf("missing %s got %v", w, got)
+		}
+	}
+	var list *ir.Schema
+	for _, ep := range c.Endpoints {
+		if epKey(ep) == "GET /api/Orders" {
+			list = ep.Responses["200"]
+			break
+		}
+	}
+	if list == nil || list.Type != "array" {
+		t.Fatalf("List response should be array, got %+v", list)
+	}
+}
+
+func TestParseChangedFiltersByDirtyFile(t *testing.T) {
+	dir := t.TempDir()
+	ctrl := filepath.Join(dir, "OrdersController.cs")
+	other := filepath.Join(dir, "OtherController.cs")
+	mustWrite(t, dir, "OrdersController.cs", `
+[ApiController]
+[Route("api/[controller]")]
+public class OrdersController : ControllerBase {
+    [HttpGet]
+    public ActionResult<List<OrderDto>> List() => null;
+}
+`)
+	mustWrite(t, dir, "OtherController.cs", `
+[ApiController]
+[Route("api/[controller]")]
+public class OtherController : ControllerBase {
+    [HttpGet("ping")]
+    public string Ping() => "ok";
+}
+`)
+	c, err := New().ParseChanged(dir, []string{ctrl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ep := range c.Endpoints {
+		if strings.Contains(ep.Path, "ping") || strings.Contains(strings.ToLower(ep.Path), "other") {
+			t.Fatalf("unexpected endpoint from other file: %+v", ep)
+		}
+	}
+	if len(c.Endpoints) == 0 {
+		t.Fatal("expected Orders endpoint")
+	}
+	_ = other
+}
+
+func mustWrite(t *testing.T, dir, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func epKey(ep ir.Endpoint) string {
+	return strings.ToUpper(ep.Method) + " " + ir.NormalizeHTTPPath(ep.Path)
+}
