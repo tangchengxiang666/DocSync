@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tangchengxiang666/DocSync/internal/parser/aspnet"
+	"github.com/tangchengxiang666/DocSync/internal/parser/django"
 	"github.com/tangchengxiang666/DocSync/internal/parser/express"
 	"github.com/tangchengxiang666/DocSync/internal/parser/fastapi"
 	"github.com/tangchengxiang666/DocSync/internal/parser/flask"
@@ -39,12 +41,16 @@ func Resolve(lang, srcDir string) (CodeParser, string, error) {
 		return fastapi.New(), "fastapi", nil
 	case "flask":
 		return flask.New(), "flask", nil
+	case "django", "drf":
+		return django.New(), "django", nil
+	case "aspnet", "csharp", "cs", "asp.net":
+		return aspnet.New(), "aspnet", nil
 	case "nestjs", "nest", "ts", "typescript":
 		return nestjs.New(), "nestjs", nil
 	case "express", "js", "javascript":
 		return express.New(), "express", nil
 	default:
-		return nil, "", fmt.Errorf("unknown parser %q (supported: auto, spring-boot, gin, fastapi, flask, nestjs, express)", lang)
+		return nil, "", fmt.Errorf("unknown parser %q (supported: auto, spring-boot, gin, fastapi, flask, django, aspnet, nestjs, express)", lang)
 	}
 }
 
@@ -57,11 +63,14 @@ type detectScore struct {
 	gin     int
 	fast    int
 	flask   int
+	django  int
+	aspnet  int
 	nest    int
 	express int
 	java    int
 	goCnt   int
 	py      int
+	cs      int
 	ts      int
 	js      int
 }
@@ -113,6 +122,15 @@ func Detect(srcDir string) (string, error) {
 			if fileContains(path, "from flask") || fileContains(path, "import flask") || fileContains(path, "Flask(") {
 				s.flask++
 			}
+			if fileContains(path, "rest_framework") || fileContains(path, "APIView") || fileContains(path, "DefaultRouter") {
+				s.django++
+			}
+		case ".cs":
+			s.cs++
+			hasSrc = true
+			if fileContains(path, "[ApiController]") || fileContains(path, "Microsoft.AspNetCore.Mvc") || fileContains(path, "[HttpGet") {
+				s.aspnet++
+			}
 		case ".ts":
 			if strings.HasSuffix(path, ".d.ts") || strings.HasSuffix(path, ".spec.ts") || strings.HasSuffix(path, ".test.ts") {
 				return nil
@@ -140,13 +158,13 @@ func Detect(srcDir string) (string, error) {
 	if !hasSrc {
 		return "", fmt.Errorf("no supported source files under %s", srcDir)
 	}
-	if winner, ok := pickFramework(s.spring, s.gin, s.fast, s.flask, s.nest, s.express); ok {
+	if winner, ok := pickFramework(s.spring, s.gin, s.fast, s.flask, s.django, s.aspnet, s.nest, s.express); ok {
 		return winner, nil
 	}
-	return pickByCounts(s.java, s.goCnt, s.py, s.ts, s.js)
+	return pickByCounts(s.java, s.goCnt, s.py, s.cs, s.ts, s.js)
 }
 
-func pickFramework(spring, ginScore, fast, flaskScore, nest, expressScore int) (string, bool) {
+func pickFramework(spring, ginScore, fast, flaskScore, djangoScore, aspnetScore, nest, expressScore int) (string, bool) {
 	type cand struct {
 		name  string
 		score int
@@ -157,8 +175,10 @@ func pickFramework(spring, ginScore, fast, flaskScore, nest, expressScore int) (
 		{"gin", ginScore, 1},
 		{"fastapi", fast, 2},
 		{"flask", flaskScore, 3},
-		{"nestjs", nest, 4},
-		{"express", expressScore, 5},
+		{"django", djangoScore, 4},
+		{"aspnet", aspnetScore, 5},
+		{"nestjs", nest, 6},
+		{"express", expressScore, 7},
 	}
 	best := -1
 	var name string
@@ -176,7 +196,7 @@ func pickFramework(spring, ginScore, fast, flaskScore, nest, expressScore int) (
 	return name, true
 }
 
-func pickByCounts(java, goCnt, py, ts, js int) (string, error) {
+func pickByCounts(java, goCnt, py, cs, ts, js int) (string, error) {
 	type cand struct {
 		name  string
 		count int
@@ -186,8 +206,9 @@ func pickByCounts(java, goCnt, py, ts, js int) (string, error) {
 		{"spring-boot", java, 0},
 		{"gin", goCnt, 1},
 		{"fastapi", py, 2},
-		{"nestjs", ts, 3},
-		{"express", js, 4},
+		{"aspnet", cs, 3},
+		{"nestjs", ts, 4},
+		{"express", js, 5},
 	}
 	best := -1
 	var name string

@@ -58,7 +58,7 @@ func newInit() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&opts.src, "src", "", "source directory (auto-detected if omitted)")
-	cmd.Flags().StringVar(&opts.lang, "lang", "", "parser: auto, spring-boot, gin, fastapi, flask, nestjs, express (auto-detected if omitted)")
+	cmd.Flags().StringVar(&opts.lang, "lang", "", "parser: auto, spring-boot, gin, fastapi, flask, django, aspnet, nestjs, express (auto-detected if omitted)")
 	cmd.Flags().StringVar(&opts.spec, "spec", "", "local OpenAPI 3.0 file path")
 	cmd.Flags().StringVar(&opts.specURL, "spec-url", "", "remote OpenAPI HTTP(S) URL")
 	cmd.Flags().StringVar(&opts.apifoxProject, "apifox-project", "", "Apifox project ID")
@@ -186,12 +186,16 @@ func normalizeInitLang(lang string) (string, error) {
 		return "fastapi", nil
 	case "flask":
 		return "flask", nil
+	case "django", "drf":
+		return "django", nil
+	case "aspnet", "csharp", "cs", "asp.net":
+		return "aspnet", nil
 	case "nestjs", "nest", "ts", "typescript":
 		return "nestjs", nil
 	case "express", "js", "javascript":
 		return "express", nil
 	default:
-		return "", fmt.Errorf("unknown parser %q (supported: auto, spring-boot, gin, fastapi, flask, nestjs, express)", lang)
+		return "", fmt.Errorf("unknown parser %q (supported: auto, spring-boot, gin, fastapi, flask, django, aspnet, nestjs, express)", lang)
 	}
 }
 

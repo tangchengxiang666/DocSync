@@ -82,6 +82,8 @@ func TestAccuracyBenchmark(t *testing.T) {
 		flaskSuite(),
 		nestJSSuite(),
 		expressSwagger2Suite(),
+		djangoDRFSuite(),
+		aspNetCoreSuite(),
 	}
 
 	var totalRoute, totalDrift metrics

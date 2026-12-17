@@ -43,6 +43,24 @@ func sampleReport() *diff.Report {
 	}}
 }
 
+func TestGenerateMarkZombiesDeprecated(t *testing.T) {
+	b, sum, err := Generate(sampleCode(), sampleReport(), Options{MarkZombiesDeprecated: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.DeprecatedZombies != 1 {
+		t.Fatalf("deprecated=%d endpoints=%v", sum.DeprecatedZombies, sum.Endpoints)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	legacy, _ := doc["paths"].(map[string]any)["/social/report/legacy"].(map[string]any)["delete"].(map[string]any)
+	if legacy == nil || legacy["deprecated"] != true {
+		t.Fatalf("missing deprecated zombie op: %v", legacy)
+	}
+}
+
 func TestGenerateExcludesUnchangedAndZombie(t *testing.T) {
 	b, sum, err := Generate(sampleCode(), sampleReport(), Options{})
 	if err != nil {

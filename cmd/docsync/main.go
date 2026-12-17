@@ -49,7 +49,7 @@ func newRoot() *cobra.Command {
 		Version: resolvedVersion(),
 	}
 	root.PersistentFlags().String("ui-lang", "", "output language: auto, zh, en (default: detect system language)")
-	root.AddCommand(newCheck(), newPatch(), newMCP(), newInit(), newUI())
+	root.AddCommand(newCheck(), newPatch(), newChangelog(), newMCP(), newInit(), newUI())
 	return root
 }
 
@@ -213,7 +213,7 @@ func newCheck() *cobra.Command {
 	cmd.Flags().StringVar(&format, "format", "text", "output format: text, markdown, json")
 	cmd.Flags().StringVar(&failOn, "fail-on", "breaking", "fail threshold: breaking, warning, none")
 	cmd.Flags().BoolVar(&noColor, "no-color", false, "disable ANSI colors")
-	cmd.Flags().StringVar(&lang, "lang", "", "parser language (auto, spring-boot, gin, fastapi, flask, nestjs, express)")
+	cmd.Flags().StringVar(&lang, "lang", "", "parser language (auto, spring-boot, gin, fastapi, flask, django, aspnet, nestjs, express)")
 	cmd.Flags().StringVar(&configPath, "config", "", "path to .docsyncrc.yaml (default: discover upward)")
 	return cmd
 }
@@ -288,6 +288,8 @@ func newPatch() *cobra.Command {
 	var targetFolderPath string
 	var overwriteBehavior string
 	var dryRun bool
+	var applySpec bool
+	var markZombiesDeprecated bool
 	var lang, configPath string
 	cmd := &cobra.Command{
 		Use:          "patch",
@@ -311,11 +313,13 @@ func newPatch() *cobra.Command {
 				}
 				endpoints = append(endpoints, fileEps...)
 			}
-			return runPatch(sf, co, output, format, endpoints, syncApifox, targetFolder, targetFolderPath, overwriteBehavior, dryRun, os.Stdout, os.Stderr)
+			return runPatch(sf, co, output, format, endpoints, syncApifox, targetFolder, targetFolderPath, overwriteBehavior, dryRun, applySpec, markZombiesDeprecated, os.Stdout, os.Stderr)
 		},
 	}
 	sf.bind(cmd)
-	cmd.Flags().StringVar(&lang, "lang", "", "parser language (auto, spring-boot, gin, fastapi, flask, nestjs, express)")
+	cmd.Flags().BoolVar(&applySpec, "apply", false, "merge patch into local --spec file in place")
+	cmd.Flags().BoolVar(&markZombiesDeprecated, "mark-zombies-deprecated", false, "mark doc-only (zombie) endpoints as deprecated in the patch")
+	cmd.Flags().StringVar(&lang, "lang", "", "parser language (auto, spring-boot, gin, fastapi, flask, django, aspnet, nestjs, express)")
 	cmd.Flags().StringVar(&configPath, "config", "", "path to .docsyncrc.yaml (default: discover upward)")
 	cmd.Flags().StringVar(&output, "output", "", "write patch to file (default stdout)")
 	cmd.Flags().StringVar(&format, "format", "json", "patch format: json or yaml")
@@ -345,7 +349,10 @@ func readLinesFile(path string) ([]string, error) {
 	return out, nil
 }
 
-func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []string, syncApifox bool, targetFolder int, targetFolderPath, overwriteBehavior string, dryRun bool, out, errOut io.Writer) (err error) {
+func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []string, syncApifox bool, targetFolder int, targetFolderPath, overwriteBehavior string, dryRun, applySpec, markZombiesDeprecated bool, out, errOut io.Writer) (err error) {
+	if applySpec && sf.spec == "" {
+		return fmt.Errorf("--apply requires a local --spec file")
+	}
 	docFlags, err := sf.docSourceForCompare(syncApifox)
 	if err != nil {
 		return err
@@ -361,7 +368,7 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 	if err != nil {
 		return err
 	}
-	po := patch.Options{Format: format, Endpoints: endpoints, TargetFolderPath: targetFolderPath}
+	po := patch.Options{Format: format, Endpoints: endpoints, TargetFolderPath: targetFolderPath, MarkZombiesDeprecated: markZombiesDeprecated}
 	cmpOpts := diff.CompareOptions{Scoped: scoped, CheckDescriptions: sf.checkDescriptions}
 	b, sum, err := runner.PatchWithOptions(code, doc, cmpOpts, co.rules, po)
 	if err != nil {
@@ -384,7 +391,7 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 			importJSON := b
 			if !strings.EqualFold(format, "json") {
 				importJSON, _, err = runner.PatchWithOptions(code, doc, cmpOpts, co.rules, patch.Options{
-					Format: "json", Endpoints: endpoints, TargetFolderPath: targetFolderPath,
+					Format: "json", Endpoints: endpoints, TargetFolderPath: targetFolderPath, MarkZombiesDeprecated: markZombiesDeprecated,
 				})
 				if err != nil {
 					return err
@@ -419,7 +426,25 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 		w = f
 	}
 	_, err = w.Write(b)
-	return err
+	if err != nil {
+		return err
+	}
+	if applySpec && sum.Count > 0 {
+		patchBytes := b
+		if !strings.EqualFold(format, "json") {
+			patchBytes, _, err = runner.PatchWithOptions(code, doc, cmpOpts, co.rules, patch.Options{
+				Format: "json", Endpoints: endpoints, TargetFolderPath: targetFolderPath, MarkZombiesDeprecated: markZombiesDeprecated,
+			})
+			if err != nil {
+				return err
+			}
+		}
+		if err := patch.ApplyToSpecFile(sf.spec, patchBytes); err != nil {
+			return err
+		}
+		fmt.Fprintf(errOut, "Merged patch into %s (%d endpoints).\n", sf.spec, sum.Count)
+	}
+	return nil
 }
 
 func newMCP() *cobra.Command {
