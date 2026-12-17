@@ -84,9 +84,14 @@ func LoadBytes(data []byte, isJSON bool) (*ir.Contract, error) {
 	}
 	norm := normalizeYAML(doc)
 	doc, _ = norm.(map[string]any)
+	oaVer, _ := doc["openapi"].(string)
+	swVer, _ := doc["swagger"].(string)
+	if strings.TrimSpace(oaVer) == "" && strings.TrimSpace(swVer) == "" {
+		return nil, fmt.Errorf("not a valid OpenAPI/Swagger document: missing \"openapi\" or \"swagger\" version field")
+	}
 	l.raw = doc
 	isSwagger2 := false
-	if sw, ok := doc["swagger"].(string); ok && strings.HasPrefix(strings.TrimSpace(sw), "2.") {
+	if strings.HasPrefix(strings.TrimSpace(swVer), "2.") {
 		isSwagger2 = true
 	}
 	basePath := ""

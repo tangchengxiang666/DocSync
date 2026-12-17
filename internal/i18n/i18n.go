@@ -97,9 +97,10 @@ var messages = map[Lang]map[string]string{
 		"tui.not_tty":              "docsync ui requires an interactive terminal (TTY). Use 'docsync check' in CI or pipes.",
 
 		// Progress bar
-		"progress.parse":           "Scanning source code...",
-		"progress.load":            "Loading OpenAPI / Apifox spec...",
-		"progress.diff":            "Comparing API contracts...",
+		"progress.parse":            "Scanning source code...",
+		"progress.load":             "Loading OpenAPI / Apifox spec...",
+		"progress.diff":             "Comparing API contracts...",
+		"patch.no_matching_endpoints": "--endpoints filter (%s) matched 0 drifted endpoints (check path/method spelling or endpoint may have no drift)",
 	},
 	LangZH: {
 		// Reporter summary
@@ -158,9 +159,10 @@ var messages = map[Lang]map[string]string{
 		"tui.not_tty":              "docsync ui 需要在交互式终端 (TTY) 中运行；CI 或管道请使用 'docsync check'。",
 
 		// Progress bar
-		"progress.parse":           "正在静态扫描源码...",
-		"progress.load":            "正在加载 OpenAPI / Apifox 文档...",
-		"progress.diff":            "正在对比接口契约漂移...",
+		"progress.parse":            "正在静态扫描源码...",
+		"progress.load":             "正在加载 OpenAPI / Apifox 文档...",
+		"progress.diff":             "正在对比接口契约漂移...",
+		"patch.no_matching_endpoints": "--endpoints 筛选条件 (%s) 未匹配到任何漂移端点（请检查请求方法/路径拼写，或该端点当前无漂移）",
 	},
 }
 

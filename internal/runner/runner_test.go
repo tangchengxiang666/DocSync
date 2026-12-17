@@ -3,6 +3,7 @@ package runner
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -57,6 +58,15 @@ public class TaskController {
 		Files: []string{"NonExistent.java"},
 	}); err == nil {
 		t.Fatal("expected error for missing --file")
+	}
+
+	// Existing directory should report "is a directory"
+	if _, _, err := ParseCode(ScanOptions{
+		Src:   dir,
+		Lang:  "spring-boot",
+		Files: []string{sub},
+	}); err == nil || !strings.Contains(err.Error(), "is a directory") {
+		t.Fatalf("expected 'is a directory' error for directory --file, got %v", err)
 	}
 
 	// Existing file matching 0 endpoints should fail
