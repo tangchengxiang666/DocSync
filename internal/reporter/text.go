@@ -18,9 +18,17 @@ func WriteTextLocalized(w io.Writer, report *diff.Report, noColor bool, lang i18
 		report = &diff.Report{}
 	}
 	c := newColors(noColor)
-	header := i18n.T(lang, "report.header",
-		report.CheckedEndpoints, report.DriftedEndpoints,
-		report.BreakingCount, report.WarningCount, report.ZombieCount)
+	var header string
+	if report.Mode == "source" {
+		header = i18n.T(lang, "diff.header",
+			report.BaseRef, report.HeadRef,
+			report.CheckedEndpoints, report.DriftedEndpoints,
+			report.BreakingCount, report.WarningCount)
+	} else {
+		header = i18n.T(lang, "report.header",
+			report.CheckedEndpoints, report.DriftedEndpoints,
+			report.BreakingCount, report.WarningCount, report.ZombieCount)
+	}
 	fmt.Fprintf(w, "%s%s%s\n\n", c.bold, header, c.reset)
 
 	if len(report.Endpoints) == 0 && lang == i18n.LangZH {
@@ -68,16 +76,28 @@ func FormatItemLocalized(it diff.DriftItem, lang i18n.Lang) string {
 		}
 		return fmt.Sprintf("~ %s: %s", it.Path, i18n.T(lang, "report.type_changed", old, newT))
 	case diff.ChangeTypeMissingInDoc, diff.ChangeTypeAdded:
+		if it.Path == "endpoint" && strings.Contains(it.Message, "added in head") {
+			return "+ " + i18n.T(lang, "diff.endpoint_added")
+		}
 		if strings.Contains(it.Message, "endpoint exists in code") || it.Path == "endpoint" {
 			return "+ " + i18n.T(lang, "report.missing_in_doc")
+		}
+		if strings.Contains(it.Message, "(added in head)") {
+			return fmt.Sprintf("+ %s %s", it.Path, i18n.T(lang, "diff.field_added"))
 		}
 		if it.Path != "" {
 			return fmt.Sprintf("+ %s %s", it.Path, i18n.T(lang, "report.missing_field_doc"))
 		}
 		return it.Message
 	case diff.ChangeTypeRemoved, diff.ChangeTypeMissingInCode:
+		if it.Path == "endpoint" && strings.Contains(it.Message, "removed in head") {
+			return "- " + i18n.T(lang, "diff.endpoint_removed")
+		}
 		if it.Path == "endpoint" {
 			return "- " + i18n.T(lang, "report.missing_in_code")
+		}
+		if strings.Contains(it.Message, "(removed in head)") {
+			return fmt.Sprintf("- %s %s", it.Path, i18n.T(lang, "diff.field_removed"))
 		}
 		if strings.Contains(it.Message, "removed from code") {
 			return fmt.Sprintf("- %s %s", it.Path, i18n.T(lang, "report.removed_from_code"))

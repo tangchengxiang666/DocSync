@@ -77,6 +77,17 @@ func compareInternal(code, doc *ir.Contract, opts CompareOptions) *Report {
 			}
 			for _, ep := range de {
 				checked++
+				if opts.SourceToSource {
+					drifts = append(drifts, EndpointDrift{
+						Method: ep.Method, Path: ep.Path,
+						Severity: SeverityBreaking,
+						Items: []DriftItem{{
+							Severity: SeverityBreaking, ChangeType: ChangeTypeRemoved,
+							Path: "endpoint", Message: "endpoint removed in head revision",
+						}},
+					})
+					continue
+				}
 				drifts = append(drifts, EndpointDrift{
 					Method: ep.Method, Path: ep.Path,
 					Severity: SeverityZombie,
@@ -91,12 +102,18 @@ func compareInternal(code, doc *ir.Contract, opts CompareOptions) *Report {
 		if len(de) == 0 && len(ce) > 0 {
 			for _, ep := range ce {
 				checked++
+				ct := ChangeTypeMissingInDoc
+				msg := "endpoint exists in code, missing in OpenAPI spec"
+				if opts.SourceToSource {
+					ct = ChangeTypeAdded
+					msg = "endpoint added in head revision"
+				}
 				drifts = append(drifts, EndpointDrift{
 					Method: ep.Method, Path: ep.Path,
 					Severity: SeverityWarning, SourceFile: ep.SourceFile, Line: ep.Line,
 					Items: []DriftItem{{
-						Severity: SeverityWarning, ChangeType: ChangeTypeMissingInDoc,
-						Path: "endpoint", Message: "endpoint exists in code, missing in OpenAPI spec",
+						Severity: SeverityWarning, ChangeType: ct,
+						Path: "endpoint", Message: msg,
 					}},
 				})
 			}
@@ -140,7 +157,7 @@ func compareInternal(code, doc *ir.Contract, opts CompareOptions) *Report {
 func compareEndpoints(code, doc ir.Endpoint, opts CompareOptions) []DriftItem {
 	var items []DriftItem
 	if opts.CheckDescriptions {
-		items = append(items, compareDescription("summary", code.Summary, doc.Summary)...)
+		items = append(items, compareDescription("summary", code.Summary, doc.Summary, opts)...)
 	}
 	items = append(items, comparePathParamNames(code.Path, doc.Path)...)
 	items = append(items, compareParams(code.Parameters, doc.Parameters, opts)...)
@@ -197,13 +214,8 @@ func compareParams(codeParams, docParams []ir.Parameter, opts CompareOptions) []
 	for k, cp := range codeMap {
 		dp, ok := docMap[k]
 		if !ok {
-			sev := SeverityWarning
-			msg := fmt.Sprintf("+ %s (missing in doc)", k)
-			if cp.Required {
-				sev = SeverityBreaking
-				msg = fmt.Sprintf("+ %s required parameter (missing in doc)", k)
-			}
-			items = append(items, DriftItem{Severity: sev, ChangeType: ChangeTypeAdded, Path: k, Message: msg})
+			sev, ct, msg := paramAddedItem(k, cp.Required, opts)
+			items = append(items, DriftItem{Severity: sev, ChangeType: ct, Path: k, Message: msg})
 			continue
 		}
 		items = append(items, compareRequiredChange(k, cp.Required, dp.Required, true)...)
@@ -215,19 +227,23 @@ func compareParams(codeParams, docParams []ir.Parameter, opts CompareOptions) []
 			})
 		}
 		if opts.CheckDescriptions {
-			items = append(items, compareDescription(k, cp.Description, dp.Description)...)
+			items = append(items, compareDescription(k, cp.Description, dp.Description, opts)...)
 		}
 	}
 	for k, dp := range docMap {
 		if _, ok := codeMap[k]; !ok {
 			// Doc-only headers are commonly injected globally by gateways, filters, or middleware
 			// rather than declared per-controller method; do not report them as removed from code.
-			if dp.In == "header" {
+			if !opts.SourceToSource && dp.In == "header" {
 				continue
+			}
+			msg := fmt.Sprintf("- %s (removed from code)", k)
+			if opts.SourceToSource {
+				msg = fmt.Sprintf("- %s (removed in head)", k)
 			}
 			items = append(items, DriftItem{
 				Severity: SeverityWarning, ChangeType: ChangeTypeRemoved,
-				Path: k, Message: fmt.Sprintf("- %s (removed from code)", k),
+				Path: k, Message: msg,
 			})
 		}
 	}
@@ -307,15 +323,8 @@ func compareSchema(prefix string, code, doc *ir.Schema, request bool, opts Compa
 		if code.Type == "any" {
 			return nil
 		}
-		sev := SeverityWarning
-		msg := "missing in doc"
-		if request && code.Required {
-			sev = SeverityBreaking
-			msg = "required request body missing in doc"
-		}
-		return []DriftItem{{
-			Severity: sev, ChangeType: ChangeTypeMissingInDoc, Path: prefix, Message: msg,
-		}}
+		sev, ct, msg := schemaAddedItem(prefix, request, code.Required, opts)
+		return []DriftItem{{Severity: sev, ChangeType: ct, Path: prefix, Message: msg}}
 	}
 	var items []DriftItem
 	walkSchema(prefix, code, doc, request, opts, &items, map[string]bool{})
@@ -377,18 +386,13 @@ func walkSchema(path string, code, doc *ir.Schema, request bool, opts CompareOpt
 			fp := path + "." + name
 			ds, ok := docProps[name]
 			if !ok {
-				sev := SeverityWarning
-				msg := fmt.Sprintf("+ %s (missing in doc)", fp)
-				if request && cs.Required {
-					sev = SeverityBreaking
-					msg = fmt.Sprintf("+ %s required field (missing in doc)", fp)
-				}
-				*items = append(*items, DriftItem{Severity: sev, ChangeType: ChangeTypeMissingInDoc, Path: fp, Message: msg})
+				sev, ct, msg := fieldAddedItem(fp, request, cs.Required, opts)
+				*items = append(*items, DriftItem{Severity: sev, ChangeType: ct, Path: fp, Message: msg})
 				continue
 			}
 			*items = append(*items, compareFieldRequired(fp, cs.Required, ds.Required, request)...)
 			if opts.CheckDescriptions {
-				*items = append(*items, compareDescription(fp, cs.Description, ds.Description)...)
+				*items = append(*items, compareDescription(fp, cs.Description, ds.Description, opts)...)
 			}
 			if cs.Type == "array" && ds.Type == "array" {
 				walkSchema(fp+"[]", safeItems(cs), safeItems(ds), request, opts, items, visited)
@@ -409,34 +413,104 @@ func walkSchema(path string, code, doc *ir.Schema, request bool, opts CompareOpt
 				if !request {
 					sev = SeverityBreaking
 				}
+				msg := fmt.Sprintf("- %s (removed from code)", fp)
+				if opts.SourceToSource {
+					msg = fmt.Sprintf("- %s (removed in head)", fp)
+				}
 				*items = append(*items, DriftItem{
 					Severity: sev, ChangeType: ChangeTypeRemoved,
-					Path: fp, Message: fmt.Sprintf("- %s (removed from code)", fp),
+					Path: fp, Message: msg,
 				})
 			}
 		}
 	}
 }
 
-func compareDescription(path, codeDesc, docDesc string) []DriftItem {
+func compareDescription(path, codeDesc, docDesc string, opts CompareOptions) []DriftItem {
 	cd := normalizeDesc(codeDesc)
 	dd := normalizeDesc(docDesc)
-	// Skip when code has no description so manual doc descriptions in Apifox don't cause false positives.
-	if cd == "" || cd == dd {
+	if cd == dd {
 		return nil
+	}
+	if !opts.SourceToSource && cd == "" {
+		return nil
+	}
+	if opts.SourceToSource && cd == "" && dd != "" {
+		return []DriftItem{{
+			Severity: SeverityWarning, ChangeType: ChangeTypeDescriptionChanged, Path: path,
+			Message: fmt.Sprintf("description removed in head (was %q)", truncateDesc(dd)),
+		}}
 	}
 	var msg string
 	if dd == "" {
 		msg = fmt.Sprintf("description added in code (%q)", truncateDesc(cd))
+		if opts.SourceToSource {
+			msg = fmt.Sprintf("description added in head (%q)", truncateDesc(cd))
+		}
 	} else {
 		msg = fmt.Sprintf("description changed (%q -> %q)", truncateDesc(dd), truncateDesc(cd))
 	}
 	return []DriftItem{{
-		Severity:   SeverityWarning,
-		ChangeType: ChangeTypeDescriptionChanged,
-		Path:       path,
-		Message:    msg,
+		Severity: SeverityWarning, ChangeType: ChangeTypeDescriptionChanged,
+		Path: path, Message: msg,
 	}}
+}
+
+func paramAddedItem(path string, required bool, opts CompareOptions) (Severity, ChangeType, string) {
+	if opts.SourceToSource {
+		sev := SeverityWarning
+		msg := fmt.Sprintf("+ %s (added in head)", path)
+		if required {
+			sev = SeverityBreaking
+			msg = fmt.Sprintf("+ %s required parameter (added in head)", path)
+		}
+		return sev, ChangeTypeAdded, msg
+	}
+	sev := SeverityWarning
+	msg := fmt.Sprintf("+ %s (missing in doc)", path)
+	if required {
+		sev = SeverityBreaking
+		msg = fmt.Sprintf("+ %s required parameter (missing in doc)", path)
+	}
+	return sev, ChangeTypeAdded, msg
+}
+
+func schemaAddedItem(path string, request, required bool, opts CompareOptions) (Severity, ChangeType, string) {
+	if opts.SourceToSource {
+		sev := SeverityWarning
+		msg := fmt.Sprintf("+ %s (added in head)", path)
+		if request && required {
+			sev = SeverityBreaking
+			msg = fmt.Sprintf("+ %s required request body (added in head)", path)
+		}
+		return sev, ChangeTypeAdded, msg
+	}
+	sev := SeverityWarning
+	msg := "missing in doc"
+	if request && required {
+		sev = SeverityBreaking
+		msg = "required request body missing in doc"
+	}
+	return sev, ChangeTypeMissingInDoc, msg
+}
+
+func fieldAddedItem(path string, request, required bool, opts CompareOptions) (Severity, ChangeType, string) {
+	if opts.SourceToSource {
+		sev := SeverityWarning
+		msg := fmt.Sprintf("+ %s (added in head)", path)
+		if request && required {
+			sev = SeverityBreaking
+			msg = fmt.Sprintf("+ %s required field (added in head)", path)
+		}
+		return sev, ChangeTypeAdded, msg
+	}
+	sev := SeverityWarning
+	msg := fmt.Sprintf("+ %s (missing in doc)", path)
+	if request && required {
+		sev = SeverityBreaking
+		msg = fmt.Sprintf("+ %s required field (missing in doc)", path)
+	}
+	return sev, ChangeTypeMissingInDoc, msg
 }
 
 func normalizeDesc(s string) string {

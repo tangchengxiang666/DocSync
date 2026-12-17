@@ -26,7 +26,10 @@ func ApplyRules(report *Report, rules FilterRules) *Report {
 	if report == nil {
 		return &Report{}
 	}
-	out := &Report{CheckedEndpoints: report.CheckedEndpoints}
+	out := &Report{
+		Mode: report.Mode, BaseRef: report.BaseRef, HeadRef: report.HeadRef,
+		CheckedEndpoints: report.CheckedEndpoints,
+	}
 	for _, ep := range report.Endpoints {
 		if endpointIgnored(ep, rules) {
 			continue

@@ -42,9 +42,13 @@ func TestDiscover(t *testing.T) {
 func TestInvalidValues(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "bad.yaml")
-	_ = os.WriteFile(p, []byte("parser: django\n"), 0644)
+	_ = os.WriteFile(p, []byte("parser: not-a-parser\n"), 0644)
 	if _, err := Load(p); err == nil {
 		t.Fatal("parser")
+	}
+	_ = os.WriteFile(p, []byte("parser: django\n"), 0644)
+	if _, err := Load(p); err != nil {
+		t.Fatalf("django parser should be valid: %v", err)
 	}
 	_ = os.WriteFile(p, []byte("fail_on: always\n"), 0644)
 	if _, err := Load(p); err == nil {

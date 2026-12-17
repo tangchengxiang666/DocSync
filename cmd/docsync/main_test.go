@@ -145,7 +145,7 @@ func TestCheckFromDocsyncrcOnly(t *testing.T) {
 	}
 	cmd := newCheck()
 	var sf sourceFlags
-	co, _, _, err := mergeCheckOptions(cmd, &sf, filepath.Join(dir, ".docsyncrc.yaml"), "", "json", "none")
+	co, _, _, err := mergeCheckOptions(cmd, &sf, filepath.Join(dir, ".docsyncrc.yaml"), "", "json", "none", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestCLIPatchesSpecOverConfig(t *testing.T) {
 
 	cmd := newCheck()
 	var sf sourceFlags
-	if _, _, _, err := mergeCheckOptions(cmd, &sf, filepath.Join(dir, ".docsyncrc.yaml"), "", "json", "none"); err != nil {
+	if _, _, _, err := mergeCheckOptions(cmd, &sf, filepath.Join(dir, ".docsyncrc.yaml"), "", "json", "none", ""); err != nil {
 		t.Fatal(err)
 	}
 	if sf.spec == "" {

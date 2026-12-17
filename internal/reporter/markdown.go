@@ -17,7 +17,21 @@ func WriteMarkdownLocalized(w io.Writer, report *diff.Report, lang i18n.Lang) {
 	if report == nil {
 		report = &diff.Report{}
 	}
-	if lang == i18n.LangZH {
+	if report.Mode == "source" {
+		if lang == i18n.LangZH {
+			fmt.Fprintf(w, "## %s\n\n", i18n.T(lang, "diff.md_title"))
+			fmt.Fprintf(w, "%s\n\n", i18n.T(lang, "diff.md_summary",
+				report.BaseRef, report.HeadRef,
+				report.CheckedEndpoints, report.DriftedEndpoints,
+				report.BreakingCount, report.WarningCount))
+		} else {
+			fmt.Fprintf(w, "## DocSync source contract diff\n\n")
+			fmt.Fprintf(w, "**%s → %s** — checked **%d** endpoints, **%d** drifted (**%d** breaking, **%d** warning)\n\n",
+				report.BaseRef, report.HeadRef,
+				report.CheckedEndpoints, report.DriftedEndpoints,
+				report.BreakingCount, report.WarningCount)
+		}
+	} else if lang == i18n.LangZH {
 		fmt.Fprintf(w, "## DocSync 漂移报告\n\n")
 		fmt.Fprintf(w, "%s\n\n", i18n.T(lang, "report.md_summary",
 			report.CheckedEndpoints, report.DriftedEndpoints,

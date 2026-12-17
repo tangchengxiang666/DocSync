@@ -28,7 +28,8 @@ func (p *Parser) ParseChanged(srcDir string, changedFiles []string) (*ir.Contrac
 		if err != nil {
 			continue
 		}
-		if !strings.HasSuffix(f, ".java") {
+		low := strings.ToLower(f)
+		if !strings.HasSuffix(low, ".java") && !strings.HasSuffix(low, ".kt") {
 			continue
 		}
 		if !fileUnderDir(srcDir, f) {
