@@ -133,3 +133,29 @@ func TestSchemaRoundTripNestedAnyArray(t *testing.T) {
 		}
 	}
 }
+
+func TestExportAllAndFilter(t *testing.T) {
+	code := sampleCode()
+	b, sum, err := Export(code, Options{Format: "json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Count != len(code.Endpoints) {
+		t.Fatalf("count=%d want %d", sum.Count, len(code.Endpoints))
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	paths, _ := doc["paths"].(map[string]any)
+	if len(paths) == 0 {
+		t.Fatal("expected paths in export")
+	}
+	_, sum2, err := Export(code, Options{Format: "json", Endpoints: []string{"GET /social/report/{id}"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum2.Count != 1 {
+		t.Fatalf("filter count=%d", sum2.Count)
+	}
+}

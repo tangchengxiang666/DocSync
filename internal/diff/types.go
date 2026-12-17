@@ -29,6 +29,8 @@ type CompareOptions struct {
 	Scoped bool
 	// CheckDescriptions enables detecting @Schema(description) and comment description changes.
 	CheckDescriptions bool
+	// SourceToSource compares two code snapshots (base vs head) instead of code vs OpenAPI doc.
+	SourceToSource bool
 }
 
 // DriftItem is a single difference.
@@ -53,6 +55,9 @@ type EndpointDrift struct {
 
 // Report is the full diff result.
 type Report struct {
+	Mode              string          `json:"mode,omitempty"`
+	BaseRef           string          `json:"baseRef,omitempty"`
+	HeadRef           string          `json:"headRef,omitempty"`
 	CheckedEndpoints  int             `json:"checkedEndpoints"`
 	DriftedEndpoints  int             `json:"driftedEndpoints"`
 	BreakingCount     int             `json:"breakingCount"`

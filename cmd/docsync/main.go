@@ -49,7 +49,7 @@ func newRoot() *cobra.Command {
 		Version: resolvedVersion(),
 	}
 	root.PersistentFlags().String("ui-lang", "", "output language: auto, zh, en (default: detect system language)")
-	root.AddCommand(newCheck(), newPatch(), newChangelog(), newMCP(), newInit(), newUI())
+	root.AddCommand(newCheck(), newPatch(), newChangelog(), newDiff(), newExport(), newMCP(), newInit(), newUI())
 	return root
 }
 
@@ -68,6 +68,7 @@ type sourceFlags struct {
 	noCache           bool
 	cacheTTL          int
 	checkDescriptions bool
+	allowEmptyFiles   bool
 }
 
 func (s *sourceFlags) bind(cmd *cobra.Command) {
@@ -190,15 +191,18 @@ func newCheck() *cobra.Command {
 	var format, failOn string
 	var noColor bool
 	var lang, configPath string
+	var ignoreFile string
+	var allowEmptyFiles bool
 	cmd := &cobra.Command{
 		Use:          "check",
 		Short:        "Compare source code against OpenAPI spec",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			co, format, failOn, err := mergeCheckOptions(cmd, &sf, configPath, lang, format, failOn)
+			co, format, failOn, err := mergeCheckOptions(cmd, &sf, configPath, lang, format, failOn, ignoreFile)
 			if err != nil {
 				return err
 			}
+			sf.allowEmptyFiles = allowEmptyFiles
 			exitCode, err := runCheck(sf, co, format, failOn, noColor, os.Stdout)
 			if err != nil {
 				return err
@@ -215,6 +219,8 @@ func newCheck() *cobra.Command {
 	cmd.Flags().BoolVar(&noColor, "no-color", false, "disable ANSI colors")
 	cmd.Flags().StringVar(&lang, "lang", "", "parser language (auto, spring-boot, gin, fastapi, flask, django, aspnet, nestjs, express)")
 	cmd.Flags().StringVar(&configPath, "config", "", "path to .docsyncrc.yaml (default: discover upward)")
+	cmd.Flags().StringVar(&ignoreFile, "ignore-file", "", "path to ignore rules file")
+	cmd.Flags().BoolVar(&allowEmptyFiles, "allow-empty-files", false, "return empty report when --file matches no endpoints")
 	return cmd
 }
 
@@ -250,6 +256,7 @@ func runCheck(sf sourceFlags, co checkOpts, format, failOn string, noColor bool,
 	bar.Step(1, i18n.T(uiLang, "progress.parse"))
 	code, doc, scoped, err := runner.LoadCodeAndDoc(runner.ScanOptions{
 		Src: sf.src, Lang: lang, GitDiffBase: sf.gitDiff, GitStaged: sf.gitStaged, Files: sf.files,
+		AllowEmptyFiles: sf.allowEmptyFiles,
 	}, compareSrc)
 	if err != nil {
 		return 2, err
@@ -291,12 +298,13 @@ func newPatch() *cobra.Command {
 	var applySpec bool
 	var markZombiesDeprecated bool
 	var lang, configPath string
+	var ignoreFile string
 	cmd := &cobra.Command{
 		Use:          "patch",
 		Short:        "Generate incremental OpenAPI patch for drifted endpoints",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			co, cfgTargetFolder, cfgOverwrite, err := mergePatchOptions(cmd, &sf, configPath, lang, syncApifox)
+			co, cfgTargetFolder, cfgOverwrite, err := mergePatchOptions(cmd, &sf, configPath, lang, syncApifox, ignoreFile)
 			if err != nil {
 				return err
 			}
@@ -330,6 +338,7 @@ func newPatch() *cobra.Command {
 	cmd.Flags().StringVar(&targetFolderPath, "target-folder-path", "", "Apifox target folder path (sets x-apifox-folder, auto-creates folders)")
 	cmd.Flags().StringVar(&overwriteBehavior, "apifox-overwrite", "", "Apifox overwrite behavior: OVERWRITE_EXISTING, AUTO_MERGE, KEEP_EXISTING, CREATE_NEW")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview Apifox import without writing")
+	cmd.Flags().StringVar(&ignoreFile, "ignore-file", "", "path to ignore rules file")
 	return cmd
 }
 
@@ -507,7 +516,7 @@ func applyConfigToFlags(cmd *cobra.Command, sf *sourceFlags, cfg *config.Config,
 	return co
 }
 
-func mergeCheckOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang, format, failOn string) (checkOpts, string, string, error) {
+func mergeCheckOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang, format, failOn, ignoreFile string) (checkOpts, string, string, error) {
 	cfg, err := loadConfigFile(configPath)
 	if err != nil {
 		return checkOpts{}, format, failOn, err
@@ -531,13 +540,26 @@ func mergeCheckOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang, fo
 	} else if lang != "" {
 		co.lang = lang
 	}
+	if cfg != nil {
+		merged, err := config.MergeRules(cfg.Rules, ignoreFile)
+		if err != nil {
+			return checkOpts{}, format, failOn, err
+		}
+		co.rules = merged.ToFilterRules()
+	} else if ignoreFile != "" {
+		r, err := config.LoadIgnoreFile(ignoreFile)
+		if err != nil {
+			return checkOpts{}, format, failOn, err
+		}
+		co.rules = r.ToFilterRules()
+	}
 	if cmd.Flags().Changed("ui-lang") || uiLangFlag != "" {
 		co.uiLang = uiLangFlag
 	}
 	return co, format, failOn, nil
 }
 
-func mergePatchOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang string, syncApifox bool) (checkOpts, int, string, error) {
+func mergePatchOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang string, syncApifox bool, ignoreFile string) (checkOpts, int, string, error) {
 	cfg, err := loadConfigFile(configPath)
 	if err != nil {
 		return checkOpts{}, 0, "", err
@@ -552,8 +574,20 @@ func mergePatchOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang str
 		}
 		targetFolder = cfg.ApifoxTargetFolder
 		overwriteBehavior = cfg.ApifoxOverwriteBehavior
+		merged, err := config.MergeRules(cfg.Rules, ignoreFile)
+		if err != nil {
+			return checkOpts{}, 0, "", err
+		}
+		co.rules = merged.ToFilterRules()
 	} else if lang != "" {
 		co.lang = lang
+	}
+	if cfg == nil && ignoreFile != "" {
+		r, err := config.LoadIgnoreFile(ignoreFile)
+		if err != nil {
+			return checkOpts{}, 0, "", err
+		}
+		co.rules = r.ToFilterRules()
 	}
 	return co, targetFolder, overwriteBehavior, nil
 }

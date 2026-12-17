@@ -32,11 +32,12 @@ type DocSource struct {
 
 // ScanOptions configures source parsing.
 type ScanOptions struct {
-	Src         string
-	Lang        string
-	GitDiffBase string
-	GitStaged   bool
-	Files       []string
+	Src             string
+	Lang            string
+	GitDiffBase     string
+	GitStaged       bool
+	Files           []string
+	AllowEmptyFiles bool
 }
 
 // LoadDoc loads the OpenAPI contract from the configured source.
@@ -124,6 +125,9 @@ func ParseCode(opts ScanOptions) (*ir.Contract, bool, error) {
 			return nil, true, err
 		}
 		if len(c.Endpoints) == 0 {
+			if opts.AllowEmptyFiles {
+				return &ir.Contract{}, true, nil
+			}
 			return nil, true, fmt.Errorf("--file matched 0 endpoints in --src %q (check that the file is a controller/router inside --src)", opts.Src)
 		}
 		return c, true, nil
@@ -251,4 +255,53 @@ func resolveInputFiles(srcDir string, files []string) ([]string, error) {
 // EndpointKey labels an endpoint for filters.
 func EndpointKey(ep ir.Endpoint) string {
 	return ep.Method + " " + ep.Path
+}
+
+// SourcePair holds parsed contracts from base and head revisions.
+type SourcePair struct {
+	Base *ir.Contract
+	Head *ir.Contract
+}
+
+// LoadCodePair parses source trees at baseDir and headDir concurrently.
+func LoadCodePair(baseDir, headDir, lang string, files []string) (*SourcePair, error) {
+	var (
+		base, head *ir.Contract
+		baseErr    error
+		headErr    error
+		wg         sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		base, _, baseErr = ParseCode(ScanOptions{Src: baseDir, Lang: lang, Files: files})
+	}()
+	go func() {
+		defer wg.Done()
+		head, _, headErr = ParseCode(ScanOptions{Src: headDir, Lang: lang, Files: files})
+	}()
+	wg.Wait()
+	if baseErr != nil {
+		return nil, fmt.Errorf("parse base: %w", baseErr)
+	}
+	if headErr != nil {
+		return nil, fmt.Errorf("parse head: %w", headErr)
+	}
+	if base == nil {
+		base = &ir.Contract{}
+	}
+	if head == nil {
+		head = &ir.Contract{}
+	}
+	return &SourcePair{Base: base, Head: head}, nil
+}
+
+// DiffSources compares head vs base contracts (source-to-source mode).
+func DiffSources(pair *SourcePair, cmpOpts diff.CompareOptions, rules diff.FilterRules, baseRef, headRef string) *diff.Report {
+	cmpOpts.SourceToSource = true
+	rep := CompareWithOptions(pair.Head, pair.Base, cmpOpts, rules)
+	rep.Mode = "source"
+	rep.BaseRef = baseRef
+	rep.HeadRef = headRef
+	return rep
 }

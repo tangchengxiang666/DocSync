@@ -45,6 +45,8 @@ var validParsers = map[string]bool{
 	"gin": true, "go": true,
 	"fastapi": true, "python": true, "py": true,
 	"flask": true,
+	"django": true, "drf": true,
+	"aspnet": true, "csharp": true, "cs": true, "asp.net": true,
 	"nestjs": true, "nest": true, "ts": true, "typescript": true,
 	"express": true, "js": true, "javascript": true,
 }
@@ -167,6 +169,61 @@ func (r Rules) ToFilterRules() diff.FilterRules {
 		IgnoreZombies:     r.IgnoreZombies,
 		SeverityOverrides: cloneStringMap(r.SeverityOverrides),
 	}
+}
+
+// LoadIgnoreFile parses a line-based ignore rules file.
+func LoadIgnoreFile(path string) (Rules, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Rules{}, err
+	}
+	var r Rules
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "/") {
+			r.IgnorePaths = append(r.IgnorePaths, line)
+			continue
+		}
+		parts := strings.Fields(line)
+		if len(parts) >= 2 {
+			method := strings.ToUpper(parts[0])
+			switch method {
+			case "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS":
+				r.IgnoreEndpoints = append(r.IgnoreEndpoints, line)
+				continue
+			}
+		}
+		r.IgnoreFields = append(r.IgnoreFields, line)
+	}
+	return r, nil
+}
+
+// MergeRules combines YAML rules with an optional ignore file path.
+func MergeRules(base Rules, ignoreFile string) (Rules, error) {
+	if ignoreFile == "" {
+		return base, nil
+	}
+	ext, err := LoadIgnoreFile(ignoreFile)
+	if err != nil {
+		return Rules{}, err
+	}
+	out := base
+	out.IgnorePaths = append(append([]string(nil), base.IgnorePaths...), ext.IgnorePaths...)
+	out.IgnoreEndpoints = append(append([]string(nil), base.IgnoreEndpoints...), ext.IgnoreEndpoints...)
+	out.IgnoreFields = append(append([]string(nil), base.IgnoreFields...), ext.IgnoreFields...)
+	if len(base.SeverityOverrides) > 0 || len(ext.SeverityOverrides) > 0 {
+		out.SeverityOverrides = cloneStringMap(base.SeverityOverrides)
+		if out.SeverityOverrides == nil {
+			out.SeverityOverrides = map[string]string{}
+		}
+		for k, v := range ext.SeverityOverrides {
+			out.SeverityOverrides[k] = v
+		}
+	}
+	return out, nil
 }
 
 func cloneStringMap(m map[string]string) map[string]string {

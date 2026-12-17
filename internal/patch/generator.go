@@ -31,6 +31,134 @@ type PatchSummary struct {
 	DeprecatedZombies   int
 }
 
+// Export builds a full OpenAPI 3.0.3 document from code without requiring a doc source.
+func Export(code *ir.Contract, opts Options) ([]byte, *PatchSummary, error) {
+	if code == nil {
+		code = &ir.Contract{}
+	}
+	format := opts.Format
+	if format == "" {
+		format = "json"
+	}
+	filter := exportEndpointFilter(opts.Endpoints)
+	var selected []ir.Endpoint
+	seen := map[string]bool{}
+	for _, ep := range code.Endpoints {
+		key := endpointKey(ep.Method, ep.Path)
+		if filter != nil && !filter.exact[key] && !filter.matchTemplate(ep.Method, ep.Path) {
+			continue
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		selected = append(selected, ep)
+	}
+	sort.Slice(selected, func(i, j int) bool {
+		if selected[i].Path != selected[j].Path {
+			return selected[i].Path < selected[j].Path
+		}
+		return selected[i].Method < selected[j].Method
+	})
+	if len(opts.Endpoints) > 0 && len(selected) == 0 {
+		return nil, nil, fmt.Errorf("no endpoints matched filter %v", opts.Endpoints)
+	}
+	title := opts.Title
+	if title == "" {
+		title = "DocSync Export"
+	}
+	version := opts.Version
+	if version == "" {
+		version = "1.0.0"
+	}
+	paths := map[string]any{}
+	componentsSchemas := map[string]map[string]any{}
+	var keys []string
+	missingDescs := map[string]bool{}
+	for _, ep := range selected {
+		ep = enrichEndpoint(ep, findExistingEndpoint(opts.ExistingDoc, ep), opts.FieldDescriptions)
+		collectMissingDescriptions(ep, missingDescs)
+		key := endpointKey(ep.Method, ep.Path)
+		keys = append(keys, key)
+		writeEndpointOperation(paths, ep, componentsSchemas, opts, false)
+	}
+	doc := map[string]any{
+		"openapi": "3.0.3",
+		"info": map[string]any{
+			"title":   title,
+			"version": version,
+		},
+		"paths": paths,
+	}
+	if len(componentsSchemas) > 0 {
+		doc["components"] = map[string]any{
+			"schemas": componentsSchemas,
+		}
+	}
+	var out []byte
+	var err error
+	switch format {
+	case "json":
+		out, err = json.MarshalIndent(doc, "", "  ")
+	case "yaml", "yml":
+		out, err = yaml.Marshal(doc)
+	default:
+		return nil, nil, fmt.Errorf("unknown format %q", format)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	sum := &PatchSummary{
+		Endpoints:           keys,
+		Count:               len(keys),
+		MissingDescriptions: sortedMapKeys(missingDescs),
+	}
+	return out, sum, nil
+}
+
+type exportFilter struct {
+	exact    map[string]bool
+	template []struct{ method, tmpl string }
+}
+
+func exportEndpointFilter(endpoints []string) *exportFilter {
+	if len(endpoints) == 0 {
+		return nil
+	}
+	f := &exportFilter{exact: map[string]bool{}}
+	for _, e := range endpoints {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		parts := strings.Fields(e)
+		if len(parts) < 2 {
+			f.exact[e] = true
+			continue
+		}
+		method := strings.ToUpper(parts[0])
+		path := strings.Join(parts[1:], " ")
+		key := endpointKey(method, path)
+		f.exact[key] = true
+		f.template = append(f.template, struct{ method, tmpl string }{method, diff.TemplatePath(ir.NormalizeHTTPPath(path))})
+	}
+	return f
+}
+
+func (f *exportFilter) matchTemplate(method, path string) bool {
+	if f == nil {
+		return false
+	}
+	tmpl := diff.TemplatePath(path)
+	method = strings.ToUpper(method)
+	for _, t := range f.template {
+		if t.method == method && t.tmpl == tmpl {
+			return true
+		}
+	}
+	return false
+}
+
 // Generate builds a minimal OpenAPI 3.0.3 patch for drifted endpoints.
 func Generate(code *ir.Contract, report *diff.Report, opts Options) ([]byte, *PatchSummary, error) {
 	if code == nil {

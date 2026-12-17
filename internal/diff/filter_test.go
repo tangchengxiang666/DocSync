@@ -104,3 +104,17 @@ func TestApplyRulesEndpointSortAfterSeverityOverride(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyRulesPreservesSourceMeta(t *testing.T) {
+	rep := &Report{
+		Mode: "source", BaseRef: "main", HeadRef: "WORKTREE",
+		Endpoints: []EndpointDrift{{
+			Method: "GET", Path: "/x", Severity: SeverityWarning,
+			Items: []DriftItem{{Severity: SeverityWarning, ChangeType: ChangeTypeAdded, Path: "endpoint"}},
+		}},
+	}
+	out := ApplyRules(rep, FilterRules{})
+	if out.Mode != "source" || out.BaseRef != "main" || out.HeadRef != "WORKTREE" {
+		t.Fatalf("%+v", out)
+	}
+}

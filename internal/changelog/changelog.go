@@ -69,6 +69,9 @@ func buildJSON(report *diff.Report) doc {
 		case ep.Severity == diff.SeverityZombie:
 			out.Deprecated = append(out.Deprecated, e)
 		case ep.Severity == diff.SeverityBreaking:
+			if len(ep.Items) == 1 && ep.Items[0].Path == "endpoint" && ep.Items[0].ChangeType == diff.ChangeTypeRemoved {
+				e.Summary = "Endpoint removed"
+			}
 			out.Breaking = append(out.Breaking, e)
 		case hasMissingInDoc(ep) && ep.Severity != diff.SeverityBreaking:
 			e.Summary = "New endpoint in code"
@@ -83,8 +86,10 @@ func buildJSON(report *diff.Report) doc {
 
 func hasMissingInDoc(ep diff.EndpointDrift) bool {
 	for _, it := range ep.Items {
-		if it.ChangeType == diff.ChangeTypeMissingInDoc {
-			return true
+		if it.ChangeType == diff.ChangeTypeMissingInDoc || it.ChangeType == diff.ChangeTypeAdded {
+			if it.Path == "endpoint" {
+				return true
+			}
 		}
 	}
 	return false

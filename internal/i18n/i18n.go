@@ -57,6 +57,15 @@ var messages = map[Lang]map[string]string{
 		"report.removed_from_code": "(removed from code)",
 		"report.path_param_name":   "path parameter renamed",
 
+		"diff.header":              "DocSync source contract diff (%s -> %s) — checked %d endpoints (%d drifted, %d breaking, %d warning)",
+		"diff.md_title":            "DocSync source contract diff",
+		"diff.md_summary":          "**%s → %s** — checked **%d** endpoints, **%d** drifted (**%d** breaking, **%d** warning)",
+		"diff.endpoint_added":      "new endpoint (not in baseline)",
+		"diff.endpoint_removed":    "endpoint removed in target revision",
+		"diff.field_added":         "(added)",
+		"diff.field_removed":       "(removed)",
+		"export.done":              "Exported %d endpoint(s) to OpenAPI 3.0.3",
+
 		// CLI init
 		"init.created":             "Created %s (parser: %s, src: %s)",
 		"init.spec_baseline":       "Generated baseline OpenAPI spec %s (%d endpoints extracted from source code)",
@@ -118,6 +127,15 @@ var messages = map[Lang]map[string]string{
 		"report.missing_field_doc": "（文档缺失）",
 		"report.removed_from_code": "（代码已删除）",
 		"report.path_param_name":   "路径参数名不一致",
+
+		"diff.header":              "DocSync 源码契约对比 (%s -> %s) — 共检测 %d 个端点（%d 处漂移，%d 破坏性，%d 警告）",
+		"diff.md_title":            "DocSync 源码契约对比",
+		"diff.md_summary":          "**%s → %s** — 共检测 **%d** 个端点，**%d** 处漂移（**%d** 破坏性，**%d** 警告）",
+		"diff.endpoint_added":      "新增接口（基线版本中不存在）",
+		"diff.endpoint_removed":    "接口在当前版本中已删除",
+		"diff.field_added":         "（新增字段）",
+		"diff.field_removed":       "（已移除字段）",
+		"export.done":              "已导出 %d 个接口为 OpenAPI 3.0.3 契约",
 
 		// CLI init
 		"init.created":             "已生成配置文件 %s（解析器：%s，源码目录：%s）",

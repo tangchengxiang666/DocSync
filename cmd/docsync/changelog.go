@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tangchengxiang666/DocSync/internal/changelog"
+	"github.com/tangchengxiang666/DocSync/internal/config"
 	"github.com/tangchengxiang666/DocSync/internal/diff"
 	"github.com/tangchengxiang666/DocSync/internal/runner"
 )
@@ -24,16 +25,18 @@ func newChangelog() *cobra.Command {
 	var sf sourceFlags
 	var output, format, webhook, webhookType string
 	var lang, configPath string
+	var ignoreFile string
+	var baseRef, headRef string
 	cmd := &cobra.Command{
 		Use:          "changelog",
 		Short:        "Generate frontend-facing API change notification from drift report",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			co, err := mergeChangelogOptions(cmd, &sf, configPath, lang)
+			co, err := mergeChangelogOptions(cmd, &sf, configPath, lang, ignoreFile)
 			if err != nil {
 				return err
 			}
-			return runChangelog(sf, co, output, format, webhook, webhookType, os.Stdout, os.Stderr)
+			return runChangelog(sf, co, output, format, webhook, webhookType, baseRef, headRef, ignoreFile, os.Stdout, os.Stderr)
 		},
 	}
 	sf.bind(cmd)
@@ -43,10 +46,13 @@ func newChangelog() *cobra.Command {
 	cmd.Flags().StringVar(&output, "output", "", "write changelog to file (default stdout)")
 	cmd.Flags().StringVar(&webhook, "webhook", "", "POST markdown summary to webhook URL")
 	cmd.Flags().StringVar(&webhookType, "webhook-type", "generic", "webhook payload: generic, feishu, dingtalk, wecom")
+	cmd.Flags().StringVar(&ignoreFile, "ignore-file", "", "path to ignore rules file")
+	cmd.Flags().StringVar(&baseRef, "base", "", "baseline git ref for source-to-source changelog (no doc source)")
+	cmd.Flags().StringVar(&headRef, "head", "", "target git ref (default WORKTREE)")
 	return cmd
 }
 
-func mergeChangelogOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang string) (checkOpts, error) {
+func mergeChangelogOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang, ignoreFile string) (checkOpts, error) {
 	cfg, err := loadConfigFile(configPath)
 	if err != nil {
 		return checkOpts{}, err
@@ -64,33 +70,61 @@ func mergeChangelogOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang
 	} else if lang != "" {
 		co.lang = lang
 	}
+	if cfg != nil {
+		merged, err := config.MergeRules(cfg.Rules, ignoreFile)
+		if err != nil {
+			return checkOpts{}, err
+		}
+		co.rules = merged.ToFilterRules()
+	} else if ignoreFile != "" {
+		r, err := config.LoadIgnoreFile(ignoreFile)
+		if err != nil {
+			return checkOpts{}, err
+		}
+		co.rules = r.ToFilterRules()
+	}
 	if cmd.Flags().Changed("ui-lang") || uiLangFlag != "" {
 		co.uiLang = uiLangFlag
 	}
 	return co, nil
 }
 
-func runChangelog(sf sourceFlags, co checkOpts, output, format, webhook, webhookType string, out, errOut io.Writer) (err error) {
-	docSrc, err := sf.docSourceForCompare(false)
-	if err != nil {
-		return err
-	}
+func runChangelog(sf sourceFlags, co checkOpts, output, format, webhook, webhookType, baseRef, headRef, ignoreFile string, out, errOut io.Writer) (err error) {
+	_ = ignoreFile
 	lang := co.lang
 	if lang == "" {
 		lang = "auto"
 	}
-	code, doc, scoped, err := runner.LoadCodeAndDoc(runner.ScanOptions{
-		Src: sf.src, Lang: lang, GitDiffBase: sf.gitDiff, GitStaged: sf.gitStaged, Files: sf.files,
-	}, docSrc)
-	if err != nil {
-		return err
+	var rep *diff.Report
+	if baseRef != "" {
+		if headRef == "" {
+			headRef = "WORKTREE"
+		}
+		var derr error
+		rep, derr = diffFromGitRefs(diffRunOpts{
+			sf: sf, co: co, baseRef: baseRef, headRef: headRef, checkDescriptions: sf.checkDescriptions,
+		}, lang, diff.CompareOptions{CheckDescriptions: sf.checkDescriptions})
+		if derr != nil {
+			return derr
+		}
+	} else {
+		docSrc, err := sf.docSourceForCompare(false)
+		if err != nil {
+			return err
+		}
+		code, doc, scoped, err := runner.LoadCodeAndDoc(runner.ScanOptions{
+			Src: sf.src, Lang: lang, GitDiffBase: sf.gitDiff, GitStaged: sf.gitStaged, Files: sf.files,
+		}, docSrc)
+		if err != nil {
+			return err
+		}
+		rep = runner.CompareWithOptions(code, doc, diff.CompareOptions{
+			Scoped: scoped, CheckDescriptions: sf.checkDescriptions,
+		}, co.rules)
 	}
 	if err = validateChangelogFormat(format); err != nil {
 		return err
 	}
-	rep := runner.CompareWithOptions(code, doc, diff.CompareOptions{
-		Scoped: scoped, CheckDescriptions: sf.checkDescriptions,
-	}, co.rules)
 	chOpts := changelog.Options{Format: format}
 	if strings.EqualFold(co.uiLang, "en") {
 		chOpts.UILang = "en"
