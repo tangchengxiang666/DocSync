@@ -475,6 +475,22 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 	if len(endpoints) > 0 && sum.Count == 0 {
 		return fmt.Errorf("%s", i18n.T(uiLang, "patch.no_matching_endpoints", strings.Join(endpoints, ", ")))
 	}
+	if len(endpoints) > 0 && sum.Count > 0 {
+		matchedSet := map[string]bool{}
+		for _, k := range sum.Endpoints {
+			matchedSet[normalizeEndpointKey(k)] = true
+		}
+		var unmatched []string
+		for _, ep := range endpoints {
+			nk := normalizeEndpointKey(ep)
+			if nk != "" && !matchedSet[nk] {
+				unmatched = append(unmatched, strings.TrimSpace(ep))
+			}
+		}
+		if len(unmatched) > 0 {
+			fmt.Fprintf(errOut, "warning: --endpoints filter did not match any drifted endpoint: %s\n", strings.Join(unmatched, ", "))
+		}
+	}
 
 	specMergedViaSync := false
 	if sync.anyEnabled() {
@@ -744,4 +760,15 @@ func shouldFail(report *diff.Report, failOn string) bool {
 	default:
 		return report.BreakingCount > 0
 	}
+}
+
+func normalizeEndpointKey(raw string) string {
+	fields := strings.Fields(strings.TrimSpace(raw))
+	if len(fields) == 0 {
+		return ""
+	}
+	if len(fields) == 1 {
+		return fields[0]
+	}
+	return strings.ToUpper(fields[0]) + " " + fields[1]
 }

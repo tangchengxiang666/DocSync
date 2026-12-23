@@ -542,6 +542,11 @@ func (p *astParser) parseTypeParams() []string {
 func (p *astParser) parseAnnotation() (Annotation, error) {
 	t := p.next()
 	name := strings.TrimPrefix(t.Lex, "@")
+	for p.peek().Kind == TokenDot && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Kind == TokenIdent {
+		p.next() // '.'
+		name += "." + p.next().Lex
+	}
+	name = simpleTypeName(name)
 	ann := Annotation{Name: name, Args: map[string]string{}, Line: t.Line}
 	if p.peek().Kind == TokenLParen {
 		p.next()

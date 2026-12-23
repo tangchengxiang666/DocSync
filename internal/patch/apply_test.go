@@ -2,6 +2,8 @@ package patch
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -152,3 +154,119 @@ func TestMergePathsMarkZombiesDeprecatedPreservesFields(t *testing.T) {
 		t.Fatalf("metadata lost: %v", del)
 	}
 }
+
+func TestMergeSpecBytesReplacesRefWithInlineSchema(t *testing.T) {
+	origYAML := []byte(`# Header comment
+openapi: 3.0.3
+info:
+  title: Demo # inline comment
+paths:
+  /reports:
+    post:
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultPageReport'
+components:
+  schemas:
+    ResultPageReport:
+      type: object
+      properties:
+        code:
+          type: integer
+`)
+	patchJSON := []byte(`{
+  "openapi": "3.0.3",
+  "paths": {
+    "/reports": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {"type": "integer"},
+                    "auditorAvatarId": {"type": "string"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}`)
+	out, err := MergeSpecBytes(origYAML, false, patchJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	if !strings.Contains(s, "# Header comment") || !strings.Contains(s, "# inline comment") {
+		t.Fatalf("expected comments to be preserved, got:\n%s", s)
+	}
+	if !strings.Contains(s, "auditorAvatarId") {
+		t.Fatalf("expected new field auditorAvatarId, got:\n%s", s)
+	}
+	if strings.Contains(s, "$ref: '#/components/schemas/ResultPageReport'") {
+		t.Fatalf("expected $ref to be replaced by inline schema instead of coexisting, got:\n%s", s)
+	}
+	if strings.Index(s, "openapi:") > strings.Index(s, "info:") || strings.Index(s, "info:") > strings.Index(s, "paths:") {
+		t.Fatalf("expected original top-level key order preserved, got:\n%s", s)
+	}
+}
+
+func TestApplyToSpecFilePreservesContentAndHandlesExtensionless(t *testing.T) {
+	dir := t.TempDir()
+	specPath := filepath.Join(dir, "openapi-noext")
+	orig := []byte("# keep me\nopenapi: 3.0.3\ninfo:\n  title: Demo\npaths:\n  /ping:\n    get:\n      responses:\n        '200':\n          description: OK\n")
+	if err := os.WriteFile(specPath, orig, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	patchJSON := []byte(`{"openapi":"3.0.3","paths":{"/ping":{"get":{"summary":"pong"}}}}`)
+	if err := ApplyToSpecFile(specPath, patchJSON); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "# keep me") || !strings.Contains(string(got), "summary: pong") {
+		t.Fatalf("unexpected merged file:\n%s", got)
+	}
+}
+
+func TestMergeSpecBytesDropsStaleFormatOnTypeChange(t *testing.T) {
+	origYAML := []byte(`openapi: 3.0.3
+paths:
+  /reports:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                startTime:
+                  type: integer
+                  format: int64
+      responses:
+        '200':
+          description: OK
+`)
+	patchJSON := []byte(`{"openapi":"3.0.3","paths":{"/reports":{"post":{"requestBody":{"content":{"application/json":{"schema":{"type":"object","properties":{"startTime":{"type":"string"}}}}}}}}}}`)
+	out, err := MergeSpecBytes(origYAML, false, patchJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "format: int64") {
+		t.Fatalf("expected stale format: int64 removed when type changed to string, got:\n%s", out)
+	}
+}
+

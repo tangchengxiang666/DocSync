@@ -48,6 +48,9 @@ func (c *Client) normalized() (*Client, error) {
 		out.Token = os.Getenv("APIFOX_ACCESS_TOKEN")
 	}
 	if out.Token == "" {
+		out.Token = os.Getenv("APIFOX_TOKEN")
+	}
+	if out.Token == "" {
 		return nil, fmt.Errorf("apifox access token is required (use --apifox-token or APIFOX_ACCESS_TOKEN)")
 	}
 	if strings.TrimSpace(out.ProjectID) == "" {

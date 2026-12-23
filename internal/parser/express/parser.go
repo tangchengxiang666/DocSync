@@ -90,6 +90,7 @@ func collectFiles(srcDir string) ([]string, error) {
 func (p *Parser) parseFiles(srcDir string, files []string, filter map[string]bool) (*ir.Contract, error) {
 	fileContents := make(map[string]string, len(files))
 	filePrefix := map[string]string{}
+	localVarPrefix := map[string]map[string]string{}
 
 	for _, f := range files {
 		b, err := os.ReadFile(f)
@@ -99,7 +100,7 @@ func (p *Parser) parseFiles(srcDir string, files []string, filter map[string]boo
 		fileContents[f] = string(b)
 	}
 
-	// Pass 1: discover app.use('/prefix', routerVar) mounts and resolve imported router files
+	// Pass 1: discover app.use('/prefix', routerVar) mounts (both imported and same-file routers)
 	for _, f := range files {
 		content := fileContents[f]
 		imports := map[string]string{}
@@ -117,6 +118,11 @@ func (p *Parser) parseFiles(srcDir string, files []string, filter map[string]boo
 				if resolved := resolveImportPath(dir, rel, fileContents); resolved != "" {
 					filePrefix[resolved] = ir.JoinPaths(filePrefix[f], prefix)
 				}
+			} else {
+				if localVarPrefix[f] == nil {
+					localVarPrefix[f] = map[string]string{}
+				}
+				localVarPrefix[f][varName] = prefix
 			}
 		}
 	}
@@ -135,14 +141,19 @@ func (p *Parser) parseFiles(srcDir string, files []string, filter map[string]boo
 			if m == nil {
 				continue
 			}
-			recv := strings.ToLower(m[1])
+			rawRecv := m[1]
+			recv := strings.ToLower(rawRecv)
 			// Ignore obvious non-router HTTP clients like axios.get / http.get / fetch
 			if recv == "axios" || recv == "http" || recv == "https" || recv == "client" || recv == "console" || recv == "map" {
 				continue
 			}
 			method := strings.ToUpper(m[2])
 			rawPath := m[3]
-			fullPath := ir.NormalizeHTTPPath(ir.JoinPaths(prefix, convertExpressPath(rawPath)))
+			routePrefix := prefix
+			if lp := localVarPrefix[f][rawRecv]; lp != "" {
+				routePrefix = ir.JoinPaths(routePrefix, lp)
+			}
+			fullPath := ir.NormalizeHTTPPath(ir.JoinPaths(routePrefix, convertExpressPath(rawPath)))
 			bodyBlock := extractHandlerBlock(lines, idx)
 
 			ep := ir.Endpoint{

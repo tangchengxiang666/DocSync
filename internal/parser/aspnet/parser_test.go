@@ -96,6 +96,48 @@ public class OtherController : ControllerBase {
 	_ = other
 }
 
+func TestAspNetLongPathParamsAndJsonPropertyName(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, dir, "BookDto.cs", `
+using System.Text.Json.Serialization;
+public class BookDto {
+    [JsonPropertyName("page_count")]
+    public int Pages { get; set; }
+    [JsonPropertyName("book_title")] public string Title { get; set; }
+}
+`)
+	mustWrite(t, dir, "BooksController.cs", `
+[ApiController]
+[Route("api/books")]
+public class BooksController : ControllerBase {
+    [HttpGet("{id:long}")]
+    public ActionResult<BookDto> GetByConstraint(long id) => null;
+
+    [HttpGet("by-id/{id}")]
+    public ActionResult<BookDto> GetBySig(long id) => null;
+}
+`)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Endpoints) != 2 {
+		t.Fatalf("expected 2 endpoints, got %+v", c.Endpoints)
+	}
+	for _, ep := range c.Endpoints {
+		if len(ep.Parameters) != 1 || ep.Parameters[0].Schema == nil || ep.Parameters[0].Schema.Type != "integer" {
+			t.Fatalf("expected integer path param id for %s %s, got %+v", ep.Method, ep.Path, ep.Parameters)
+		}
+		resp := ep.Responses["200"]
+		if resp == nil || resp.Properties["page_count"] == nil || resp.Properties["book_title"] == nil {
+			t.Fatalf("expected JsonPropertyName fields page_count & book_title, got %+v", resp)
+		}
+		if resp.Properties["Pages"] != nil {
+			t.Fatalf("unexpected original C# property name Pages when JsonPropertyName is set")
+		}
+	}
+}
+
 func mustWrite(t *testing.T, dir, name, body string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0644); err != nil {

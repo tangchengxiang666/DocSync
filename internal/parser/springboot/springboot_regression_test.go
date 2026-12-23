@@ -267,3 +267,53 @@ func TestEnumSchemaIsString(t *testing.T) {
 		t.Fatalf("%+v", sch)
 	}
 }
+
+func TestFullyQualifiedAnnotations(t *testing.T) {
+	dir := t.TempDir()
+	dtoSrc := `package com.demo;
+public class CreateOrderReq {
+    @jakarta.validation.constraints.NotBlank
+    private String orderNo;
+    private Integer amount;
+}
+`
+	ctrlSrc := `package com.demo;
+@org.springframework.web.bind.annotation.RestController
+@org.springframework.web.bind.annotation.RequestMapping("/api/orders")
+public class OrderController {
+    @org.springframework.web.bind.annotation.PostMapping("/create")
+    public String create(
+        @org.springframework.web.bind.annotation.RequestBody @jakarta.validation.Valid CreateOrderReq req,
+        @org.springframework.web.bind.annotation.RequestParam(required = true) String source
+    ) {
+        return "ok";
+    }
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "CreateOrderReq.java"), []byte(dtoSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "OrderController.java"), []byte(ctrlSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Endpoints) != 1 {
+		t.Fatalf("expected 1 endpoint, got %d: %+v", len(c.Endpoints), c.Endpoints)
+	}
+	ep := c.Endpoints[0]
+	if ep.Method != "POST" || ep.Path != "/api/orders/create" {
+		t.Fatalf("unexpected endpoint: %s %s", ep.Method, ep.Path)
+	}
+	if ep.RequestBody == nil || ep.RequestBody.Properties["orderNo"] == nil || ep.RequestBody.Properties["amount"] == nil {
+		t.Fatalf("expected request body fields parsed with FQN @RequestBody @Valid, got %+v", ep.RequestBody)
+	}
+	if !ep.RequestBody.Properties["orderNo"].Required {
+		t.Fatalf("expected @jakarta.validation.constraints.NotBlank to mark orderNo required")
+	}
+	if len(ep.Parameters) != 1 || ep.Parameters[0].Name != "source" || !ep.Parameters[0].Required {
+		t.Fatalf("expected FQN @RequestParam source required, got %+v", ep.Parameters)
+	}
+}
