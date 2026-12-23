@@ -91,18 +91,17 @@ func LoadBytes(data []byte, isJSON bool) (*ir.Contract, error) {
 	}
 	norm := normalizeYAML(doc)
 	doc, _ = norm.(map[string]any)
-	oaVer, _ := doc["openapi"].(string)
-	swVer, _ := doc["swagger"].(string)
-	oaVer = strings.TrimSpace(oaVer)
-	swVer = strings.TrimSpace(swVer)
+	oaVer := yamlScalarVersion(doc["openapi"])
+	swVer := yamlScalarVersion(doc["swagger"])
 	if oaVer == "" && swVer == "" {
 		return nil, fmt.Errorf("not a valid OpenAPI/Swagger document: missing \"openapi\" or \"swagger\" version field")
 	}
 	isSwagger2 := false
 	if swVer != "" {
-		if swVer != "2.0" {
+		if swVer != "2.0" && swVer != "2" {
 			return nil, fmt.Errorf("unsupported Swagger version %q (supported: 2.0)", swVer)
 		}
+		swVer = "2.0"
 		isSwagger2 = true
 	} else if !isSupportedOpenAPIVersion(oaVer) {
 		return nil, fmt.Errorf("unsupported OpenAPI version %q (supported: 3.0.x, 3.1.x)", oaVer)
@@ -628,6 +627,21 @@ func copyRefVisited(v map[string]bool) map[string]bool {
 		out[k] = val
 	}
 	return out
+}
+
+func yamlScalarVersion(v any) string {
+	switch x := v.(type) {
+	case string:
+		return strings.TrimSpace(x)
+	case int:
+		return fmt.Sprintf("%d", x)
+	case int64:
+		return fmt.Sprintf("%d", x)
+	case float64:
+		return strings.TrimSpace(fmt.Sprintf("%g", x))
+	default:
+		return ""
+	}
 }
 
 func isSupportedOpenAPIVersion(v string) bool {

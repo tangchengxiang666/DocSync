@@ -223,6 +223,13 @@ func mergeYAMLMappingNodes(base, overlay *yaml.Node) *yaml.Node {
 	if baseType != nil && overlayType != nil && baseType.Value != overlayType.Value && overlayFmt == nil {
 		deleteMapKeyNode(base, "format")
 	}
+	// If an object schema's properties are updated by the patch and the patch omits "required",
+	// drop stale "required" from base so fields that became optional don't stay required forever.
+	if overlayProps, _ := findMapValueNode(overlay, "properties"); overlayProps != nil {
+		if overlayReq, _ := findMapValueNode(overlay, "required"); overlayReq == nil {
+			deleteMapKeyNode(base, "required")
+		}
+	}
 	for i := 0; i+1 < len(overlay.Content); i += 2 {
 		okNode := overlay.Content[i]
 		ovNode := overlay.Content[i+1]
@@ -458,6 +465,11 @@ func deepMergeMap(base, overlay map[string]any) map[string]any {
 			if _, hasFmt := overlay["format"]; !hasFmt {
 				delete(out, "format")
 			}
+		}
+	}
+	if _, hasProps := overlay["properties"]; hasProps {
+		if _, hasReq := overlay["required"]; !hasReq {
+			delete(out, "required")
 		}
 	}
 	for k, v := range overlay {
