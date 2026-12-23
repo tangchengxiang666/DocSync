@@ -15,7 +15,7 @@ var skipDirs = map[string]bool{
 }
 
 var (
-	reRouteCall    = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(get|post|put|delete|patch|head|options)\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]`)
+	reRouteCall    = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(get|post|put|delete|patch|head|options|all)\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]`)
 	reChainRoute   = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*route\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*\)`)
 	reUseMount     = regexp.MustCompile(`\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*use\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)`)
 	reImportDef    = regexp.MustCompile(`import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+['"]([^'"]+)['"]`)
@@ -343,7 +343,7 @@ func buildExpressEndpoint(file, method, rawPath, fullPath, bodyBlock string, lin
 
 var validExpressChainMethods = map[string]string{
 	"get": "GET", "post": "POST", "put": "PUT", "delete": "DELETE",
-	"patch": "PATCH", "head": "HEAD", "options": "OPTIONS",
+	"patch": "PATCH", "head": "HEAD", "options": "OPTIONS", "all": "ALL",
 }
 
 func extractChainedRoutes(file, content string, lines []string, filePfx string, localVars map[string]string) []ir.Endpoint {

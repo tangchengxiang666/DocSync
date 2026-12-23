@@ -37,13 +37,16 @@ func compareInternal(code, doc *ir.Contract, opts CompareOptions) *Report {
 	}
 	codeMap := map[endpointKey][]ir.Endpoint{}
 	docMap := map[endpointKey][]ir.Endpoint{}
+	docHasPath := map[string]bool{}
 	for _, ep := range code.Endpoints {
 		k := endpointKey{method: ep.Method, tmpl: TemplatePath(ep.Path)}
 		codeMap[k] = append(codeMap[k], ep)
 	}
 	for _, ep := range doc.Endpoints {
-		k := endpointKey{method: ep.Method, tmpl: TemplatePath(ep.Path)}
+		tmpl := TemplatePath(ep.Path)
+		k := endpointKey{method: ep.Method, tmpl: tmpl}
 		docMap[k] = append(docMap[k], ep)
+		docHasPath[tmpl] = true
 	}
 
 	keys := map[endpointKey]bool{}
@@ -72,6 +75,20 @@ func compareInternal(code, doc *ir.Contract, opts CompareOptions) *Report {
 		ce := codeMap[k]
 		de := docMap[k]
 		if len(ce) == 0 && len(de) > 0 {
+			if allCE := codeMap[endpointKey{method: "ALL", tmpl: k.tmpl}]; len(allCE) > 0 {
+				epC := allCE[0]
+				epD := de[0]
+				checked++
+				items := compareEndpoints(epC, epD, opts)
+				if len(items) > 0 {
+					sev := maxSeverity(items)
+					drifts = append(drifts, EndpointDrift{
+						Method: epD.Method, Path: epD.Path,
+						Severity: sev, SourceFile: epC.SourceFile, Line: epC.Line, Items: items,
+					})
+				}
+				continue
+			}
 			if opts.Scoped {
 				continue
 			}
@@ -100,6 +117,9 @@ func compareInternal(code, doc *ir.Contract, opts CompareOptions) *Report {
 			continue
 		}
 		if len(de) == 0 && len(ce) > 0 {
+			if k.method == "ALL" && docHasPath[k.tmpl] {
+				continue
+			}
 			for _, ep := range ce {
 				checked++
 				ct := ChangeTypeMissingInDoc

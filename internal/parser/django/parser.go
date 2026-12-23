@@ -19,8 +19,8 @@ var (
 	reRouterReg       = regexp.MustCompile(`router\.register\s*\(\s*r?['"]([^'"]+)['"]\s*,\s*(?:[\w.]+\.)?([A-Za-z_][A-Za-z0-9_]*)`)
 	reIncludePath     = regexp.MustCompile(`(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*include\s*\(\s*(?:\(\s*)?['"]([^'"]+)['"]`)
 	reIncludeRouter   = regexp.MustCompile(`(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*include\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\.urls\s*\)`)
-	rePath            = regexp.MustCompile(`path\s*\(\s*['"]([^'"]*)['"]\s*,\s*(?:[\w.]+\.)?([A-Za-z_][A-Za-z0-9_]*)(?:\.as_view\s*\(\s*\))?`)
-	reAsViewPath      = regexp.MustCompile(`path\s*\(\s*['"]([^'"]*)['"]\s*,\s*(?:[\w.]+\.)?([A-Za-z_][A-Za-z0-9_]*)\.as_view`)
+	rePath            = regexp.MustCompile(`\b(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*(?:[\w.]+\.)?([A-Za-z_][A-Za-z0-9_]*)(?:\.as_view\s*\(\s*\))?`)
+	reAsViewPath      = regexp.MustCompile(`\b(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*(?:[\w.]+\.)?([A-Za-z_][A-Za-z0-9_]*)\.as_view`)
 	reApiView         = regexp.MustCompile(`@api_view\s*\(\s*\[([^\]]+)\]`)
 	reClassView       = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*APIView`)
 	reClassVS         = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*(?:ModelViewSet|ViewSet|ReadOnlyModelViewSet)`)
@@ -30,8 +30,9 @@ var (
 	reSerField        = regexp.MustCompile(`^\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*serializers\.([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)`)
 	reSerClass        = regexp.MustCompile(`serializer_class\s*=\s*([A-Za-z_][A-Za-z0-9_]*)`)
 	reFuncName        = regexp.MustCompile(`^def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
-	reQuotedHTTP      = regexp.MustCompile(`['"](GET|POST|PUT|PATCH|DELETE)['"]`)
-	reDjangoParam     = regexp.MustCompile(`<(?:([a-z_]+):)?([^>]+)>`)
+	reQuotedHTTP       = regexp.MustCompile(`['"](GET|POST|PUT|PATCH|DELETE)['"]`)
+	reDjangoParam      = regexp.MustCompile(`<(?:([a-z_]+):)?([^>]+)>`)
+	reDjangoNamedGroup = regexp.MustCompile(`\(\?P<([A-Za-z_][A-Za-z0-9_]*)>([^)]*)\)`)
 )
 
 type Parser struct{}
@@ -377,10 +378,15 @@ func parseHTTPList(raw string) []string {
 }
 
 func normPath(p string) string {
+	p = strings.TrimSpace(p)
+	p = strings.TrimPrefix(p, "^")
+	p = strings.TrimSuffix(p, "$")
+	p = strings.TrimSuffix(p, "/?")
 	p = strings.Trim(p, "/")
 	if p == "" {
 		return "/"
 	}
+	p = reDjangoNamedGroup.ReplaceAllString(p, "{$1}")
 	p = reDjangoParam.ReplaceAllString(p, "{$2}")
 	return "/" + p
 }
@@ -398,6 +404,18 @@ func attachDjangoPathParams(ep *ir.Endpoint, rawPath string) {
 			case "int":
 				typeByName[name] = "integer"
 			default:
+				typeByName[name] = "string"
+			}
+		}
+		for _, m := range reDjangoNamedGroup.FindAllStringSubmatch(rawPath, -1) {
+			name := strings.TrimSpace(m[1])
+			pat := strings.TrimSpace(m[2])
+			if name == "" {
+				continue
+			}
+			if isDjangoIntRegex(pat) {
+				typeByName[name] = "integer"
+			} else if _, exists := typeByName[name]; !exists {
 				typeByName[name] = "string"
 			}
 		}
@@ -482,6 +500,11 @@ func dedupe(eps []ir.Endpoint) []ir.Endpoint {
 		return out[i].Method < out[j].Method
 	})
 	return out
+}
+
+func isDjangoIntRegex(pat string) bool {
+	pat = strings.TrimSpace(pat)
+	return pat == `\d+` || pat == `[0-9]+` || strings.HasPrefix(pat, `\d{`) || strings.HasPrefix(pat, `[0-9]{`)
 }
 
 func resolveDjangoIncludeFile(modPath string, files []string) string {

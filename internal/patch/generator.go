@@ -337,6 +337,14 @@ func writeEndpointOperation(paths map[string]any, ep ir.Endpoint, componentsSche
 		resp["200"] = map[string]any{"description": "OK"}
 	}
 	op["responses"] = resp
+	if strings.EqualFold(ep.Method, "ALL") {
+		for _, m := range []string{"get", "post"} {
+			if _, exists := pathItem[m]; !exists {
+				pathItem[m] = op
+			}
+		}
+		return
+	}
 	pathItem[strings.ToLower(ep.Method)] = op
 }
 

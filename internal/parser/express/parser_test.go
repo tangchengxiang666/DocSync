@@ -203,4 +203,45 @@ app.use('/api/v1/users', router);
 	}
 }
 
+func TestExpressAllRouteMatchesConcreteDocMethods(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "all.js"), []byte(`
+const express = require('express');
+const app = express();
+const router = express.Router();
+
+app.all('/ping', (req, res) => {
+  res.json({ ok: true });
+});
+
+app.get('/health', (req, res) => {
+  res.json({ status: 'up' });
+});
+
+router.all('/echo', (req, res) => {
+  res.json({ ok: true });
+});
+
+app.use('/api', router);
+`), 0o644)
+
+	code, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := &ir.Contract{
+		Endpoints: []ir.Endpoint{
+			{Method: "GET", Path: "/ping", Responses: map[string]*ir.Schema{"200": {Type: "object", Properties: map[string]*ir.Schema{"ok": {Type: "boolean"}}}}},
+			{Method: "POST", Path: "/ping", Responses: map[string]*ir.Schema{"200": {Type: "object", Properties: map[string]*ir.Schema{"ok": {Type: "boolean"}}}}},
+			{Method: "GET", Path: "/health", Responses: map[string]*ir.Schema{"200": {Type: "object", Properties: map[string]*ir.Schema{"status": {Type: "string"}}}}},
+			{Method: "POST", Path: "/api/echo", Responses: map[string]*ir.Schema{"200": {Type: "object", Properties: map[string]*ir.Schema{"ok": {Type: "boolean"}}}}},
+		},
+	}
+	rep := diff.Compare(code, doc)
+	if rep.ZombieCount != 0 || rep.WarningCount != 0 || rep.BreakingCount != 0 {
+		t.Fatalf("expected 0 drifts when app.all/router.all matches doc concrete methods, got %+v", rep.Endpoints)
+	}
+}
+
+
 
