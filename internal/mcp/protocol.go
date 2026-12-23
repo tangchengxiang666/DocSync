@@ -2,9 +2,28 @@ package mcp
 
 import "encoding/json"
 
-const protocolVersion = "2024-11-05"
+const defaultProtocolVersion = "2025-06-18"
+
+var supportedProtocolVersions = []string{
+	"2025-06-18",
+	"2025-03-26",
+	"2024-11-05",
+}
 
 const maxMessageSize = 16 << 20
+
+type initializeParams struct {
+	ProtocolVersion string `json:"protocolVersion"`
+}
+
+func negotiateProtocolVersion(requested string) string {
+	for _, v := range supportedProtocolVersions {
+		if requested == v {
+			return v
+		}
+	}
+	return defaultProtocolVersion
+}
 
 type jsonRPCRequest struct {
 	JSONRPC string          `json:"jsonrpc"`

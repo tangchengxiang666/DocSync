@@ -31,7 +31,7 @@ func TestMCPE2E(t *testing.T) {
 		stdin.Write(b)
 		stdin.WriteByte('\n')
 	}
-	writeReq("initialize", 1, map[string]any{"protocolVersion": protocolVersion})
+	writeReq("initialize", 1, map[string]any{"protocolVersion": defaultProtocolVersion})
 	stdin.WriteString(`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n")
 	writeReq("tools/list", 2, map[string]any{})
 	writeReq("tools/call", 3, map[string]any{
@@ -57,6 +57,87 @@ func TestMCPE2E(t *testing.T) {
 	}
 }
 
+func TestInitializeProtocolNegotiation(t *testing.T) {
+	tests := []struct {
+		name        string
+		requestLine string
+		wantVersion string
+		wantErrCode int
+	}{
+		{
+			name:        "latest supported version 2025-06-18",
+			requestLine: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
+			wantVersion: "2025-06-18",
+		},
+		{
+			name:        "supported version 2025-03-26",
+			requestLine: `{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`,
+			wantVersion: "2025-03-26",
+		},
+		{
+			name:        "legacy version 2024-11-05 compatibility",
+			requestLine: `{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}`,
+			wantVersion: "2024-11-05",
+		},
+		{
+			name:        "unsupported version falls back to default",
+			requestLine: `{"jsonrpc":"2.0","id":4,"method":"initialize","params":{"protocolVersion":"2099-01-01"}}`,
+			wantVersion: defaultProtocolVersion,
+		},
+		{
+			name:        "omitted params falls back to default",
+			requestLine: `{"jsonrpc":"2.0","id":5,"method":"initialize"}`,
+			wantVersion: defaultProtocolVersion,
+		},
+		{
+			name:        "invalid params returns invalid params error",
+			requestLine: `{"jsonrpc":"2.0","id":6,"method":"initialize","params":"bad"}`,
+			wantErrCode: -32602,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			if err := NewServer().Serve(strings.NewReader(tc.requestLine+"\n"), &stdout); err != nil {
+				t.Fatal(err)
+			}
+			var resp struct {
+				Result struct {
+					ProtocolVersion string         `json:"protocolVersion"`
+					Capabilities    map[string]any `json:"capabilities"`
+					ServerInfo      struct {
+						Name    string `json:"name"`
+						Version string `json:"version"`
+					} `json:"serverInfo"`
+				} `json:"result"`
+				Error *jsonRPCError `json:"error"`
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil {
+				t.Fatalf("unmarshal response %q: %v", stdout.String(), err)
+			}
+			if tc.wantErrCode != 0 {
+				if resp.Error == nil || resp.Error.Code != tc.wantErrCode {
+					t.Fatalf("error = %+v, want code %d", resp.Error, tc.wantErrCode)
+				}
+				return
+			}
+			if resp.Error != nil {
+				t.Fatalf("unexpected error: %+v", resp.Error)
+			}
+			if resp.Result.ProtocolVersion != tc.wantVersion {
+				t.Errorf("protocolVersion = %q, want %q", resp.Result.ProtocolVersion, tc.wantVersion)
+			}
+			if _, ok := resp.Result.Capabilities["tools"]; !ok {
+				t.Errorf("expected capabilities.tools to be present: %+v", resp.Result.Capabilities)
+			}
+			if resp.Result.ServerInfo.Name != "docsync" || resp.Result.ServerInfo.Version == "" {
+				t.Errorf("unexpected serverInfo: %+v", resp.Result.ServerInfo)
+			}
+		})
+	}
+}
+
 func TestListToolsAnnotations(t *testing.T) {
 	request := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}` + "\n")
 	var stdout bytes.Buffer
@@ -67,6 +148,7 @@ func TestListToolsAnnotations(t *testing.T) {
 		Result struct {
 			Tools []struct {
 				Name        string         `json:"name"`
+				Title       string         `json:"title"`
 				Annotations map[string]any `json:"annotations"`
 			} `json:"tools"`
 		} `json:"result"`
@@ -87,6 +169,12 @@ func TestListToolsAnnotations(t *testing.T) {
 			t.Fatalf("unexpected or duplicate tool %q", tool.Name)
 		}
 		delete(wantReadOnly, tool.Name)
+		if tool.Title == "" {
+			t.Errorf("%s.title is empty", tool.Name)
+		}
+		if title, _ := tool.Annotations["title"].(string); title == "" {
+			t.Errorf("%s.annotations.title is empty", tool.Name)
+		}
 		for key, want := range map[string]bool{
 			"readOnlyHint":    readOnly,
 			"destructiveHint": !readOnly,
