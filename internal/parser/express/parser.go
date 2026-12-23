@@ -16,6 +16,7 @@ var skipDirs = map[string]bool{
 
 var (
 	reRouteCall    = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(get|post|put|delete|patch|head|options)\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]`)
+	reChainRoute   = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*route\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*\)`)
 	reUseMount     = regexp.MustCompile(`\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*use\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)`)
 	reImportDef    = regexp.MustCompile(`import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+['"]([^'"]+)['"]`)
 	reRequireDef   = regexp.MustCompile(`(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)`)
@@ -155,52 +156,11 @@ func (p *Parser) parseFiles(srcDir string, files []string, filter map[string]boo
 			}
 			fullPath := ir.NormalizeHTTPPath(ir.JoinPaths(routePrefix, convertExpressPath(rawPath)))
 			bodyBlock := extractHandlerBlock(lines, idx)
-
-			ep := ir.Endpoint{
-				Method:     method,
-				Path:       fullPath,
-				Summary:    extractPrecedingComment(lines, idx),
-				SourceFile: f,
-				Line:       idx + 1,
-			}
-
-			// Path parameters
-			for _, pm := range reColonParam.FindAllStringSubmatch(rawPath, -1) {
-				ep.Parameters = append(ep.Parameters, ir.Parameter{
-					Name:     pm[1],
-					In:       "path",
-					Required: true,
-					Schema:   &ir.Schema{Type: "string"},
-				})
-			}
-
-			// Query parameters
-			seenQ := map[string]bool{}
-			for _, qName := range extractReqFields(bodyBlock, reQueryDot, reQueryDestr) {
-				if !seenQ[qName] {
-					seenQ[qName] = true
-					ep.Parameters = append(ep.Parameters, ir.Parameter{
-						Name:     qName,
-						In:       "query",
-						Required: false,
-						Schema:   &ir.Schema{Type: "string"},
-					})
-				}
-			}
-
-			// Request body fields
-			bodyFields := extractReqFields(bodyBlock, reBodyDot, reBodyDestr)
-			if len(bodyFields) > 0 {
-				props := map[string]*ir.Schema{}
-				for _, bf := range bodyFields {
-					props[bf] = &ir.Schema{Type: "string"}
-				}
-				ep.RequestBody = &ir.Schema{Type: "object", Properties: props}
-			}
-
-			ep.Responses = map[string]*ir.Schema{"200": extractExpressResponseSchema(bodyBlock)}
-			endpoints = append(endpoints, ep)
+			endpoints = append(endpoints, buildExpressEndpoint(f, method, rawPath, fullPath, bodyBlock, lines, idx))
 		}
+
+		// Also extract chained routes: app.route('/items').get(...).post(...)
+		endpoints = append(endpoints, extractChainedRoutes(f, content, lines, prefix, localVarPrefix[f])...)
 	}
 
 	sort.Slice(endpoints, func(i, j int) bool {
@@ -340,3 +300,159 @@ func isJSIdent(s string) bool {
 	}
 	return true
 }
+
+func buildExpressEndpoint(file, method, rawPath, fullPath, bodyBlock string, lines []string, lineIdx int) ir.Endpoint {
+	ep := ir.Endpoint{
+		Method:     method,
+		Path:       fullPath,
+		Summary:    extractPrecedingComment(lines, lineIdx),
+		SourceFile: file,
+		Line:       lineIdx + 1,
+	}
+	for _, pm := range reColonParam.FindAllStringSubmatch(rawPath, -1) {
+		ep.Parameters = append(ep.Parameters, ir.Parameter{
+			Name:     pm[1],
+			In:       "path",
+			Required: true,
+			Schema:   &ir.Schema{Type: "string"},
+		})
+	}
+	seenQ := map[string]bool{}
+	for _, qName := range extractReqFields(bodyBlock, reQueryDot, reQueryDestr) {
+		if !seenQ[qName] {
+			seenQ[qName] = true
+			ep.Parameters = append(ep.Parameters, ir.Parameter{
+				Name:     qName,
+				In:       "query",
+				Required: false,
+				Schema:   &ir.Schema{Type: "string"},
+			})
+		}
+	}
+	bodyFields := extractReqFields(bodyBlock, reBodyDot, reBodyDestr)
+	if len(bodyFields) > 0 {
+		props := map[string]*ir.Schema{}
+		for _, bf := range bodyFields {
+			props[bf] = &ir.Schema{Type: "string"}
+		}
+		ep.RequestBody = &ir.Schema{Type: "object", Properties: props}
+	}
+	ep.Responses = map[string]*ir.Schema{"200": extractExpressResponseSchema(bodyBlock)}
+	return ep
+}
+
+var validExpressChainMethods = map[string]string{
+	"get": "GET", "post": "POST", "put": "PUT", "delete": "DELETE",
+	"patch": "PATCH", "head": "HEAD", "options": "OPTIONS",
+}
+
+func extractChainedRoutes(file, content string, lines []string, filePfx string, localVars map[string]string) []ir.Endpoint {
+	var out []ir.Endpoint
+	matches := reChainRoute.FindAllStringSubmatchIndex(content, -1)
+	for _, loc := range matches {
+		rawRecv := content[loc[2]:loc[3]]
+		recv := strings.ToLower(rawRecv)
+		if recv == "axios" || recv == "http" || recv == "https" || recv == "client" || recv == "console" || recv == "map" {
+			continue
+		}
+		rawPath := content[loc[4]:loc[5]]
+		routePrefix := filePfx
+		if lp := localVars[rawRecv]; lp != "" {
+			routePrefix = ir.JoinPaths(routePrefix, lp)
+		}
+		fullPath := ir.NormalizeHTTPPath(ir.JoinPaths(routePrefix, convertExpressPath(rawPath)))
+
+		pos := loc[1]
+		for pos < len(content) {
+			pos = skipJSWhitespaceAndComments(content, pos)
+			if pos >= len(content) || content[pos] != '.' {
+				break
+			}
+			pos++ // skip '.'
+			pos = skipJSWhitespaceAndComments(content, pos)
+			mStart := pos
+			for pos < len(content) && ((content[pos] >= 'a' && content[pos] <= 'z') || (content[pos] >= 'A' && content[pos] <= 'Z')) {
+				pos++
+			}
+			methodWord := strings.ToLower(content[mStart:pos])
+			pos = skipJSWhitespaceAndComments(content, pos)
+			if pos >= len(content) || content[pos] != '(' {
+				break
+			}
+			argEnd := findMatchingParen(content, pos)
+			if argEnd < 0 {
+				break
+			}
+			if httpMethod, ok := validExpressChainMethods[methodWord]; ok {
+				bodyBlock := content[pos+1 : argEnd]
+				lineIdx := strings.Count(content[:mStart], "\n")
+				out = append(out, buildExpressEndpoint(file, httpMethod, rawPath, fullPath, bodyBlock, lines, lineIdx))
+			}
+			pos = argEnd + 1
+		}
+	}
+	return out
+}
+
+func skipJSWhitespaceAndComments(s string, pos int) int {
+	for pos < len(s) {
+		switch {
+		case s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n':
+			pos++
+		case pos+1 < len(s) && s[pos] == '/' && s[pos+1] == '/':
+			nl := strings.IndexByte(s[pos:], '\n')
+			if nl < 0 {
+				return len(s)
+			}
+			pos += nl + 1
+		case pos+1 < len(s) && s[pos] == '/' && s[pos+1] == '*':
+			end := strings.Index(s[pos+2:], "*/")
+			if end < 0 {
+				return len(s)
+			}
+			pos += end + 4
+		default:
+			return pos
+		}
+	}
+	return pos
+}
+
+func findMatchingParen(s string, openPos int) int {
+	depth := 0
+	var quote byte
+	for i := openPos; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '/' && i+1 < len(s) && s[i+1] == '/' {
+			nl := strings.IndexByte(s[i:], '\n')
+			if nl < 0 {
+				return -1
+			}
+			i += nl
+			continue
+		}
+		switch ch {
+		case '\'', '"', '`':
+			quote = ch
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+

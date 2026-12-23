@@ -189,43 +189,141 @@ func parseTSFields(body string) []tsField {
 func parseController(src, file string) []methodRoute {
 	src = strings.ReplaceAll(src, "\r\n", "\n")
 	scan := stripCommentsOnly(src)
-	ctrlPath := controllerPathAt(scan, 0)
+	ctrlPaths := []string{""}
 	var routes []methodRoute
 	methodRe := regexp.MustCompile(`@(Get|Post|Put|Delete|Patch)\s*\(\s*['"]?([^'")]*?)['"]?\s*\)`)
-	ctrlRe := regexp.MustCompile(`@Controller\s*\(\s*['"]([^'"]*)['"]\s*\)`)
 	lines := strings.Split(scan, "\n")
 	rawLines := strings.Split(src, "\n")
 	for i, line := range lines {
-		if m := ctrlRe.FindStringSubmatch(line); len(m) > 1 {
-			ctrlPath = nestPathToOpenAPI(m[1])
+		if strings.Contains(line, "@Controller") {
+			if parsed, ok := parseControllerDecorator(lines, i); ok {
+				ctrlPaths = parsed
+			}
 		}
 		m := methodRe.FindStringSubmatch(line)
 		if m == nil {
 			continue
 		}
-		mr := methodRoute{
-			method:   strings.ToUpper(m[1]),
-			path:     nestPathToOpenAPI(m[2]),
-			ctrlPath: ctrlPath,
-			file:     file,
-			line:     i + 1,
-		}
-		mr.params, mr.returnType = collectMethodSig(rawLines, i)
+		params, ret := collectMethodSig(rawLines, i)
+		okType := ""
 		for _, l := range lines[max(0, i-3):i] {
 			if strings.Contains(l, "@ApiOkResponse") {
-				mr.okType = extractTypeFromDeco(l)
+				okType = extractTypeFromDeco(l)
 			}
 		}
-		routes = append(routes, mr)
+		for _, cp := range ctrlPaths {
+			routes = append(routes, methodRoute{
+				method:     strings.ToUpper(m[1]),
+				path:       nestPathToOpenAPI(m[2]),
+				ctrlPath:   cp,
+				file:       file,
+				line:       i + 1,
+				params:     params,
+				returnType: ret,
+				okType:     okType,
+			})
+		}
 	}
 	return routes
 }
 
-func controllerPathAt(scan string, from int) string {
-	if m := regexp.MustCompile(`@Controller\s*\(\s*['"]([^'"]*)['"]\s*\)`).FindStringSubmatch(scan[from:]); len(m) > 1 {
-		return nestPathToOpenAPI(m[1])
+var (
+	reCtrlQuoted  = regexp.MustCompile(`['"\x60]([^'"\x60]*)['"\x60]`)
+	reCtrlObjPath = regexp.MustCompile(`\bpath\s*:\s*(\[[^\]]*\]|['"\x60][^'"\x60]*['"\x60])`)
+)
+
+func parseControllerDecorator(lines []string, startIdx int) ([]string, bool) {
+	idx := strings.Index(lines[startIdx], "@Controller")
+	if idx < 0 {
+		return nil, false
 	}
-	return ""
+	var buf strings.Builder
+	buf.WriteString(lines[startIdx][idx:])
+	for j := startIdx + 1; j < len(lines) && j <= startIdx+15; j++ {
+		s := buf.String()
+		if lp := strings.IndexByte(s, '('); lp >= 0 {
+			if _, ok := balancedParenContent(s[lp:]); ok {
+				break
+			}
+		}
+		buf.WriteByte(' ')
+		buf.WriteString(lines[j])
+	}
+	full := buf.String()
+	lp := strings.IndexByte(full, '(')
+	if lp < 0 {
+		return nil, false
+	}
+	arg, ok := balancedParenContent(full[lp:])
+	if !ok {
+		return nil, false
+	}
+	arg = strings.TrimSpace(arg)
+	if arg == "" {
+		return []string{""}, true
+	}
+	// Object form: @Controller({ path: 'items', version: '1' }) or @Controller({ path: ['items', 'goods'] })
+	if strings.HasPrefix(arg, "{") {
+		if pm := reCtrlObjPath.FindStringSubmatch(arg); len(pm) > 1 {
+			return extractQuotedPaths(pm[1]), true
+		}
+		return []string{""}, true
+	}
+	// Array form: @Controller(['items', 'goods'])
+	if strings.HasPrefix(arg, "[") {
+		paths := extractQuotedPaths(arg)
+		if len(paths) == 0 {
+			return []string{""}, true
+		}
+		return paths, true
+	}
+	// String form: @Controller('items')
+	paths := extractQuotedPaths(arg)
+	if len(paths) == 0 {
+		return []string{""}, true
+	}
+	return paths, true
+}
+
+func balancedParenContent(s string) (string, bool) {
+	if len(s) == 0 || s[0] != '(' {
+		return "", false
+	}
+	depth := 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"', '`':
+			quote = ch
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return s[1:i], true
+			}
+		}
+	}
+	return "", false
+}
+
+func extractQuotedPaths(raw string) []string {
+	var out []string
+	for _, m := range reCtrlQuoted.FindAllStringSubmatch(raw, -1) {
+		out = append(out, nestPathToOpenAPI(m[1]))
+	}
+	return out
 }
 
 func collectMethodSig(lines []string, decoLine int) (params, ret string) {
