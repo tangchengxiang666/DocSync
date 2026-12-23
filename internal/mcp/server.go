@@ -250,11 +250,25 @@ func toolDefinitions() []map[string]any {
 			"config":              map[string]any{"type": "string"},
 		},
 	}
+	// Both read-only tools can load a remote spec, but only return data to the caller.
+	readAnnotations := map[string]bool{
+		"readOnlyHint":    true,
+		"destructiveHint": false,
+		"idempotentHint":  true,
+		"openWorldHint":   true,
+	}
+	// Annotations cover dry_run=false as well, when existing docs may be overwritten.
+	syncAnnotations := map[string]bool{
+		"readOnlyHint":    false,
+		"destructiveHint": true,
+		"idempotentHint":  false,
+		"openWorldHint":   true,
+	}
 	return []map[string]any{
-		{"name": "check_api_drift", "description": "Compare API code vs OpenAPI", "inputSchema": checkSchema},
-		{"name": "generate_openapi_patch", "description": "Generate incremental OpenAPI patch", "inputSchema": patchSchema},
-		{"name": "sync_to_apifox", "description": "Sync drift patch to Apifox", "inputSchema": syncSchema},
-		{"name": "sync_api_docs", "description": "Sync drift patch to Apifox/Postman/YApi/ApiPost", "inputSchema": syncAPISchema},
+		{"name": "check_api_drift", "description": "Compare API code vs OpenAPI", "inputSchema": checkSchema, "annotations": readAnnotations},
+		{"name": "generate_openapi_patch", "description": "Generate incremental OpenAPI patch", "inputSchema": patchSchema, "annotations": readAnnotations},
+		{"name": "sync_to_apifox", "description": "Preview an Apifox sync or update existing API docs when dry_run=false", "inputSchema": syncSchema, "annotations": syncAnnotations},
+		{"name": "sync_api_docs", "description": "Preview a sync or update a local spec, Apifox, Postman, YApi or ApiPost when dry_run=false", "inputSchema": syncAPISchema, "annotations": syncAnnotations},
 	}
 }
 

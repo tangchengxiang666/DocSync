@@ -4,6 +4,7 @@
 
 [![Release](https://img.shields.io/github/v/release/tangchengxiang666/DocSync)](https://github.com/tangchengxiang666/DocSync/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/tangchengxiang666/DocSync/ci.yml?label=CI)](https://github.com/tangchengxiang666/DocSync/actions/workflows/ci.yml)
+[![M8ven Score](https://m8ven.ai/badge/mcp/tangchengxiang666/docsync)](https://m8ven.ai/mcp/tangchengxiang666/docsync?s=readme)
 [![JetBrains Plugin](https://img.shields.io/badge/JetBrains%20Marketplace-DocSync-000000?logo=jetbrains)](https://plugins.jetbrains.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 

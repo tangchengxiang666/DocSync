@@ -57,6 +57,52 @@ func TestMCPE2E(t *testing.T) {
 	}
 }
 
+func TestListToolsAnnotations(t *testing.T) {
+	request := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}` + "\n")
+	var stdout bytes.Buffer
+	if err := NewServer().Serve(request, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	var resp struct {
+		Result struct {
+			Tools []struct {
+				Name        string         `json:"name"`
+				Annotations map[string]any `json:"annotations"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+
+	wantReadOnly := map[string]bool{
+		"check_api_drift":        true,
+		"generate_openapi_patch": true,
+		"sync_to_apifox":         false,
+		"sync_api_docs":          false,
+	}
+	for _, tool := range resp.Result.Tools {
+		readOnly, ok := wantReadOnly[tool.Name]
+		if !ok {
+			t.Fatalf("unexpected or duplicate tool %q", tool.Name)
+		}
+		delete(wantReadOnly, tool.Name)
+		for key, want := range map[string]bool{
+			"readOnlyHint":    readOnly,
+			"destructiveHint": !readOnly,
+			"idempotentHint":  readOnly,
+			"openWorldHint":   true,
+		} {
+			if got := tool.Annotations[key]; got != want {
+				t.Errorf("%s.annotations.%s = %v, want %t", tool.Name, key, got, want)
+			}
+		}
+	}
+	if len(wantReadOnly) != 0 {
+		t.Errorf("missing tools: %v", wantReadOnly)
+	}
+}
+
 func TestToolCallUnknown(t *testing.T) {
 	var stdin, stdout bytes.Buffer
 	b, _ := json.Marshal(map[string]any{
