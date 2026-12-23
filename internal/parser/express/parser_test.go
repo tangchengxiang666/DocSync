@@ -154,3 +154,53 @@ app.use('/api/stock', router);
 	}
 }
 
+func TestExpressChainedRouteMethods(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "chained.js"), []byte(`
+const express = require('express');
+const app = express();
+const router = express.Router();
+
+app.route('/items')
+  .get((req, res) => {
+    const { page } = req.query;
+    res.json({ items: [], page });
+  })
+  .post((req, res) => {
+    const { name } = req.body;
+    res.json({ name });
+  });
+
+router.route('/:id')
+  .get((req, res) => {
+    res.json({ id: req.params.id });
+  })
+  .delete((req, res) => {
+    res.json({ ok: true });
+  });
+
+app.use('/api/v1/users', router);
+`), 0o644)
+
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, ep := range c.Endpoints {
+		got[ep.Method+" "+ep.Path] = true
+	}
+	want := []string{
+		"GET /items",
+		"POST /items",
+		"GET /api/v1/users/{id}",
+		"DELETE /api/v1/users/{id}",
+	}
+	for _, w := range want {
+		if !got[w] {
+			t.Fatalf("missing %s in %v", w, got)
+		}
+	}
+}
+
+

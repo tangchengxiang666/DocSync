@@ -73,3 +73,54 @@ export class C {
 		t.Fatal("expected endpoints")
 	}
 }
+
+func TestControllerObjectAndArrayPaths(t *testing.T) {
+	dir := t.TempDir()
+	src := `
+import { Controller, Get, Post } from '@nestjs/common';
+
+@Controller({ path: 'items', version: '1' })
+export class ItemsController {
+  @Get()
+  list() {}
+}
+
+@Controller(['goods', 'products'])
+export class GoodsController {
+  @Post('create')
+  create() {}
+}
+
+@Controller({
+  path: ['v2/orders', 'v2/sales'],
+  version: '2',
+})
+export class OrdersController {
+  @Get(':id')
+  detail() {}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "multi.controller.ts"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, ep := range c.Endpoints {
+		got[ep.Method+" "+ep.Path] = true
+	}
+	want := []string{
+		"GET /items",
+		"POST /goods/create",
+		"POST /products/create",
+		"GET /v2/orders/{id}",
+		"GET /v2/sales/{id}",
+	}
+	for _, w := range want {
+		if !got[w] {
+			t.Fatalf("missing %s in %v", w, got)
+		}
+	}
+}
