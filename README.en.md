@@ -72,10 +72,10 @@ docsync patch --src ./src/main/java --apifox-project 7319597 --sync-apifox
 
 | Dimension | Supported |
 |---|---|
-| **Frameworks** | Spring Boot (Java & Kotlin), Gin (Go), FastAPI (Python), Flask (Python), NestJS (TS), Express (JS/TS) (`--lang auto`) |
-| **Spec Formats** | Swagger 2.0, OpenAPI 3.0, OpenAPI 3.1 (local file / remote URL / Apifox) |
-| **Interfaces** | CLI, Interactive TUI (`docsync ui`), CI/CD Gate, MCP Server (Cursor / Claude / Codex) |
-| **IDE Plugin** | **[DocSync for JetBrains](https://github.com/tangchengxiang666/DocSync-JetBrains)** (live on JetBrains Marketplace — search `DocSync` in IDEA / GoLand / PyCharm / WebStorm) |
+| **Frameworks** | Spring Boot (Java & Kotlin), Gin (Go), FastAPI (Python), Flask (Python), Django (Python), NestJS (TS), Express (JS/TS), ASP.NET Core (C#) (`--lang auto`) |
+| **Spec Formats** | Swagger 2.0, OpenAPI 3.0, OpenAPI 3.1 (local file / remote URL / Apifox / zero-spec source diff) |
+| **Interfaces** | CLI (`check` / `patch` / `diff` / `export` / `changelog`), Interactive TUI (`docsync ui`), CI/CD Gate, MCP Server (Cursor / Claude / Codex) |
+| **IDE Plugin** | **[DocSync for JetBrains](https://github.com/tangchengxiang666/DocSync-JetBrains)** (IDEA / GoLand / PyCharm / WebStorm / Rider 2024.1+ — Git pre-commit gate, 1-click `.http` generation, inline drift annotations & native side-by-side diff) |
 
 ---
 
@@ -83,9 +83,11 @@ docsync patch --src ./src/main/java --apifox-project 7319597 --sync-apifox
 
 All advanced options, CLI flags, and integration guides live on the **[DocSync Documentation Website](https://docsync.tangchengxiang.win:8443)**:
 
+- [Source-to-Source Diff (`docsync diff`) & Zero-Spec Export (`docsync export`)](https://docsync.tangchengxiang.win:8443/#docs/diff)
 - [Incremental Scanning (`--git-diff` / `--git-staged` / `--file`)](https://docsync.tangchengxiang.win:8443/#docs/incremental)
-- [Apifox Sync Options (modules, folder paths, overwrite strategies, batch files)](https://docsync.tangchengxiang.win:8443/#docs/patch)
-- [`.docsyncrc.yaml` Configuration & Ignore Rules](https://docsync.tangchengxiang.win:8443/#docs/config)
+- [Apifox Sync, In-Place Merge (`--apply`) & Zombie Deprecation (`--deprecate-zombies`)](https://docsync.tangchengxiang.win:8443/#docs/patch)
+- [API Changelog & Webhook Notifications (`docsync changelog`)](https://docsync.tangchengxiang.win:8443/#docs/changelog)
+- [`.docsyncrc.yaml` Configuration & Unified `--ignore-file` Rules](https://docsync.tangchengxiang.win:8443/#docs/config)
 - [GitHub Actions & GitLab CI Templates](https://docsync.tangchengxiang.win:8443/#docs/ci)
 - [MCP Server Setup (Cursor / Claude / Codex)](https://docsync.tangchengxiang.win:8443/#docs/mcp)
 - [JetBrains IDE Plugin Guide](https://docsync.tangchengxiang.win:8443/#plugin)
