@@ -18,7 +18,10 @@ type initOptions struct {
 	lang          string
 	spec          string
 	specURL       string
-	apifoxProject string
+	apifoxProject     string
+	postmanCollection string
+	yapiURL           string
+	apipostProject    string
 	output        string
 	force         bool
 	uiLang        string
@@ -62,6 +65,9 @@ func newInit() *cobra.Command {
 	cmd.Flags().StringVar(&opts.spec, "spec", "", "local OpenAPI 3.0 file path")
 	cmd.Flags().StringVar(&opts.specURL, "spec-url", "", "remote OpenAPI HTTP(S) URL")
 	cmd.Flags().StringVar(&opts.apifoxProject, "apifox-project", "", "Apifox project ID")
+	cmd.Flags().StringVar(&opts.postmanCollection, "postman-collection", "", "local Postman Collection path or remote UID")
+	cmd.Flags().StringVar(&opts.yapiURL, "yapi-url", "", "YApi server root URL")
+	cmd.Flags().StringVar(&opts.apipostProject, "apipost-project", "", "ApiPost project ID")
 	cmd.Flags().StringVar(&opts.output, "output", ".docsyncrc.yaml", "output config file path")
 	cmd.Flags().BoolVar(&opts.force, "force", false, "overwrite existing config file")
 	return cmd
@@ -93,8 +99,17 @@ func runInit(opts initOptions, out io.Writer) error {
 	if strings.TrimSpace(opts.apifoxProject) != "" {
 		docCount++
 	}
+	if strings.TrimSpace(opts.postmanCollection) != "" {
+		docCount++
+	}
+	if strings.TrimSpace(opts.yapiURL) != "" {
+		docCount++
+	}
+	if strings.TrimSpace(opts.apipostProject) != "" {
+		docCount++
+	}
 	if docCount > 1 {
-		return fmt.Errorf("at most one of --spec, --spec-url, or --apifox-project may be specified")
+		return fmt.Errorf("at most one document source flag may be specified (--spec, --spec-url, --apifox-project, --postman-collection, --yapi-url, --apipost-project)")
 	}
 
 	// Validate explicit --lang if provided
@@ -149,13 +164,18 @@ func runInit(opts initOptions, out io.Writer) error {
 	specVal := strings.TrimSpace(opts.spec)
 	specURLVal := strings.TrimSpace(opts.specURL)
 	apifoxVal := strings.TrimSpace(opts.apifoxProject)
+	postmanVal := strings.TrimSpace(opts.postmanCollection)
+	yapiVal := strings.TrimSpace(opts.yapiURL)
+	apipostVal := strings.TrimSpace(opts.apipostProject)
 	if docCount == 0 {
 		if found := detectSpecFile(workDir); found != "" {
 			specVal = found
+		} else if found := detectPostmanCollection(workDir); found != "" {
+			postmanVal = found
 		}
 	}
 
-	content := renderInitConfig(resolvedLang, srcVal, specVal, specURLVal, apifoxVal)
+	content := renderInitConfig(resolvedLang, srcVal, specVal, specURLVal, apifoxVal, postmanVal, yapiVal, apipostVal)
 	if dir := filepath.Dir(outputPath); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("create directory: %w", err)
@@ -227,7 +247,22 @@ func detectSpecFile(workDir string) string {
 	return ""
 }
 
-func renderInitConfig(lang, src, spec, specURL, apifoxProject string) string {
+func detectPostmanCollection(workDir string) string {
+	for _, root := range []string{".", "docs"} {
+		pattern := filepath.Join(workDir, root, "*.postman_collection.json")
+		matches, _ := filepath.Glob(pattern)
+		if len(matches) > 0 {
+			rel, err := filepath.Rel(workDir, matches[0])
+			if err != nil {
+				return matches[0]
+			}
+			return "./" + filepath.ToSlash(rel)
+		}
+	}
+	return ""
+}
+
+func renderInitConfig(lang, src, spec, specURL, apifoxProject, postmanCollection, yapiURL, apipostProject string) string {
 	var b strings.Builder
 	b.WriteString("# =============================================================================\n")
 	b.WriteString("# DocSync 配置文件（由 `docsync init` 自动生成）\n")
@@ -262,11 +297,23 @@ func renderInitConfig(lang, src, spec, specURL, apifoxProject string) string {
 		fmt.Fprintf(&b, "spec: %s\n", yamlQuoteIfNeeded(spec))
 		b.WriteString("# spec_url: https://api.example.com/v3/api-docs\n")
 		b.WriteString("# apifox_project: \"YOUR_PROJECT_ID\" # 需配合环境变量 APIFOX_ACCESS_TOKEN\n")
+	case postmanCollection != "":
+		fmt.Fprintf(&b, "postman_collection: %s\n", yamlQuoteIfNeeded(postmanCollection))
+		b.WriteString("# 远程 Collection UID 模式需环境变量 POSTMAN_API_KEY\n")
+	case yapiURL != "":
+		fmt.Fprintf(&b, "yapi_url: %s\n", yamlQuoteIfNeeded(yapiURL))
+		b.WriteString("# YAPI_TOKEN 环境变量；yapi_project / yapi_cat 等见官方文档\n")
+	case apipostProject != "":
+		fmt.Fprintf(&b, "apipost_project: %q\n", apipostProject)
+		b.WriteString("# APIPOST_TOKEN 环境变量\n")
 	default:
 		b.WriteString("spec: ./openapi.yaml # 方式 A：本地 OpenAPI 3.0 JSON/YAML 文件\n")
 		b.WriteString("# spec_url: https://api.example.com/v3/api-docs # 方式 B：远程 Swagger/OpenAPI URL\n")
 		b.WriteString("# apifox_project: \"YOUR_PROJECT_ID\" # 方式 C：Apifox 项目 ID（需配合环境变量 APIFOX_ACCESS_TOKEN）\n")
 		b.WriteString("# apifox_base_url: https://api.apifox.com # 私有化部署 Apifox 时填写\n")
+		b.WriteString("# postman_collection: ./api.postman_collection.json # 或远程 Collection UID（POSTMAN_API_KEY）\n")
+		b.WriteString("# yapi_url: https://yapi.company.com # YApi 根地址（YAPI_TOKEN）\n")
+		b.WriteString("# apipost_project: \"YOUR_PROJECT_ID\" # ApiPost 项目（APIPOST_TOKEN）\n")
 	}
 
 	b.WriteString("\n# 4. 报告输出格式：text（终端彩色）| markdown（适合 PR 评论）| json\n")

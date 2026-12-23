@@ -149,3 +149,35 @@ func TestTUIEditApifoxModuleFolderAndSyncProgress(t *testing.T) {
 		t.Fatalf("expected completed sync status, got syncing=%v msg=%q", m.syncing, m.statusMsg)
 	}
 }
+
+func TestTUINonApifoxEditTargetLiveInputAndEsc(t *testing.T) {
+	m := sampleModel(t)
+	m.opts.SyncPlatform = "postman"
+	m.opts.PostmanCollection = filepath.Join(t.TempDir(), "demo.postman_collection.json")
+	if err := os.WriteFile(m.opts.PostmanCollection, []byte(`{"info":{"name":"d"},"item":[]}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = next.(Model)
+	if m.editTargetStep != 3 || !m.resumeConfirm {
+		t.Fatalf("step=%d resume=%v", m.editTargetStep, m.resumeConfirm)
+	}
+	for _, r := range "Ord" {
+		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = next.(Model)
+	}
+	view := m.View()
+	if !strings.Contains(view, "Ord") || !strings.Contains(view, "█") {
+		t.Fatalf("expected live edit in view:\n%s", view)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(Model)
+	if m.editTargetStep != 0 || !m.confirmSync || m.editInput != "" {
+		t.Fatalf("after esc: step=%d confirm=%v input=%q", m.editTargetStep, m.confirmSync, m.editInput)
+	}
+}

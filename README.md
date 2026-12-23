@@ -7,7 +7,7 @@
 [![JetBrains Plugin](https://img.shields.io/badge/JetBrains%20Marketplace-DocSync-000000?logo=jetbrains)](https://plugins.jetbrains.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**检查后端代码与 OpenAPI / Swagger / Apifox 文档是否一致，并将变动接口一键安全同步回 Apifox。**
+**检查后端代码与 OpenAPI / Swagger / Apifox / Postman / YApi / ApiPost 文档是否一致，并将变动接口增量同步回对应平台。**
 
 无需启动服务，纯静态扫描控制器与 DTO/VO，自动拦截破坏性变更（字段改类型、删响应字段、新增必填参数）并生成最小增量补丁。
 
@@ -57,7 +57,19 @@ DocSync 漂移报告 — 共检测 4 个端点（3 处漂移，1 破坏性，1 �
   - 僵尸接口：文档中存在但代码中未找到
 ```
 
-### 3. 生成增量补丁并同步回 Apifox
+### 3. 生成增量补丁并同步回文档平台
+
+除 Apifox 外，还支持 Postman Collection（本地 v2.1 JSON 或远程 UID）、YApi（`import_data`）与 ApiPost OpenAPI 网关：
+
+```bash
+docsync patch --src ./src --postman-collection ./api.postman_collection.json --sync-postman
+docsync patch --src ./src --yapi-url https://yapi.example.com --sync-yapi --yapi-merge good
+docsync patch --src ./src --apipost-project YOUR_ID --sync-apipost
+```
+
+Token 请使用环境变量：`POSTMAN_API_KEY`、`YAPI_TOKEN`、`APIPOST_TOKEN`（勿写入 `.docsyncrc.yaml`）。
+
+### 3b. 同步回 Apifox（原有用法）
 
 ```bash
 # 仅同步有漂移的接口，自动复用 components.schemas ($ref)，绝不覆盖未改动接口
@@ -73,7 +85,7 @@ docsync patch --src ./src/main/java --apifox-project 7319597 --sync-apifox
 | 维度 | 支持内容 |
 |---|---|
 | **后端框架** | Spring Boot (Java & Kotlin)、Gin (Go)、FastAPI (Python)、Flask (Python)、Django (Python)、NestJS (TS)、Express (JS/TS)、ASP.NET Core (C#)（`--lang auto` 自动识别） |
-| **文档协议** | Swagger 2.0、OpenAPI 3.0、OpenAPI 3.1（本地文件 / 远程 URL / Apifox / 零文档源码直对） |
+| **文档协议** | Swagger 2.0、OpenAPI 3.0、OpenAPI 3.1（本地文件 / 远程 URL / Apifox / Postman Collection / YApi / ApiPost / 零文档源码直对） |
 | **使用形态** | CLI（`check` / `patch` / `diff` / `export` / `changelog`）、交互式 TUI（`docsync ui`）、CI/CD 门禁、MCP Server（Cursor / Claude / Codex） |
 | **IDE 插件** | **[DocSync for JetBrains](https://github.com/tangchengxiang666/DocSync-JetBrains)**（支持 IDEA / GoLand / PyCharm / WebStorm / Rider 2024.1+，含 Git 提交前契约门禁、一键生成 `.http` 调试请求、行内漂移波浪线与原生左右 Diff） |
 
@@ -97,7 +109,7 @@ docsync patch --src ./src/main/java --apifox-project 7319597 --sync-apifox
 
 ## 适用场景与边界
 
-- **最适合**：在 **Apifox** 或独立 OpenAPI/Swagger 文件中维护接口文档的团队，以及希望在 PR / CI 阶段零启动拦截 Breaking Change 的团队。
+- **最适合**：在 **Apifox**、**Postman**、**YApi**、**ApiPost** 或独立 OpenAPI/Swagger 文件中维护接口文档的团队，以及希望在 PR / CI 阶段零启动拦截 Breaking Change 的团队。
 - **静态分析边界**：无需启动服务也意味着不会执行运行期拦截器、全局异常包装（如 `@RestControllerAdvice`）或自定义序列化器；如需运行期真实响应校验，推荐与 [Schemathesis](https://github.com/schemathesis/schemathesis) 互补使用。
 - **自动生成文档团队**：若文档完全由 `springdoc` / `swag` / FastAPI 运行时自动导出，日常同步价值较小，可按需用于 PR 破坏性变更门禁。
 

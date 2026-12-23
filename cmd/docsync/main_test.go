@@ -70,7 +70,7 @@ func TestDocSourceMutualExclusion(t *testing.T) {
 func TestPatchOutput(t *testing.T) {
 	src, spec := demoPaths(t)
 	var buf bytes.Buffer
-	err := runPatch(sourceFlags{src: src, spec: spec}, checkOpts{}, "", "json", nil, false, 0, "", "", false, false, false, &buf, ioDiscard{})
+	err := runPatch(sourceFlags{src: src, spec: spec}, checkOpts{}, "", "json", nil, patchSyncOpts{}, 0, "", "", "", "", false, false, false, &buf, ioDiscard{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestPatchSyncApifoxWithSpec(t *testing.T) {
 	var out, errOut bytes.Buffer
 	err := runPatch(sourceFlags{
 		src: src, spec: spec, apifoxProject: "12345",
-	}, checkOpts{}, "", "json", nil, true, 0, "", "", true, false, false, &out, &errOut)
+	}, checkOpts{}, "", "json", nil, patchSyncOpts{apifox: true}, 0, "", "", "", "", true, false, false, &out, &errOut)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestPatchUnmatchedEndpointsFailsWithoutWritingOutput(t *testing.T) {
 		sourceFlags{src: src, spec: spec},
 		checkOpts{lang: "spring-boot", uiLang: "zh"},
 		outPath, "json", []string{"POST /social/report/pagexxx"},
-		false, 0, "", "", false, false, false, &outBuf, &errBuf,
+		patchSyncOpts{}, 0, "", "", "", "", false, false, false, &outBuf, &errBuf,
 	)
 	if err == nil {
 		t.Fatal("expected error when --endpoints matches 0 drifted endpoints")

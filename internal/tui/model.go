@@ -10,7 +10,12 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/tangchengxiang666/DocSync/internal/adapter"
 	"github.com/tangchengxiang666/DocSync/internal/adapter/apifox"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/apipost"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/postman"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/yapi"
+	"unicode"
 	"github.com/tangchengxiang666/DocSync/internal/diff"
 	"github.com/tangchengxiang666/DocSync/internal/i18n"
 	"github.com/tangchengxiang666/DocSync/internal/ir"
@@ -30,6 +35,20 @@ type Options struct {
 	ApifoxTargetFolder int
 	ApifoxToken        string
 	ApifoxBaseURL      string
+	SyncPlatform       string
+	PostmanCollection  string
+	PostmanAPIKey      string
+	PostmanBaseURL     string
+	PostmanTargetFolder string
+	YApiURL            string
+	YApiToken          string
+	YApiProject        int
+	YApiCat            string
+	YApiMerge          string
+	ApiPostProject     string
+	ApiPostToken       string
+	ApiPostURL         string
+	ApiPostTargetFolder string
 	ExportPath         string
 }
 
@@ -67,7 +86,7 @@ type Model struct {
 	syncCount      int
 	syncFrame      int
 	syncStarted    time.Time
-	editTargetStep int // 0=none, 1=moduleId, 2=folderId
+	editTargetStep int // 0=none, 1=moduleId, 2=folderId (Apifox), 3=folder path string (other platforms)
 	editInput      string
 	pendingModule  int
 	resumeConfirm  bool
@@ -169,10 +188,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case syncResultMsg:
 		m.syncing = false
 		if msg.err != nil {
-			m.statusMsg = i18n.T(m.lang, "tui.sync_err", msg.err)
+			m.statusMsg = i18n.T(m.lang, "tui.sync_err", m.opts.platformDisplay(), msg.err)
 			m.statusIsError = true
 		} else {
-			m.statusMsg = i18n.T(m.lang, "tui.sync_ok", msg.count)
+			m.statusMsg = i18n.T(m.lang, "tui.sync_ok", msg.count, m.opts.platformDisplay())
 			m.statusIsError = false
 		}
 		return m, nil
@@ -187,8 +206,39 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
+		if m.editTargetStep == 3 {
+			switch key {
+			case "esc":
+				m.editTargetStep = 0
+				m.editInput = ""
+				m.statusMsg = ""
+				if m.resumeConfirm {
+					m.resumeConfirm = false
+					m.confirmSync = true
+					m.statusMsg = m.formatConfirmSyncMsg(len(m.selectedKeys()))
+					m.statusIsError = false
+				}
+			case "backspace":
+				if len(m.editInput) > 0 {
+					r := []rune(m.editInput)
+					m.editInput = string(r[:len(r)-1])
+				}
+			case "enter":
+				m.applyStringTarget(m.editInput)
+				m.editTargetStep = 0
+				m.editInput = ""
+			default:
+				for _, r := range msg.Runes {
+					if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '/' || r == '_' || r == '-' || r == ' ' {
+						m.editInput += string(r)
+					}
+				}
+			}
+			return m, nil
+		}
+
 		// Edit Apifox module / folder ID inline modal
-		if m.editTargetStep > 0 {
+		if m.editTargetStep > 0 && m.editTargetStep < 3 {
 			switch key {
 			case "esc":
 				m.editTargetStep = 0
@@ -269,7 +319,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.beginEditTarget()
 			case "n", "N", "esc":
 				m.confirmSync = false
-				m.statusMsg = i18n.T(m.lang, "tui.sync_cancelled")
+				m.statusMsg = i18n.T(m.lang, "tui.sync_cancelled", m.opts.platformDisplay())
 				m.statusIsError = false
 			}
 			return m, nil
@@ -396,16 +446,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.statusMsg = i18n.T(m.lang, "tui.exported", sum.Count, m.opts.ExportPath)
 			m.statusIsError = false
 		case "m":
-			if m.opts.ApifoxProject == "" {
-				m.statusMsg = i18n.T(m.lang, "tui.apifox_not_configured")
+			if !m.opts.syncConfigured() {
+				m.statusMsg = i18n.T(m.lang, "tui.platform_not_configured", m.opts.platformDisplay())
 				m.statusIsError = true
 				return m, nil
 			}
 			m.resumeConfirm = false
 			m.beginEditTarget()
 		case "s":
-			if m.opts.ApifoxProject == "" {
-				m.statusMsg = i18n.T(m.lang, "tui.apifox_not_configured")
+			if !m.opts.syncConfigured() {
+				m.statusMsg = i18n.T(m.lang, "tui.platform_not_configured", m.opts.platformDisplay())
 				m.statusIsError = true
 				return m, nil
 			}
@@ -423,6 +473,94 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (o Options) syncConfigured() bool {
+	switch o.effectivePlatform() {
+	case "postman":
+		if o.PostmanCollection == "" {
+			return false
+		}
+		if postman.IsLocalCollectionPath(o.PostmanCollection, "") {
+			return true
+		}
+		return o.PostmanAPIKey != "" || os.Getenv("POSTMAN_API_KEY") != ""
+	case "yapi":
+		return o.YApiURL != "" && (o.YApiToken != "" || os.Getenv("YAPI_TOKEN") != "")
+	case "apipost":
+		return o.ApiPostProject != "" && (o.ApiPostToken != "" || os.Getenv("APIPOST_TOKEN") != "")
+	default:
+		return o.ApifoxProject != ""
+	}
+}
+
+func (o Options) syncTargetDesc() string {
+	switch o.effectivePlatform() {
+	case "postman":
+		return firstNonEmpty(o.PostmanTargetFolder, o.PostmanCollection)
+	case "yapi":
+		return firstNonEmpty(o.YApiCat, o.YApiURL)
+	case "apipost":
+		return firstNonEmpty(o.ApiPostTargetFolder, o.ApiPostProject)
+	default:
+		desc := o.ApifoxProject
+		if o.ApifoxModuleID > 0 {
+			desc += fmt.Sprintf(" (module=%d)", o.ApifoxModuleID)
+		}
+		if o.ApifoxTargetFolder > 0 {
+			desc += fmt.Sprintf(" (folder=%d)", o.ApifoxTargetFolder)
+		}
+		return desc
+	}
+}
+
+func (m *Model) applyStringTarget(raw string) {
+	val := strings.TrimSpace(raw)
+	switch m.opts.effectivePlatform() {
+	case "postman":
+		m.opts.PostmanTargetFolder = val
+	case "yapi":
+		m.opts.YApiCat = val
+	case "apipost":
+		m.opts.ApiPostTargetFolder = val
+	}
+	if m.resumeConfirm {
+		m.resumeConfirm = false
+		m.confirmSync = true
+		m.statusMsg = m.formatConfirmSyncMsg(len(m.selectedKeys()))
+	} else {
+		m.statusMsg = i18n.T(m.lang, "tui.target_updated_platform", m.opts.platformDisplay(), val)
+	}
+	m.statusIsError = false
+}
+
+func (o Options) effectivePlatform() string {
+	if o.SyncPlatform != "" {
+		return o.SyncPlatform
+	}
+	if o.PostmanCollection != "" {
+		return "postman"
+	}
+	if o.YApiURL != "" {
+		return "yapi"
+	}
+	if o.ApiPostProject != "" {
+		return "apipost"
+	}
+	return "apifox"
+}
+
+func (o Options) platformDisplay() string {
+	switch o.effectivePlatform() {
+	case "postman":
+		return "Postman"
+	case "yapi":
+		return "YApi"
+	case "apipost":
+		return "ApiPost"
+	default:
+		return "Apifox"
+	}
+}
+
 func (m Model) runApifoxSync(keys []string) tea.Cmd {
 	return func() tea.Msg {
 		raw, sum, err := patch.Generate(m.opts.Code, m.opts.Report, patch.Options{
@@ -433,23 +571,42 @@ func (m Model) runApifoxSync(keys []string) tea.Cmd {
 		if err != nil {
 			return syncResultMsg{err: err}
 		}
-		client := &apifox.Client{
-			ProjectID: m.opts.ApifoxProject,
-			ModuleID:  m.opts.ApifoxModuleID,
-			Token:     m.opts.ApifoxToken,
-			BaseURL:   m.opts.ApifoxBaseURL,
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if _, err := client.ImportOpenAPI(ctx, raw, apifox.ImportOptions{
-			ModuleID:       m.opts.ApifoxModuleID,
-			TargetFolderID: m.opts.ApifoxTargetFolder,
-			DryRun:         false,
-		}); err != nil {
+		switch m.opts.effectivePlatform() {
+		case "postman":
+			_, err = (&postman.Client{Collection: m.opts.PostmanCollection, APIKey: m.opts.PostmanAPIKey, BaseURL: m.opts.PostmanBaseURL}).Sync(ctx, raw, adapter.SyncOptions{
+				TargetFolderPath: m.opts.PostmanTargetFolder,
+			})
+		case "yapi":
+			_, err = (&yapi.Client{BaseURL: m.opts.YApiURL, Token: m.opts.YApiToken, ProjectID: m.opts.YApiProject, Cat: m.opts.YApiCat, Merge: m.opts.YApiMerge}).Sync(ctx, raw, adapter.SyncOptions{
+				YApiCat: m.opts.YApiCat, YApiMerge: m.opts.YApiMerge,
+			})
+		case "apipost":
+			_, err = (&apipost.Client{ProjectID: m.opts.ApiPostProject, Token: m.opts.ApiPostToken, BaseURL: m.opts.ApiPostURL}).Sync(ctx, raw, adapter.SyncOptions{
+				TargetFolderPath: m.opts.ApiPostTargetFolder,
+			})
+		default:
+			_, err = (&apifox.Client{
+				ProjectID: m.opts.ApifoxProject, ModuleID: m.opts.ApifoxModuleID, Token: m.opts.ApifoxToken, BaseURL: m.opts.ApifoxBaseURL,
+			}).ImportOpenAPI(ctx, raw, apifox.ImportOptions{
+				ModuleID: m.opts.ApifoxModuleID, TargetFolderID: m.opts.ApifoxTargetFolder, DryRun: false,
+			})
+		}
+		if err != nil {
 			return syncResultMsg{err: err}
 		}
 		return syncResultMsg{count: sum.Count}
 	}
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func (m Model) View() string {
@@ -485,9 +642,24 @@ func (m Model) View() string {
 	if ver == "" {
 		ver = "dev"
 	}
-	apifoxTag := ""
-	if m.opts.ApifoxProject != "" {
-		apifoxTag = fmt.Sprintf("  [Apifox:%s mod:%d dir:%d]", m.opts.ApifoxProject, m.opts.ApifoxModuleID, m.opts.ApifoxTargetFolder)
+	platformTag := ""
+	switch m.opts.effectivePlatform() {
+	case "postman":
+		if m.opts.PostmanCollection != "" {
+			platformTag = fmt.Sprintf("  [Postman:%s]", m.opts.PostmanCollection)
+		}
+	case "yapi":
+		if m.opts.YApiURL != "" {
+			platformTag = fmt.Sprintf("  [YApi:%s cat:%s]", m.opts.YApiURL, m.opts.YApiCat)
+		}
+	case "apipost":
+		if m.opts.ApiPostProject != "" {
+			platformTag = fmt.Sprintf("  [ApiPost:%s]", m.opts.ApiPostProject)
+		}
+	default:
+		if m.opts.ApifoxProject != "" {
+			platformTag = fmt.Sprintf("  [Apifox:%s mod:%d dir:%d]", m.opts.ApifoxProject, m.opts.ApifoxModuleID, m.opts.ApifoxTargetFolder)
+		}
 	}
 	headerLine := fmt.Sprintf("%s %s  %s  [%s]  [%s]%s",
 		titleStyle.Render(i18n.T(m.lang, "tui.title")),
@@ -495,7 +667,7 @@ func (m Model) View() string {
 		i18n.T(m.lang, "tui.stats", rep.CheckedEndpoints, rep.DriftedEndpoints, rep.BreakingCount, rep.WarningCount, rep.ZombieCount),
 		filterLabel,
 		strings.ToUpper(string(m.lang)),
-		dimStyle.Render(apifoxTag),
+		dimStyle.Render(platformTag),
 	)
 
 	// Two-column pane sizes
@@ -623,6 +795,8 @@ func (m Model) View() string {
 		statusLine = wnStyle.Render(i18n.T(m.lang, "tui.edit_module_prompt") + m.editInput + "█")
 	} else if m.editTargetStep == 2 {
 		statusLine = wnStyle.Render(i18n.T(m.lang, "tui.edit_folder_prompt") + m.editInput + "█")
+	} else if m.editTargetStep == 3 {
+		statusLine = wnStyle.Render(i18n.T(m.lang, "tui.edit_folder_prompt_platform", m.opts.platformDisplay()) + m.editInput + "█")
 	} else if m.statusMsg != "" {
 		if m.statusIsError {
 			statusLine = brStyle.Render(m.statusMsg)
@@ -648,6 +822,13 @@ func syncTickCmd() tea.Cmd {
 }
 
 func (m *Model) beginEditTarget() {
+	if m.opts.effectivePlatform() != "apifox" {
+		m.editTargetStep = 3
+		m.editInput = m.opts.editTargetInitial()
+		m.statusMsg = i18n.T(m.lang, "tui.edit_folder_prompt_platform", m.opts.platformDisplay())
+		m.statusIsError = false
+		return
+	}
 	m.editTargetStep = 1
 	if m.opts.ApifoxModuleID > 0 {
 		m.editInput = strconv.Itoa(m.opts.ApifoxModuleID)
@@ -658,15 +839,21 @@ func (m *Model) beginEditTarget() {
 	m.statusIsError = false
 }
 
+func (o Options) editTargetInitial() string {
+	switch o.effectivePlatform() {
+	case "postman":
+		return o.PostmanTargetFolder
+	case "yapi":
+		return o.YApiCat
+	case "apipost":
+		return o.ApiPostTargetFolder
+	default:
+		return ""
+	}
+}
+
 func (m Model) formatConfirmSyncMsg(count int) string {
-	targetDesc := m.opts.ApifoxProject
-	if m.opts.ApifoxModuleID > 0 {
-		targetDesc += fmt.Sprintf(" (module=%d)", m.opts.ApifoxModuleID)
-	}
-	if m.opts.ApifoxTargetFolder > 0 {
-		targetDesc += fmt.Sprintf(" (folder=%d)", m.opts.ApifoxTargetFolder)
-	}
-	return i18n.T(m.lang, "tui.confirm_sync", count, targetDesc)
+	return i18n.T(m.lang, "tui.confirm_sync", count, m.opts.platformDisplay(), m.opts.syncTargetDesc())
 }
 
 func (m Model) renderSyncProgress() string {
@@ -682,5 +869,5 @@ func (m Model) renderSyncProgress() string {
 		}
 	}
 	elapsed := time.Since(m.syncStarted).Seconds()
-	return fmt.Sprintf("%s [%s] %s (%.1fs)", spin, bar.String(), i18n.T(m.lang, "tui.syncing", m.syncCount), elapsed)
+	return fmt.Sprintf("%s [%s] %s (%.1fs)", spin, bar.String(), i18n.T(m.lang, "tui.syncing", m.syncCount, m.opts.platformDisplay()), elapsed)
 }

@@ -131,6 +131,9 @@ func toolDefinitions() []map[string]any {
 			{"required": []string{"spec"}},
 			{"required": []string{"spec_url"}},
 			{"required": []string{"apifox_project_id"}},
+			{"required": []string{"postman_collection"}},
+			{"required": []string{"yapi_url"}},
+			{"required": []string{"apipost_project_id"}},
 		},
 		"properties": map[string]any{
 			"src":               map[string]any{"type": "string"},
@@ -139,6 +142,16 @@ func toolDefinitions() []map[string]any {
 			"apifox_project_id": map[string]any{"type": "string"},
 			"apifox_token":      map[string]any{"type": "string"},
 			"apifox_base_url":   map[string]any{"type": "string"},
+			"postman_collection": map[string]any{"type": "string"},
+			"postman_api_key":    map[string]any{"type": "string"},
+			"postman_base_url":   map[string]any{"type": "string"},
+			"yapi_url":           map[string]any{"type": "string"},
+			"yapi_token":         map[string]any{"type": "string"},
+			"yapi_project":       map[string]any{"type": "integer"},
+			"yapi_cat":           map[string]any{"type": "string"},
+			"apipost_project_id": map[string]any{"type": "string"},
+			"apipost_token":      map[string]any{"type": "string"},
+			"apipost_url":        map[string]any{"type": "string"},
 			"git_diff_base":     map[string]any{"type": "string"},
 			"git_staged":        map[string]any{"type": "boolean"},
 			"format":            map[string]any{"type": "string", "enum": []string{"text", "markdown", "json"}},
@@ -153,12 +166,25 @@ func toolDefinitions() []map[string]any {
 			{"required": []string{"spec"}},
 			{"required": []string{"spec_url"}},
 			{"required": []string{"apifox_project_id"}},
+			{"required": []string{"postman_collection"}},
+			{"required": []string{"yapi_url"}},
+			{"required": []string{"apipost_project_id"}},
 		},
 		"properties": map[string]any{
 			"src":               map[string]any{"type": "string"},
 			"spec":              map[string]any{"type": "string"},
 			"spec_url":          map[string]any{"type": "string"},
 			"apifox_project_id":  map[string]any{"type": "string"},
+			"postman_collection": map[string]any{"type": "string"},
+			"postman_api_key":    map[string]any{"type": "string"},
+			"postman_base_url":   map[string]any{"type": "string"},
+			"yapi_url":           map[string]any{"type": "string"},
+			"yapi_token":         map[string]any{"type": "string"},
+			"yapi_project":       map[string]any{"type": "integer"},
+			"yapi_cat":           map[string]any{"type": "string"},
+			"apipost_project_id": map[string]any{"type": "string"},
+			"apipost_token":      map[string]any{"type": "string"},
+			"apipost_url":        map[string]any{"type": "string"},
 			"apifox_module_id":   map[string]any{"type": "integer"},
 			"apifox_token":       map[string]any{"type": "string"},
 			"apifox_base_url":    map[string]any{"type": "string"},
@@ -190,10 +216,45 @@ func toolDefinitions() []map[string]any {
 			"config":             map[string]any{"type": "string"},
 		},
 	}
+	syncAPISchema := map[string]any{
+		"type":     "object",
+		"required": []string{"src"},
+		"properties": map[string]any{
+			"src": map[string]any{"type": "string"},
+			"platform":            map[string]any{"type": "string", "enum": []string{"auto", "apifox", "postman", "yapi", "apipost", "spec"}},
+			"dry_run":             map[string]any{"type": "boolean", "default": true},
+			"spec":                map[string]any{"type": "string"},
+			"spec_url":            map[string]any{"type": "string"},
+			"apifox_project_id":   map[string]any{"type": "string"},
+			"apifox_module_id":    map[string]any{"type": "integer"},
+			"apifox_token":        map[string]any{"type": "string"},
+			"apifox_base_url":     map[string]any{"type": "string"},
+			"postman_collection":  map[string]any{"type": "string"},
+			"postman_api_key":     map[string]any{"type": "string"},
+			"postman_base_url":    map[string]any{"type": "string"},
+			"yapi_url":            map[string]any{"type": "string"},
+			"yapi_token":          map[string]any{"type": "string"},
+			"yapi_project":        map[string]any{"type": "integer"},
+			"apipost_project_id":  map[string]any{"type": "string"},
+			"apipost_token":       map[string]any{"type": "string"},
+			"apipost_url":         map[string]any{"type": "string"},
+			"target_folder_path":  map[string]any{"type": "string"},
+			"target_folder_id":    map[string]any{"type": "integer"},
+			"yapi_cat":            map[string]any{"type": "string"},
+			"yapi_merge":          map[string]any{"type": "string"},
+			"endpoints":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"field_descriptions":  map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+			"git_diff_base":       map[string]any{"type": "string"},
+			"git_staged":          map[string]any{"type": "boolean"},
+			"lang":                map[string]any{"type": "string"},
+			"config":              map[string]any{"type": "string"},
+		},
+	}
 	return []map[string]any{
 		{"name": "check_api_drift", "description": "Compare API code vs OpenAPI", "inputSchema": checkSchema},
 		{"name": "generate_openapi_patch", "description": "Generate incremental OpenAPI patch", "inputSchema": patchSchema},
 		{"name": "sync_to_apifox", "description": "Sync drift patch to Apifox", "inputSchema": syncSchema},
+		{"name": "sync_api_docs", "description": "Sync drift patch to Apifox/Postman/YApi/ApiPost", "inputSchema": syncAPISchema},
 	}
 }
 
@@ -214,6 +275,19 @@ type toolArgs struct {
 	TargetFolderID    int               `json:"target_folder_id"`
 	DryRun            *bool             `json:"dry_run"`
 	FieldDescriptions map[string]string `json:"field_descriptions"`
+	PostmanCollection string            `json:"postman_collection"`
+	PostmanAPIKey     string            `json:"postman_api_key"`
+	PostmanBaseURL    string            `json:"postman_base_url"`
+	YApiURL           string            `json:"yapi_url"`
+	YApiToken         string            `json:"yapi_token"`
+	YApiProject       int               `json:"yapi_project"`
+	YApiCat           string            `json:"yapi_cat"`
+	YApiMerge         string            `json:"yapi_merge"`
+	ApiPostProjectID  string            `json:"apipost_project_id"`
+	ApiPostToken      string            `json:"apipost_token"`
+	ApiPostURL        string            `json:"apipost_url"`
+	Platform          string            `json:"platform"`
+	TargetFolderPath  string            `json:"target_folder_path"`
 }
 
 func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error) {
@@ -239,10 +313,7 @@ func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error)
 		if err != nil {
 			return nil, err
 		}
-		doc, err := runner.LoadDoc(runner.DocSource{
-			SpecFile: args.Spec, SpecURL: args.SpecURL,
-			ApifoxProjectID: args.ApifoxProjectID, ApifoxToken: args.ApifoxToken, ApifoxBaseURL: args.ApifoxBaseURL,
-		})
+		doc, err := runner.LoadDoc(mcpDocSource(args))
 		if err != nil {
 			return nil, err
 		}
@@ -270,10 +341,7 @@ func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error)
 		if err != nil {
 			return nil, err
 		}
-		doc, err := runner.LoadDoc(runner.DocSource{
-			SpecFile: args.Spec, SpecURL: args.SpecURL,
-			ApifoxProjectID: args.ApifoxProjectID, ApifoxToken: args.ApifoxToken, ApifoxBaseURL: args.ApifoxBaseURL,
-		})
+		doc, err := runner.LoadDoc(mcpDocSource(args))
 		if err != nil {
 			return nil, err
 		}
@@ -298,6 +366,8 @@ func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error)
 			{Type: "text", Text: summaryText},
 			{Type: "text", Text: string(b)},
 		}, IsError: false}, nil
+	case "sync_api_docs":
+		return s.syncAPIDocs(args, lang, rules)
 	case "sync_to_apifox":
 		if args.ApifoxProjectID == "" {
 			return nil, fmt.Errorf("apifox_project_id is required")
@@ -312,9 +382,7 @@ func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error)
 		if err != nil {
 			return nil, err
 		}
-		doc, err := runner.LoadDoc(runner.DocSource{
-			ApifoxProjectID: args.ApifoxProjectID, ApifoxModuleID: args.ApifoxModuleID, ApifoxToken: args.ApifoxToken, ApifoxBaseURL: args.ApifoxBaseURL,
-		})
+		doc, err := runner.LoadDoc(mcpDocSource(args))
 		if err != nil {
 			return nil, err
 		}
@@ -382,7 +450,9 @@ func mcpScanOptions(args *toolArgs) (lang string, rules diff.FilterRules, err er
 	if args.ApifoxBaseURL == "" && cfg.ApifoxBaseURL != "" {
 		args.ApifoxBaseURL = cfg.ApifoxBaseURL
 	}
-	explicitDoc := args.Spec != "" || args.SpecURL != "" || args.ApifoxProjectID != ""
+	mergeMCPConfigArgs(args, cfg)
+	explicitDoc := args.Spec != "" || args.SpecURL != "" || args.ApifoxProjectID != "" ||
+		args.PostmanCollection != "" || args.YApiURL != "" || args.ApiPostProjectID != ""
 	if explicitDoc {
 		return lang, rules, nil
 	}
@@ -395,7 +465,54 @@ func mcpScanOptions(args *toolArgs) (lang string, rules diff.FilterRules, err er
 	if args.ApifoxProjectID == "" {
 		args.ApifoxProjectID = cfg.ApifoxProject
 	}
+	if args.PostmanCollection == "" {
+		args.PostmanCollection = cfg.PostmanCollection
+	}
+	if args.YApiURL == "" {
+		args.YApiURL = cfg.YApiURL
+	}
+	if args.YApiProject == 0 {
+		args.YApiProject = cfg.YApiProject
+	}
+	if args.YApiCat == "" {
+		args.YApiCat = cfg.YApiCat
+	}
+	if args.ApiPostProjectID == "" {
+		args.ApiPostProjectID = cfg.ApiPostProject
+	}
+	if args.ApiPostURL == "" {
+		args.ApiPostURL = cfg.ApiPostURL
+	}
 	return lang, rules, nil
+}
+
+func mergeMCPConfigArgs(args *toolArgs, cfg *config.Config) {
+	if cfg == nil {
+		return
+	}
+	if args.PostmanBaseURL == "" {
+		args.PostmanBaseURL = cfg.PostmanBaseURL
+	}
+	if args.YApiMerge == "" {
+		args.YApiMerge = cfg.YApiMerge
+	}
+	if args.TargetFolderPath == "" {
+		if cfg.PostmanTargetFolder != "" {
+			args.TargetFolderPath = cfg.PostmanTargetFolder
+		}
+		if cfg.ApiPostTargetFolder != "" && args.TargetFolderPath == "" {
+			args.TargetFolderPath = cfg.ApiPostTargetFolder
+		}
+	}
+	if args.YApiCat == "" {
+		args.YApiCat = cfg.YApiCat
+	}
+	if args.TargetFolderID == 0 && cfg.ApifoxTargetFolder > 0 {
+		args.TargetFolderID = cfg.ApifoxTargetFolder
+	}
+	if args.ApifoxModuleID == 0 && cfg.ApifoxModuleID > 0 {
+		args.ApifoxModuleID = cfg.ApifoxModuleID
+	}
 }
 
 func validateGitArgs(gitDiff string, gitStaged bool) error {

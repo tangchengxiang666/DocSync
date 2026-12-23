@@ -39,6 +39,19 @@ func TestDiscover(t *testing.T) {
 	}
 }
 
+func TestYApiMergeAndTokenFieldHint(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "y.yaml")
+	_ = os.WriteFile(p, []byte("yapi_merge: broken\n"), 0644)
+	if _, err := Load(p); err == nil {
+		t.Fatal("yapi_merge")
+	}
+	_ = os.WriteFile(p, []byte("yapi_token: secret\n"), 0644)
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "APIFOX_ACCESS_TOKEN") {
+		t.Fatalf("token hint: %v", err)
+	}
+}
+
 func TestInvalidValues(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "bad.yaml")

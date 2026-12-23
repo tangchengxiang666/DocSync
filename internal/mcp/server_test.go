@@ -235,6 +235,42 @@ func TestMCPConfigProvidesSrc(t *testing.T) {
 	}
 }
 
+func TestDetectMCPPlatformPrefersRemoteOverSpec(t *testing.T) {
+	src, spec := demoPaths(t)
+	_ = src
+	if got := detectMCPPlatform(toolArgs{Spec: spec, ApifoxProjectID: "p1"}); got != "apifox" {
+		t.Fatalf("got %q", got)
+	}
+	if got := detectMCPPlatform(toolArgs{Spec: spec, PostmanCollection: "uid"}); got != "postman" {
+		t.Fatalf("got %q", got)
+	}
+	if got := detectMCPPlatform(toolArgs{Spec: spec}); got != "spec" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestSyncAPIDocsSpecPlatformDryRun(t *testing.T) {
+	src, spec := demoPaths(t)
+	var stdin, stdout bytes.Buffer
+	b, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{
+			"name": "sync_api_docs",
+			"arguments": map[string]any{
+				"src": src, "spec": spec, "platform": "spec", "dry_run": true,
+			},
+		},
+	})
+	stdin.Write(append(b, '\n'))
+	if err := NewServer().Serve(&stdin, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "Preview") || !strings.Contains(out, "Updated") || strings.Contains(out, `"isError":true`) {
+		t.Fatalf("%s", out)
+	}
+}
+
 func TestReadLargeMessage(t *testing.T) {
 	var stdin, stdout bytes.Buffer
 	big := strings.Repeat("a", 70*1024)

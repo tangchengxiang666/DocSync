@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tangchengxiang666/DocSync/internal/adapter"
 	"github.com/tangchengxiang666/DocSync/internal/adapter/apifox"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/postman"
 	"github.com/tangchengxiang666/DocSync/internal/config"
 	"github.com/tangchengxiang666/DocSync/internal/diff"
 	"github.com/tangchengxiang666/DocSync/internal/i18n"
@@ -61,7 +63,22 @@ type sourceFlags struct {
 	apifoxProject string
 	apifoxModule  int
 	apifoxToken   string
-	apifoxBaseURL string
+	apifoxBaseURL         string
+	postmanCollection     string
+	postmanAPIKey         string
+	postmanBaseURL        string
+	postmanWorkspace      string
+	yapiURL               string
+	yapiToken             string
+	yapiProject           int
+	yapiCat               string
+	yapiMerge             string
+	apipostProject        string
+	apipostToken          string
+	apipostURL            string
+	apipostOverwrite      string
+	postmanTargetFolder   string
+	apipostTargetFolder   string
 	gitDiff       string
 	gitStaged     bool
 	files         []string
@@ -80,11 +97,22 @@ func (s *sourceFlags) bind(cmd *cobra.Command) {
 	cmd.Flags().IntVar(&s.apifoxModule, "apifox-module", 0, "Apifox target module id (for multi-module projects)")
 	cmd.Flags().StringVar(&s.apifoxToken, "apifox-token", "", "Apifox access token")
 	cmd.Flags().StringVar(&s.apifoxBaseURL, "apifox-base-url", "", "Apifox API base URL")
+	cmd.Flags().StringVar(&s.postmanCollection, "postman-collection", "", "local Postman Collection v2.1 .json path or remote collection UID")
+	cmd.Flags().StringVar(&s.postmanAPIKey, "postman-api-key", "", "Postman API key (env POSTMAN_API_KEY)")
+	cmd.Flags().StringVar(&s.postmanBaseURL, "postman-base-url", "", "Postman API base URL")
+	cmd.Flags().StringVar(&s.postmanWorkspace, "postman-workspace", "", "optional Postman workspace ID")
+	cmd.Flags().StringVar(&s.yapiURL, "yapi-url", "", "YApi server root URL")
+	cmd.Flags().StringVar(&s.yapiToken, "yapi-token", "", "YApi project token (env YAPI_TOKEN)")
+	cmd.Flags().IntVar(&s.yapiProject, "yapi-project", 0, "optional YApi project ID")
+	cmd.Flags().StringVar(&s.yapiCat, "yapi-cat", "", "optional YApi category name or catid")
+	cmd.Flags().StringVar(&s.apipostProject, "apipost-project", "", "ApiPost project ID")
+	cmd.Flags().StringVar(&s.apipostToken, "apipost-token", "", "ApiPost token (env APIPOST_TOKEN)")
+	cmd.Flags().StringVar(&s.apipostURL, "apipost-url", "", "ApiPost OpenAPI gateway URL")
 	cmd.Flags().StringVar(&s.gitDiff, "git-diff", "", "git base ref for incremental scan")
 	cmd.Flags().BoolVar(&s.gitStaged, "git-staged", false, "only scan staged git changes")
 	cmd.Flags().StringArrayVar(&s.files, "file", nil, "limit scan to specific source file(s), repeatable")
-	cmd.Flags().BoolVar(&s.noCache, "no-cache", false, "disable local Apifox export cache")
-	cmd.Flags().IntVar(&s.cacheTTL, "cache-ttl", int(apifox.DefaultCacheTTL/time.Second), "local Apifox export cache TTL in seconds (0 to disable)")
+	cmd.Flags().BoolVar(&s.noCache, "no-cache", false, "disable local remote-platform spec cache (Apifox/Postman/YApi/ApiPost)")
+	cmd.Flags().IntVar(&s.cacheTTL, "cache-ttl", int(apifox.DefaultCacheTTL/time.Second), "local remote-platform spec cache TTL in seconds (0 to disable)")
 	cmd.Flags().BoolVar(&s.checkDescriptions, "check-descriptions", false, "detect @Schema(description) and comment description changes")
 }
 
@@ -106,6 +134,35 @@ func (s *sourceFlags) headers() (map[string]string, error) {
 	return runner.ParseSpecHeaders(s.specHeaders)
 }
 
+func (s *sourceFlags) toDocSource(includeSyncTargets bool) runner.DocSource {
+	headers, _ := s.headers()
+	ds := runner.DocSource{
+		SpecFile:          s.spec,
+		SpecURL:           s.specURL,
+		SpecHeaders:       headers,
+		ApifoxProjectID:   s.apifoxProject,
+		ApifoxModuleID:    s.apifoxModule,
+		ApifoxToken:       s.apifoxToken,
+		ApifoxBaseURL:     s.apifoxBaseURL,
+		PostmanCollection: s.postmanCollection,
+		PostmanAPIKey:     s.postmanAPIKey,
+		PostmanBaseURL:    s.postmanBaseURL,
+		PostmanWorkspace:  s.postmanWorkspace,
+		YApiURL:           s.yapiURL,
+		YApiToken:         s.yapiToken,
+		YApiProject:       s.yapiProject,
+		YApiCat:           s.yapiCat,
+		ApiPostProject:    s.apipostProject,
+		ApiPostToken:      s.apipostToken,
+		ApiPostURL:        s.apipostURL,
+		CacheTTL:          s.resolvedCacheTTL(),
+	}
+	if !includeSyncTargets {
+		return ds
+	}
+	return ds
+}
+
 func (s *sourceFlags) docSourceForCompare(patchSync bool) (runner.DocSource, error) {
 	if s.src == "" {
 		return runner.DocSource{}, fmt.Errorf("src is required (flag --src or .docsyncrc.yaml)")
@@ -117,53 +174,52 @@ func (s *sourceFlags) docSourceForCompare(patchSync bool) (runner.DocSource, err
 	if err != nil {
 		return runner.DocSource{}, err
 	}
-
 	hasSpec := s.spec != ""
 	hasURL := s.specURL != ""
 	if hasSpec && hasURL {
 		return runner.DocSource{}, fmt.Errorf("--spec and --spec-url are mutually exclusive")
 	}
-
 	if patchSync {
-		if s.apifoxProject == "" {
-			return runner.DocSource{}, fmt.Errorf("--sync-apifox requires --apifox-project")
+		ds := s.toDocSource(true)
+		ds.SpecHeaders = headers
+		if hasSpec || hasURL {
+			return ds, nil
 		}
-		if hasSpec {
-			return runner.DocSource{
-				SpecFile: s.spec, SpecHeaders: headers,
-				ApifoxProjectID: s.apifoxProject, ApifoxModuleID: s.apifoxModule, ApifoxToken: s.apifoxToken, ApifoxBaseURL: s.apifoxBaseURL,
-			}, nil
+		if err := validateSinglePrimarySource(s); err != nil {
+			return runner.DocSource{}, err
 		}
-		if hasURL {
-			return runner.DocSource{
-				SpecURL: s.specURL, SpecHeaders: headers,
-				ApifoxProjectID: s.apifoxProject, ApifoxModuleID: s.apifoxModule, ApifoxToken: s.apifoxToken, ApifoxBaseURL: s.apifoxBaseURL,
-			}, nil
-		}
-		return runner.DocSource{
-			ApifoxProjectID: s.apifoxProject, ApifoxModuleID: s.apifoxModule, ApifoxToken: s.apifoxToken, ApifoxBaseURL: s.apifoxBaseURL,
-			CacheTTL: s.resolvedCacheTTL(),
-		}, nil
+		return ds, nil
 	}
+	if err := validateSinglePrimarySource(s); err != nil {
+		return runner.DocSource{}, err
+	}
+	return s.toDocSource(true), nil
+}
 
+func validateSinglePrimarySource(s *sourceFlags) error {
 	n := 0
-	if hasSpec {
+	if s.spec != "" {
 		n++
 	}
-	if hasURL {
+	if s.specURL != "" {
 		n++
 	}
 	if s.apifoxProject != "" {
 		n++
 	}
-	if n != 1 {
-		return runner.DocSource{}, fmt.Errorf("exactly one of --spec, --spec-url, or --apifox-project must be set")
+	if s.postmanCollection != "" {
+		n++
 	}
-	return runner.DocSource{
-		SpecFile: s.spec, SpecURL: s.specURL, SpecHeaders: headers,
-		ApifoxProjectID: s.apifoxProject, ApifoxModuleID: s.apifoxModule, ApifoxToken: s.apifoxToken, ApifoxBaseURL: s.apifoxBaseURL,
-		CacheTTL: s.resolvedCacheTTL(),
-	}, nil
+	if s.yapiURL != "" {
+		n++
+	}
+	if s.apipostProject != "" {
+		n++
+	}
+	if n != 1 {
+		return fmt.Errorf("exactly one of --spec, --spec-url, --apifox-project, --postman-collection, --yapi-url, or --apipost-project must be set")
+	}
+	return nil
 }
 
 func compareDocSource(src runner.DocSource) runner.DocSource {
@@ -173,9 +229,25 @@ func compareDocSource(src runner.DocSource) runner.DocSource {
 	if src.SpecURL != "" {
 		return runner.DocSource{SpecURL: src.SpecURL, SpecHeaders: src.SpecHeaders}
 	}
+	if src.ApifoxProjectID != "" {
+		return runner.DocSource{
+			ApifoxProjectID: src.ApifoxProjectID, ApifoxModuleID: src.ApifoxModuleID, ApifoxToken: src.ApifoxToken, ApifoxBaseURL: src.ApifoxBaseURL,
+			CacheTTL: src.CacheTTL,
+		}
+	}
+	if src.PostmanCollection != "" {
+		return runner.DocSource{
+			PostmanCollection: src.PostmanCollection, PostmanAPIKey: src.PostmanAPIKey, PostmanBaseURL: src.PostmanBaseURL, PostmanWorkspace: src.PostmanWorkspace,
+			CacheTTL: src.CacheTTL,
+		}
+	}
+	if src.YApiURL != "" {
+		return runner.DocSource{
+			YApiURL: src.YApiURL, YApiToken: src.YApiToken, YApiProject: src.YApiProject, YApiCat: src.YApiCat, CacheTTL: src.CacheTTL,
+		}
+	}
 	return runner.DocSource{
-		ApifoxProjectID: src.ApifoxProjectID, ApifoxModuleID: src.ApifoxModuleID, ApifoxToken: src.ApifoxToken, ApifoxBaseURL: src.ApifoxBaseURL,
-		CacheTTL: src.CacheTTL,
+		ApiPostProject: src.ApiPostProject, ApiPostToken: src.ApiPostToken, ApiPostURL: src.ApiPostURL, CacheTTL: src.CacheTTL,
 	}
 }
 
@@ -290,7 +362,7 @@ func newPatch() *cobra.Command {
 	var output, format string
 	var endpoints []string
 	var endpointsFile string
-	var syncApifox bool
+	var syncApifox, syncPostman, syncYapi, syncApipost, syncAuto bool
 	var targetFolder int
 	var targetFolderPath string
 	var overwriteBehavior string
@@ -304,7 +376,7 @@ func newPatch() *cobra.Command {
 		Short:        "Generate incremental OpenAPI patch for drifted endpoints",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			co, cfgTargetFolder, cfgOverwrite, err := mergePatchOptions(cmd, &sf, configPath, lang, syncApifox, ignoreFile)
+			co, cfgTargetFolder, cfgOverwrite, err := mergePatchOptions(cmd, &sf, configPath, lang, syncApifox || syncPostman || syncYapi || syncApipost || syncAuto, ignoreFile)
 			if err != nil {
 				return err
 			}
@@ -321,11 +393,13 @@ func newPatch() *cobra.Command {
 				}
 				endpoints = append(endpoints, fileEps...)
 			}
-			return runPatch(sf, co, output, format, endpoints, syncApifox, targetFolder, targetFolderPath, overwriteBehavior, dryRun, applySpec, markZombiesDeprecated, os.Stdout, os.Stderr)
+			return runPatch(sf, co, output, format, endpoints, patchSyncOpts{
+				apifox: syncApifox, postman: syncPostman, yapi: syncYapi, apipost: syncApipost, auto: syncAuto,
+			}, targetFolder, targetFolderPath, overwriteBehavior, sf.yapiMerge, sf.apipostOverwrite, dryRun, applySpec, markZombiesDeprecated, os.Stdout, os.Stderr)
 		},
 	}
 	sf.bind(cmd)
-	cmd.Flags().BoolVar(&applySpec, "apply", false, "merge patch into local --spec file in place")
+	cmd.Flags().BoolVar(&applySpec, "apply", false, "merge patch into local --spec or local --postman-collection file in place")
 	cmd.Flags().BoolVar(&markZombiesDeprecated, "mark-zombies-deprecated", false, "mark doc-only (zombie) endpoints as deprecated in the patch")
 	cmd.Flags().StringVar(&lang, "lang", "", "parser language (auto, spring-boot, gin, fastapi, flask, django, aspnet, nestjs, express)")
 	cmd.Flags().StringVar(&configPath, "config", "", "path to .docsyncrc.yaml (default: discover upward)")
@@ -333,11 +407,17 @@ func newPatch() *cobra.Command {
 	cmd.Flags().StringVar(&format, "format", "json", "patch format: json or yaml")
 	cmd.Flags().StringArrayVar(&endpoints, "endpoints", nil, "filter endpoints (e.g. POST /api/foo)")
 	cmd.Flags().StringVar(&endpointsFile, "endpoints-file", "", "file containing endpoint filters (one per line)")
+	cmd.Flags().BoolVar(&syncAuto, "sync", false, "auto sync patch to configured platform (Apifox/Postman/YApi/ApiPost)")
 	cmd.Flags().BoolVar(&syncApifox, "sync-apifox", false, "import patch into Apifox project")
+	cmd.Flags().BoolVar(&syncPostman, "sync-postman", false, "sync patch to Postman collection (local JSON or remote UID)")
+	cmd.Flags().BoolVar(&syncYapi, "sync-yapi", false, "import patch into YApi via /api/open/import_data")
+	cmd.Flags().BoolVar(&syncApipost, "sync-apipost", false, "import patch into ApiPost project")
+	cmd.Flags().StringVar(&sf.yapiMerge, "yapi-merge", "", "YApi import merge mode: good, normal, merge")
+	cmd.Flags().StringVar(&sf.apipostOverwrite, "apipost-overwrite", "", "ApiPost overwrite: OVERWRITE_EXISTING, AUTO_MERGE, KEEP_EXISTING")
 	cmd.Flags().IntVar(&targetFolder, "target-folder", 0, "Apifox target folder id")
-	cmd.Flags().StringVar(&targetFolderPath, "target-folder-path", "", "Apifox target folder path (sets x-apifox-folder, auto-creates folders)")
+	cmd.Flags().StringVar(&targetFolderPath, "target-folder-path", "", "target folder path or YApi category (platform-specific)")
 	cmd.Flags().StringVar(&overwriteBehavior, "apifox-overwrite", "", "Apifox overwrite behavior: OVERWRITE_EXISTING, AUTO_MERGE, KEEP_EXISTING, CREATE_NEW")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview Apifox import without writing")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview sync without writing to remote or local files")
 	cmd.Flags().StringVar(&ignoreFile, "ignore-file", "", "path to ignore rules file")
 	return cmd
 }
@@ -358,11 +438,14 @@ func readLinesFile(path string) ([]string, error) {
 	return out, nil
 }
 
-func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []string, syncApifox bool, targetFolder int, targetFolderPath, overwriteBehavior string, dryRun, applySpec, markZombiesDeprecated bool, out, errOut io.Writer) (err error) {
-	if applySpec && sf.spec == "" {
-		return fmt.Errorf("--apply requires a local --spec file")
+func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []string, sync patchSyncOpts, targetFolder int, targetFolderPath, overwriteBehavior, yapiMerge, apipostOverwrite string, dryRun, applySpec, markZombiesDeprecated bool, out, errOut io.Writer) (err error) {
+	if err := sync.validate(); err != nil {
+		return err
 	}
-	docFlags, err := sf.docSourceForCompare(syncApifox)
+	if applySpec && sf.spec == "" && !(sf.postmanCollection != "" && postman.IsLocalCollectionPath(sf.postmanCollection, "")) {
+		return fmt.Errorf("--apply requires a local --spec file or local --postman-collection .json file")
+	}
+	docFlags, err := sf.docSourceForCompare(sync.anyEnabled())
 	if err != nil {
 		return err
 	}
@@ -393,9 +476,14 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 		return fmt.Errorf("%s", i18n.T(uiLang, "patch.no_matching_endpoints", strings.Join(endpoints, ", ")))
 	}
 
-	if syncApifox {
+	specMergedViaSync := false
+	if sync.anyEnabled() {
+		platform, err := sync.resolvePlatform(sf)
+		if err != nil {
+			return err
+		}
 		if sum.Count == 0 {
-			fmt.Fprintln(errOut, "No drifted endpoints; skipping Apifox import.")
+			fmt.Fprintf(errOut, "No drifted endpoints; skipping %s sync.\n", platform)
 		} else {
 			importJSON := b
 			if !strings.EqualFold(format, "json") {
@@ -406,16 +494,12 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 					return err
 				}
 			}
-			_, err = (&apifox.Client{
-				ProjectID: sf.apifoxProject, ModuleID: sf.apifoxModule, Token: sf.apifoxToken, BaseURL: sf.apifoxBaseURL,
-			}).ImportOpenAPI(context.Background(), importJSON, apifox.ImportOptions{
-				ModuleID:          sf.apifoxModule,
-				TargetFolderID:    targetFolder,
-				OverwriteBehavior: overwriteBehavior,
-				DryRun:            dryRun,
-			})
-			if err != nil {
+			if err := runPlatformSync(context.Background(), platform, sf, importJSON, targetFolder, targetFolderPath, overwriteBehavior, yapiMerge, apipostOverwrite, dryRun); err != nil {
 				return err
+			}
+			if platform == "spec" && !dryRun {
+				specMergedViaSync = true
+				fmt.Fprintf(errOut, "Merged patch into %s (%d endpoints).\n", sf.spec, sum.Count)
 			}
 		}
 	}
@@ -438,7 +522,7 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 	if err != nil {
 		return err
 	}
-	if applySpec && sum.Count > 0 {
+	if applySpec && sum.Count > 0 && !dryRun && !specMergedViaSync {
 		patchBytes := b
 		if !strings.EqualFold(format, "json") {
 			patchBytes, _, err = runner.PatchWithOptions(code, doc, cmpOpts, co.rules, patch.Options{
@@ -448,10 +532,19 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 				return err
 			}
 		}
-		if err := patch.ApplyToSpecFile(sf.spec, patchBytes); err != nil {
-			return err
+		if sf.spec != "" {
+			if err := patch.ApplyToSpecFile(sf.spec, patchBytes); err != nil {
+				return err
+			}
+			fmt.Fprintf(errOut, "Merged patch into %s (%d endpoints).\n", sf.spec, sum.Count)
+		} else {
+			folder := firstNonEmpty(targetFolderPath, sf.postmanTargetFolder)
+			_, err := (&postman.Client{Collection: sf.postmanCollection}).Sync(context.Background(), patchBytes, adapter.SyncOptions{TargetFolderPath: folder})
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(errOut, "Merged patch into Postman collection %s (%d endpoints).\n", sf.postmanCollection, sum.Count)
 		}
-		fmt.Fprintf(errOut, "Merged patch into %s (%d endpoints).\n", sf.spec, sum.Count)
 	}
 	return nil
 }
@@ -490,7 +583,8 @@ func applyConfigToFlags(cmd *cobra.Command, sf *sourceFlags, cfg *config.Config,
 	if cfg.Src != "" && !cmd.Flags().Changed("src") {
 		sf.src = cfg.Src
 	}
-	explicitDoc := cmd.Flags().Changed("spec") || cmd.Flags().Changed("spec-url") || cmd.Flags().Changed("apifox-project")
+	explicitDoc := cmd.Flags().Changed("spec") || cmd.Flags().Changed("spec-url") || cmd.Flags().Changed("apifox-project") ||
+		cmd.Flags().Changed("postman-collection") || cmd.Flags().Changed("yapi-url") || cmd.Flags().Changed("apipost-project")
 	if !explicitDoc {
 		if cfg.Spec != "" {
 			sf.spec = cfg.Spec
@@ -501,8 +595,55 @@ func applyConfigToFlags(cmd *cobra.Command, sf *sourceFlags, cfg *config.Config,
 		if cfg.ApifoxProject != "" {
 			sf.apifoxProject = cfg.ApifoxProject
 		}
-	} else if patchSync && cfg.ApifoxProject != "" && !cmd.Flags().Changed("apifox-project") {
-		sf.apifoxProject = cfg.ApifoxProject
+		if cfg.PostmanCollection != "" {
+			sf.postmanCollection = cfg.PostmanCollection
+		}
+		if cfg.YApiURL != "" {
+			sf.yapiURL = cfg.YApiURL
+		}
+		if cfg.ApiPostProject != "" {
+			sf.apipostProject = cfg.ApiPostProject
+		}
+	} else if patchSync {
+		if cfg.ApifoxProject != "" && !cmd.Flags().Changed("apifox-project") {
+			sf.apifoxProject = cfg.ApifoxProject
+		}
+		if cfg.PostmanCollection != "" && !cmd.Flags().Changed("postman-collection") {
+			sf.postmanCollection = cfg.PostmanCollection
+		}
+		if cfg.YApiURL != "" && !cmd.Flags().Changed("yapi-url") {
+			sf.yapiURL = cfg.YApiURL
+		}
+		if cfg.ApiPostProject != "" && !cmd.Flags().Changed("apipost-project") {
+			sf.apipostProject = cfg.ApiPostProject
+		}
+	}
+	if cfg.PostmanBaseURL != "" && !cmd.Flags().Changed("postman-base-url") {
+		sf.postmanBaseURL = cfg.PostmanBaseURL
+	}
+	if cfg.PostmanWorkspace != "" && !cmd.Flags().Changed("postman-workspace") {
+		sf.postmanWorkspace = cfg.PostmanWorkspace
+	}
+	if cfg.PostmanTargetFolder != "" && sf.postmanTargetFolder == "" {
+		sf.postmanTargetFolder = cfg.PostmanTargetFolder
+	}
+	if cfg.YApiProject > 0 && !cmd.Flags().Changed("yapi-project") {
+		sf.yapiProject = cfg.YApiProject
+	}
+	if cfg.YApiCat != "" && !cmd.Flags().Changed("yapi-cat") {
+		sf.yapiCat = cfg.YApiCat
+	}
+	if cfg.YApiMerge != "" && !cmd.Flags().Changed("yapi-merge") {
+		sf.yapiMerge = cfg.YApiMerge
+	}
+	if cfg.ApiPostURL != "" && !cmd.Flags().Changed("apipost-url") {
+		sf.apipostURL = cfg.ApiPostURL
+	}
+	if cfg.ApiPostTargetFolder != "" {
+		sf.apipostTargetFolder = cfg.ApiPostTargetFolder
+	}
+	if cfg.ApiPostOverwriteBehavior != "" && !cmd.Flags().Changed("apipost-overwrite") {
+		sf.apipostOverwrite = cfg.ApiPostOverwriteBehavior
 	}
 	if cfg.ApifoxBaseURL != "" && !cmd.Flags().Changed("apifox-base-url") {
 		sf.apifoxBaseURL = cfg.ApifoxBaseURL

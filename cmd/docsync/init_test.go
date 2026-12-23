@@ -105,6 +105,14 @@ func TestInitValidationErrors(t *testing.T) {
 	}
 
 	if err := runInit(initOptions{
+		workDir:           dir,
+		postmanCollection: "./c.json",
+		yapiURL:           "https://yapi.example.com",
+	}, &out); err == nil {
+		t.Fatal("expected error for postman+yapi doc sources")
+	}
+
+	if err := runInit(initOptions{
 		workDir: dir,
 		lang:    "ruby-rails",
 	}, &out); err == nil {
@@ -131,5 +139,42 @@ func TestInitDoesNotCreateOpenAPIWhenNoSpecExists(t *testing.T) {
 	}
 	if cfg.Parser != "auto" {
 		t.Fatalf("expected parser auto, got %q", cfg.Parser)
+	}
+}
+
+func TestInitYApiAndPostmanTemplate(t *testing.T) {
+	dir := t.TempDir()
+	var out bytes.Buffer
+	if err := runInit(initOptions{
+		workDir:           dir,
+		lang:              "gin",
+		src:               "./internal",
+		yapiURL:           "https://yapi.corp.example",
+	}, &out); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ".docsyncrc.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	if !strings.Contains(s, "yapi_url:") || !strings.Contains(s, "yapi.corp.example") {
+		t.Fatalf("missing yapi_url: %s", s)
+	}
+
+	dir2 := t.TempDir()
+	if err := runInit(initOptions{
+		workDir:           dir2,
+		postmanCollection: "./api.postman_collection.json",
+		force:             true,
+	}, &out); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(filepath.Join(dir2, ".docsyncrc.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(filepath.ToSlash(cfg.PostmanCollection), "api.postman_collection.json") {
+		t.Fatalf("postman_collection=%q", cfg.PostmanCollection)
 	}
 }
