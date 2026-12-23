@@ -44,7 +44,8 @@ var (
 	reListType      = regexp.MustCompile(`(?:List|IEnumerable)<\s*([A-Za-z_][A-Za-z0-9_]+)\s*>`)
 	rePathTemplate  = regexp.MustCompile(`\{([^:}]+)(?::([^}]+))?\}`)
 	rePathParamNorm = regexp.MustCompile(`\{([^:}]+):[^}]+\}`)
-	reSigIntParam   = regexp.MustCompile(`\(\s*int\s+([A-Za-z_][A-Za-z0-9_]*)\s*`)
+	reSigTypedParam = regexp.MustCompile(`\b(int|long|short|byte|uint|ulong|float|double|decimal|bool)\??\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reJsonPropName  = regexp.MustCompile(`\[(?:JsonPropertyName|JsonProperty)\s*\(\s*"([^"]+)"\s*\)\]`)
 )
 
 type Parser struct{}
@@ -118,10 +119,12 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 func parseModels(text string, models map[string]*ir.Schema) {
 	lines := strings.Split(text, "\n")
 	cur := ""
+	pendingJSONName := ""
 	for _, line := range lines {
 		trim := strings.TrimSpace(line)
 		if m := reClassDecl.FindStringSubmatch(trim); m != nil {
 			cur = cleanType(m[1])
+			pendingJSONName = ""
 			models[cur] = &ir.Schema{Type: "object", Name: cur, Properties: map[string]*ir.Schema{}}
 			for _, pm := range reProp.FindAllStringSubmatch(trim, -1) {
 				models[cur].Properties[pm[2]] = csTypeSchema(pm[1])
@@ -130,6 +133,7 @@ func parseModels(text string, models map[string]*ir.Schema) {
 		}
 		if m := reRecordDecl.FindStringSubmatch(trim); m != nil {
 			cur = cleanType(m[1])
+			pendingJSONName = ""
 			models[cur] = &ir.Schema{Type: "object", Name: cur, Properties: map[string]*ir.Schema{}}
 			for _, pm := range reProp.FindAllStringSubmatch(trim, -1) {
 				models[cur].Properties[pm[2]] = csTypeSchema(pm[1])
@@ -137,8 +141,28 @@ func parseModels(text string, models map[string]*ir.Schema) {
 			continue
 		}
 		if cur != "" {
-			for _, pm := range reProp.FindAllStringSubmatch(trim, -1) {
-				models[cur].Properties[pm[2]] = csTypeSchema(pm[1])
+			inlineJSONName := ""
+			if jm := reJsonPropName.FindStringSubmatch(trim); jm != nil {
+				inlineJSONName = jm[1]
+			}
+			pms := reProp.FindAllStringSubmatch(trim, -1)
+			if len(pms) == 0 {
+				if inlineJSONName != "" {
+					pendingJSONName = inlineJSONName
+				}
+				continue
+			}
+			for idx, pm := range pms {
+				propName := pm[2]
+				if idx == 0 {
+					if inlineJSONName != "" {
+						propName = inlineJSONName
+					} else if pendingJSONName != "" {
+						propName = pendingJSONName
+					}
+					pendingJSONName = ""
+				}
+				models[cur].Properties[propName] = csTypeSchema(pm[1])
 			}
 		}
 	}
@@ -187,8 +211,19 @@ func parseControllerFile(file, text string, models map[string]*ir.Schema) []ir.E
 				}
 				ep.Parameters = mergePathParam(ep.Parameters, name, csTypeSchema(rm[1]))
 			}
-			if im := reSigIntParam.FindStringSubmatch(sigLine); im != nil {
-				ep.Parameters = mergePathParam(ep.Parameters, im[1], &ir.Schema{Type: "integer"})
+			if lp := strings.LastIndexByte(sigLine, '('); lp >= 0 {
+				if rp := strings.IndexByte(sigLine[lp:], ')'); rp > 0 {
+					paramList := sigLine[lp+1 : lp+rp]
+					for _, im := range reSigTypedParam.FindAllStringSubmatch(paramList, -1) {
+						pType, pName := im[1], im[2]
+						for idx := range ep.Parameters {
+							if ep.Parameters[idx].In == "path" && strings.EqualFold(ep.Parameters[idx].Name, pName) {
+								ep.Parameters[idx].Schema = csTypeSchema(pType)
+								ep.Parameters[idx].Name = pName
+							}
+						}
+					}
+				}
 			}
 			if resp := responseSchema(sigLine, models); resp != nil {
 				ep.Responses = map[string]*ir.Schema{"200": resp}
@@ -222,8 +257,13 @@ func templatePathParams(tmpl string) []ir.Parameter {
 	var out []ir.Parameter
 	for _, m := range rePathTemplate.FindAllStringSubmatch(tmpl, -1) {
 		typ := "string"
-		if m[2] == "int" {
+		switch strings.ToLower(strings.TrimSpace(m[2])) {
+		case "int", "long", "short", "byte", "uint", "ulong":
 			typ = "integer"
+		case "float", "double", "decimal":
+			typ = "number"
+		case "bool":
+			typ = "boolean"
 		}
 		out = append(out, ir.Parameter{
 			Name: m[1], In: "path", Required: true, Schema: &ir.Schema{Type: typ},

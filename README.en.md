@@ -37,7 +37,7 @@ irm https://raw.githubusercontent.com/tangchengxiang666/DocSync/main/install.ps1
 # Compare against a local OpenAPI / Swagger file
 docsync check --src ./src/main/java --spec ./openapi.yaml
 
-# Or compare directly against an Apifox project (reads APIFOX_TOKEN)
+# Or compare directly against an Apifox project (reads APIFOX_ACCESS_TOKEN)
 docsync check --src ./src/main/java --apifox-project 7319597
 ```
 

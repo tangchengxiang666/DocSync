@@ -17,6 +17,8 @@ var skipDirs = map[string]bool{
 
 var (
 	reRouterReg       = regexp.MustCompile(`router\.register\s*\(\s*r?['"]([^'"]+)['"]\s*,\s*(?:[\w.]+\.)?([A-Za-z_][A-Za-z0-9_]*)`)
+	reIncludePath     = regexp.MustCompile(`(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*include\s*\(\s*(?:\(\s*)?['"]([^'"]+)['"]`)
+	reIncludeRouter   = regexp.MustCompile(`(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*include\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\.urls\s*\)`)
 	rePath            = regexp.MustCompile(`path\s*\(\s*['"]([^'"]*)['"]\s*,\s*(?:[\w.]+\.)?([A-Za-z_][A-Za-z0-9_]*)(?:\.as_view\s*\(\s*\))?`)
 	reAsViewPath      = regexp.MustCompile(`path\s*\(\s*['"]([^'"]*)['"]\s*,\s*(?:[\w.]+\.)?([A-Za-z_][A-Za-z0-9_]*)\.as_view`)
 	reApiView         = regexp.MustCompile(`@api_view\s*\(\s*\[([^\]]+)\]`)
@@ -139,16 +141,41 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 	viewPathFile := map[string]string{}
 	var routes []ir.Endpoint
 
-	for _, f := range sortedFileKeys(contents) {
+	// Pass 0: discover Django include("app.urls") and include(router.urls) route prefixes
+	filePrefix := map[string]string{}
+	routerPrefixByFile := map[string]string{}
+	sortedFiles := sortedFileKeys(contents)
+	for pass := 0; pass < 2; pass++ {
+		for _, f := range sortedFiles {
+			text := contents[f]
+			for _, m := range reIncludePath.FindAllStringSubmatch(text, -1) {
+				incPrefix := normPath(m[1])
+				modPath := m[2]
+				if target := resolveDjangoIncludeFile(modPath, sortedFiles); target != "" {
+					filePrefix[target] = ir.JoinPaths(filePrefix[f], incPrefix)
+				}
+			}
+			for _, m := range reIncludeRouter.FindAllStringSubmatch(text, -1) {
+				routerPrefixByFile[f] = ir.JoinPaths(filePrefix[f], normPath(m[1]))
+			}
+		}
+	}
+
+	for _, f := range sortedFiles {
 		text := contents[f]
+		pfx := filePrefix[f]
 		for _, m := range rePath.FindAllStringSubmatch(text, -1) {
-			pathByFunc[m[2]] = normPath(m[1])
-			pathByView[m[2]] = normPath(m[1])
+			if m[2] == "include" {
+				continue
+			}
+			full := ir.JoinPaths(pfx, normPath(m[1]))
+			pathByFunc[m[2]] = full
+			pathByView[m[2]] = full
 			funcPathFile[m[2]] = f
 			viewPathFile[m[2]] = f
 		}
 		for _, m := range reAsViewPath.FindAllStringSubmatch(text, -1) {
-			pathByView[m[2]] = normPath(m[1])
+			pathByView[m[2]] = ir.JoinPaths(pfx, normPath(m[1]))
 			viewPathFile[m[2]] = f
 		}
 	}
@@ -206,11 +233,15 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 		line               int
 	}
 	var regs []reg
-	for _, f := range sortedFileKeys(contents) {
+	for _, f := range sortedFiles {
 		text := contents[f]
+		rPfx := routerPrefixByFile[f]
+		if rPfx == "" {
+			rPfx = filePrefix[f]
+		}
 		for _, m := range reRouterReg.FindAllStringSubmatch(text, -1) {
 			regs = append(regs, reg{
-				prefix: normPath(m[1]), view: m[2], file: f,
+				prefix: ir.JoinPaths(rPfx, normPath(m[1])), view: m[2], file: f,
 				line: lineNumberAt(text, m[0]),
 			})
 		}
@@ -401,4 +432,34 @@ func dedupe(eps []ir.Endpoint) []ir.Endpoint {
 		return out[i].Method < out[j].Method
 	})
 	return out
+}
+
+func resolveDjangoIncludeFile(modPath string, files []string) string {
+	modPath = strings.TrimSpace(modPath)
+	if modPath == "" {
+		return ""
+	}
+	rel := strings.ReplaceAll(modPath, ".", "/")
+	suffixes := []string{
+		"/" + rel + ".py",
+		"/" + rel + "/__init__.py",
+	}
+	exact := []string{
+		rel + ".py",
+		rel + "/__init__.py",
+	}
+	for _, f := range files {
+		norm := filepath.ToSlash(f)
+		for _, ex := range exact {
+			if norm == ex {
+				return f
+			}
+		}
+		for _, suf := range suffixes {
+			if strings.HasSuffix(norm, suf) {
+				return f
+			}
+		}
+	}
+	return ""
 }

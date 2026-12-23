@@ -108,6 +108,51 @@ urlpatterns = [path('drf/else/', views.elsewhere)]
 	}
 }
 
+func TestDjangoIncludePrefix(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "books"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "urls.py", `
+from django.urls import path, include
+urlpatterns = [
+    path("api/", include("books.urls")),
+]
+`)
+	write(t, filepath.Join(dir, "books"), "urls.py", `
+from django.urls import path
+from rest_framework.routers import DefaultRouter
+from . import views
+router = DefaultRouter()
+router.register("books", views.BookViewSet)
+urlpatterns = [
+    path("summary/", views.book_summary),
+]
+`)
+	write(t, filepath.Join(dir, "books"), "views.py", `
+from rest_framework.decorators import api_view
+from rest_framework.viewsets import ReadOnlyModelViewSet
+@api_view(["GET"])
+def book_summary(request):
+    pass
+class BookViewSet(ReadOnlyModelViewSet):
+    pass
+`)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, ep := range c.Endpoints {
+		got[epKey(ep)] = true
+	}
+	for _, want := range []string{"GET /api/books", "GET /api/books/{pk}", "GET /api/summary"} {
+		if !got[want] {
+			t.Fatalf("missing %s in %v", want, keys(c.Endpoints))
+		}
+	}
+}
+
 func write(t *testing.T, dir, name, body string) {
 	t.Helper()
 	if err := osWrite(dir, name, body); err != nil {

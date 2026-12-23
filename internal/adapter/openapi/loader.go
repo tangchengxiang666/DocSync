@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -57,6 +58,12 @@ func (l *Loader) Load() (*ir.Contract, error) {
 		return LoadBytes(data, false)
 	case ".json":
 		return LoadBytes(data, true)
+	case "":
+		trimmed := bytes.TrimSpace(data)
+		if len(trimmed) > 0 && trimmed[0] == '{' {
+			return LoadBytes(data, true)
+		}
+		return LoadBytes(data, false)
 	default:
 		return nil, fmt.Errorf("unsupported spec format %q", ext)
 	}
@@ -86,22 +93,47 @@ func LoadBytes(data []byte, isJSON bool) (*ir.Contract, error) {
 	doc, _ = norm.(map[string]any)
 	oaVer, _ := doc["openapi"].(string)
 	swVer, _ := doc["swagger"].(string)
-	if strings.TrimSpace(oaVer) == "" && strings.TrimSpace(swVer) == "" {
+	oaVer = strings.TrimSpace(oaVer)
+	swVer = strings.TrimSpace(swVer)
+	if oaVer == "" && swVer == "" {
 		return nil, fmt.Errorf("not a valid OpenAPI/Swagger document: missing \"openapi\" or \"swagger\" version field")
 	}
-	l.raw = doc
 	isSwagger2 := false
-	if strings.HasPrefix(strings.TrimSpace(swVer), "2.") {
+	if swVer != "" {
+		if swVer != "2.0" {
+			return nil, fmt.Errorf("unsupported Swagger version %q (supported: 2.0)", swVer)
+		}
 		isSwagger2 = true
+	} else if !isSupportedOpenAPIVersion(oaVer) {
+		return nil, fmt.Errorf("unsupported OpenAPI version %q (supported: 3.0.x, 3.1.x)", oaVer)
 	}
+	l.raw = doc
 	basePath := ""
 	if isSwagger2 {
 		if bp, ok := doc["basePath"].(string); ok && bp != "" && bp != "/" {
 			basePath = bp
 		}
 	}
-	paths, _ := doc["paths"].(map[string]any)
+	rawPaths, hasPaths := doc["paths"]
+	var paths map[string]any
+	if hasPaths && rawPaths != nil {
+		var ok bool
+		paths, ok = rawPaths.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("invalid OpenAPI document: \"paths\" must be an object")
+		}
+	}
 	if paths == nil {
+		_, hasWebhooks := doc["webhooks"]
+		if !hasWebhooks || strings.HasPrefix(oaVer, "3.0.") || isSwagger2 {
+			verLabel := oaVer
+			if isSwagger2 {
+				verLabel = "Swagger " + swVer
+			} else {
+				verLabel = "OpenAPI " + oaVer
+			}
+			fmt.Fprintf(os.Stderr, "warning: %s document has no \"paths\" field; treating as empty spec\n", verLabel)
+		}
 		return &ir.Contract{}, nil
 	}
 	var endpoints []ir.Endpoint
@@ -596,4 +628,27 @@ func copyRefVisited(v map[string]bool) map[string]bool {
 		out[k] = val
 	}
 	return out
+}
+
+func isSupportedOpenAPIVersion(v string) bool {
+	parts := strings.Split(strings.TrimSpace(v), ".")
+	if len(parts) != 3 {
+		return false
+	}
+	if parts[0] != "3" || (parts[1] != "0" && parts[1] != "1") {
+		return false
+	}
+	patch := parts[2]
+	if idx := strings.IndexByte(patch, '-'); idx >= 0 {
+		patch = patch[:idx]
+	}
+	if patch == "" {
+		return false
+	}
+	for i := 0; i < len(patch); i++ {
+		if patch[i] < '0' || patch[i] > '9' {
+			return false
+		}
+	}
+	return true
 }

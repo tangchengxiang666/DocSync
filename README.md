@@ -37,7 +37,7 @@ irm https://raw.githubusercontent.com/tangchengxiang666/DocSync/main/install.ps1
 # 对比本地 OpenAPI / Swagger 文件
 docsync check --src ./src/main/java --spec ./openapi.yaml
 
-# 或直接对比 Apifox 项目（支持环境变量 APIFOX_TOKEN）
+# 或直接对比 Apifox 项目（支持环境变量 APIFOX_ACCESS_TOKEN）
 docsync check --src ./src/main/java --apifox-project 7319597
 ```
 

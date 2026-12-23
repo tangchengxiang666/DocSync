@@ -115,3 +115,42 @@ export default router;
 		t.Fatalf("expected 0 drifts for Express response extraction and opaque fallback, got %+v", rep.Endpoints)
 	}
 }
+
+func TestExpressSameFileRouterMountPrefix(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "server.js"), []byte(`
+const express = require('express');
+const app = express();
+const router = express.Router();
+
+router.get('/:sku', (req, res) => {
+  res.json({ sku: req.params.sku });
+});
+
+router.post('/', (req, res) => {
+  const { sku } = req.body;
+  res.json({ sku });
+});
+
+app.use('/api/stock', router);
+`), 0o644)
+
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		"GET /api/stock/{sku}": true,
+		"POST /api/stock":      true,
+	}
+	if len(c.Endpoints) != len(want) {
+		t.Fatalf("expected %d endpoints, got %+v", len(want), c.Endpoints)
+	}
+	for _, ep := range c.Endpoints {
+		k := ep.Method + " " + ep.Path
+		if !want[k] {
+			t.Fatalf("unexpected endpoint %s", k)
+		}
+	}
+}
+

@@ -189,3 +189,49 @@ func TestRefRFC6901Escape(t *testing.T) {
 		t.Fatalf("%+v", sch)
 	}
 }
+
+func TestLoadBytesRejectsUnsupportedVersions(t *testing.T) {
+	badSpecs := []string{
+		"openapi: banana\npaths: {}\n",
+		"openapi: \"4.0.0\"\npaths: {}\n",
+		"openapi: \"3.2.0\"\npaths: {}\n",
+		"swagger: \"1.2\"\npaths: {}\n",
+		"openapi: \"2.0\"\npaths: {}\n",
+		"openapi: 3.0.3\npaths: []\n",
+	}
+	for _, s := range badSpecs {
+		if _, err := LoadBytes([]byte(s), false); err == nil {
+			t.Fatalf("expected error for unsupported version spec:\n%s", s)
+		}
+	}
+	goodSpecs := []string{
+		"openapi: 3.0.3\npaths: {}\n",
+		"openapi: 3.1.0\npaths: {}\n",
+		"swagger: \"2.0\"\npaths: {}\n",
+	}
+	for _, s := range goodSpecs {
+		if _, err := LoadBytes([]byte(s), false); err != nil {
+			t.Fatalf("unexpected error for valid spec %q: %v", s, err)
+		}
+	}
+}
+
+func TestLoaderSniffsExtensionlessSpec(t *testing.T) {
+	dir := t.TempDir()
+	yamlPath := filepath.Join(dir, "spec-yaml")
+	if err := os.WriteFile(yamlPath, []byte("openapi: 3.0.3\npaths:\n  /ok:\n    get:\n      responses:\n        '200':\n          description: OK\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := NewLoader(yamlPath).Load()
+	if err != nil || len(c.Endpoints) != 1 {
+		t.Fatalf("yaml extensionless failed: err=%v eps=%v", err, c)
+	}
+	jsonPath := filepath.Join(dir, "spec-json")
+	if err := os.WriteFile(jsonPath, []byte(`{"openapi":"3.0.3","paths":{"/ok":{"get":{"responses":{"200":{"description":"OK"}}}}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c2, err := NewLoader(jsonPath).Load()
+	if err != nil || len(c2.Endpoints) != 1 {
+		t.Fatalf("json extensionless failed: err=%v eps=%v", err, c2)
+	}
+}
