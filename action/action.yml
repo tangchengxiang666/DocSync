@@ -16,6 +16,24 @@ inputs:
   apifox-token:
     description: Apifox access token
     required: false
+  postman-collection:
+    description: Postman collection file path or remote UID
+    required: false
+  postman-api-key:
+    description: Postman API key
+    required: false
+  yapi-url:
+    description: YApi server root URL
+    required: false
+  yapi-token:
+    description: YApi project token
+    required: false
+  apipost-project:
+    description: ApiPost project id
+    required: false
+  apipost-token:
+    description: ApiPost OpenAPI token
+    required: false
   git-diff:
     description: Git base ref for incremental scan
     required: false
@@ -97,6 +115,12 @@ runs:
         INPUT_SPEC_URL: ${{ inputs.spec-url }}
         INPUT_APIFOX_PROJECT: ${{ inputs.apifox-project }}
         APIFOX_ACCESS_TOKEN: ${{ inputs.apifox-token }}
+        INPUT_POSTMAN_COLLECTION: ${{ inputs.postman-collection }}
+        POSTMAN_API_KEY: ${{ inputs.postman-api-key }}
+        INPUT_YAPI_URL: ${{ inputs.yapi-url }}
+        YAPI_TOKEN: ${{ inputs.yapi-token }}
+        INPUT_APIPOST_PROJECT: ${{ inputs.apipost-project }}
+        APIPOST_TOKEN: ${{ inputs.apipost-token }}
         INPUT_GIT_DIFF: ${{ inputs.git-diff }}
         INPUT_FORMAT: ${{ inputs.format }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
@@ -116,6 +140,9 @@ runs:
         if [ -n "$INPUT_SPEC" ]; then ARGS+=(--spec "$INPUT_SPEC"); fi
         if [ -n "$INPUT_SPEC_URL" ]; then ARGS+=(--spec-url "$INPUT_SPEC_URL"); fi
         if [ -n "$INPUT_APIFOX_PROJECT" ]; then ARGS+=(--apifox-project "$INPUT_APIFOX_PROJECT"); fi
+        if [ -n "$INPUT_POSTMAN_COLLECTION" ]; then ARGS+=(--postman-collection "$INPUT_POSTMAN_COLLECTION"); fi
+        if [ -n "$INPUT_YAPI_URL" ]; then ARGS+=(--yapi-url "$INPUT_YAPI_URL"); fi
+        if [ -n "$INPUT_APIPOST_PROJECT" ]; then ARGS+=(--apipost-project "$INPUT_APIPOST_PROJECT"); fi
         if [ -n "$INPUT_GIT_DIFF" ]; then ARGS+=(--git-diff "$INPUT_GIT_DIFF"); fi
         "${{ runner.temp }}/docsync" "${ARGS[@]}" > "$REPORT_PATH"
         EXIT_CODE=$?

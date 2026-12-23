@@ -86,17 +86,42 @@ func newUI() *cobra.Command {
 			}, rules)
 			bar.Done()
 
+			syncPlatform := ""
+			switch {
+			case sf.postmanCollection != "":
+				syncPlatform = "postman"
+			case sf.yapiURL != "":
+				syncPlatform = "yapi"
+			case sf.apipostProject != "":
+				syncPlatform = "apipost"
+			case sf.apifoxProject != "":
+				syncPlatform = "apifox"
+			}
 			return tui.Run(tui.Options{
 				Version:            version,
 				Code:               code,
 				Doc:                doc,
 				Report:             rep,
 				Lang:               uiLang,
+				SyncPlatform:       syncPlatform,
 				ApifoxProject:      sf.apifoxProject,
 				ApifoxModuleID:     sf.apifoxModule,
 				ApifoxTargetFolder: targetFolder,
 				ApifoxToken:        sf.apifoxToken,
 				ApifoxBaseURL:      sf.apifoxBaseURL,
+				PostmanCollection:  sf.postmanCollection,
+				PostmanAPIKey:      sf.postmanAPIKey,
+				PostmanBaseURL:     sf.postmanBaseURL,
+				PostmanTargetFolder: sf.postmanTargetFolder,
+				YApiURL:            sf.yapiURL,
+				YApiToken:          sf.yapiToken,
+				YApiProject:        sf.yapiProject,
+				YApiCat:            sf.yapiCat,
+				YApiMerge:          sf.yapiMerge,
+				ApiPostProject:     sf.apipostProject,
+				ApiPostToken:       sf.apipostToken,
+				ApiPostURL:         sf.apipostURL,
+				ApiPostTargetFolder: sf.apipostTargetFolder,
 				ExportPath:         exportPath,
 			})
 		},

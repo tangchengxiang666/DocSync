@@ -9,8 +9,11 @@ import (
 	"time"
 
 	"github.com/tangchengxiang666/DocSync/internal/adapter/apifox"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/apipost"
 	"github.com/tangchengxiang666/DocSync/internal/adapter/openapi"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/postman"
 	"github.com/tangchengxiang666/DocSync/internal/adapter/url"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/yapi"
 	"github.com/tangchengxiang666/DocSync/internal/diff"
 	"github.com/tangchengxiang666/DocSync/internal/gitdiff"
 	"github.com/tangchengxiang666/DocSync/internal/ir"
@@ -27,6 +30,17 @@ type DocSource struct {
 	ApifoxModuleID  int
 	ApifoxToken     string
 	ApifoxBaseURL   string
+	PostmanCollection string
+	PostmanAPIKey     string
+	PostmanBaseURL    string
+	PostmanWorkspace  string
+	YApiURL           string
+	YApiToken         string
+	YApiProject       int
+	YApiCat           string
+	ApiPostProject    string
+	ApiPostToken      string
+	ApiPostURL        string
 	CacheTTL        time.Duration
 }
 
@@ -52,8 +66,17 @@ func LoadDoc(src DocSource) (*ir.Contract, error) {
 	if src.ApifoxProjectID != "" {
 		n++
 	}
+	if src.PostmanCollection != "" {
+		n++
+	}
+	if src.YApiURL != "" {
+		n++
+	}
+	if src.ApiPostProject != "" {
+		n++
+	}
 	if n != 1 {
-		return nil, fmt.Errorf("exactly one of spec file, spec url, or apifox project must be set")
+		return nil, fmt.Errorf("exactly one document source must be set (spec, spec url, apifox, postman, yapi, or apipost)")
 	}
 	if src.SpecFile != "" {
 		return openapi.NewLoader(src.SpecFile).Load()
@@ -65,11 +88,37 @@ func LoadDoc(src DocSource) (*ir.Contract, error) {
 			Timeout: 30 * time.Second,
 		}).Load()
 	}
-	return (&apifox.Client{
-		ProjectID: src.ApifoxProjectID,
-		ModuleID:  src.ApifoxModuleID,
-		Token:     src.ApifoxToken,
-		BaseURL:   src.ApifoxBaseURL,
+	if src.ApifoxProjectID != "" {
+		return (&apifox.Client{
+			ProjectID: src.ApifoxProjectID,
+			ModuleID:  src.ApifoxModuleID,
+			Token:     src.ApifoxToken,
+			BaseURL:   src.ApifoxBaseURL,
+			CacheTTL:  src.CacheTTL,
+		}).Load()
+	}
+	if src.PostmanCollection != "" {
+		return (&postman.Client{
+			Collection: src.PostmanCollection,
+			APIKey:     src.PostmanAPIKey,
+			BaseURL:    src.PostmanBaseURL,
+			Workspace:  src.PostmanWorkspace,
+			CacheTTL:   src.CacheTTL,
+		}).Load()
+	}
+	if src.YApiURL != "" {
+		return (&yapi.Client{
+			BaseURL:   src.YApiURL,
+			Token:     src.YApiToken,
+			ProjectID: src.YApiProject,
+			Cat:       src.YApiCat,
+			CacheTTL:  src.CacheTTL,
+		}).Load()
+	}
+	return (&apipost.Client{
+		ProjectID: src.ApiPostProject,
+		Token:     src.ApiPostToken,
+		BaseURL:   src.ApiPostURL,
 		CacheTTL:  src.CacheTTL,
 	}).Load()
 }

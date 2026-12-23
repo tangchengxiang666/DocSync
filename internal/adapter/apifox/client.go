@@ -5,19 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"github.com/tangchengxiang666/DocSync/internal/adapter"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/httputil"
 	"github.com/tangchengxiang666/DocSync/internal/adapter/openapi"
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
-
-const maxResponseBody = 32 << 20
 
 // Client talks to Apifox OpenAPI export/import APIs.
 type Client struct {
@@ -158,6 +156,25 @@ func (c *Client) ImportOpenAPI(ctx context.Context, patchJSON []byte, opts Impor
 	return &ImportResult{Raw: data}, nil
 }
 
+// Sync implements adapter.SyncAdapter by importing an OpenAPI patch.
+func (c *Client) Sync(ctx context.Context, patchOAS []byte, opts adapter.SyncOptions) (*adapter.SyncResult, error) {
+	behavior := strings.ToUpper(strings.TrimSpace(opts.OverwriteBehavior))
+	res, err := c.ImportOpenAPI(ctx, patchOAS, ImportOptions{
+		ModuleID:          c.ModuleID,
+		TargetFolderID:    opts.TargetFolderID,
+		OverwriteBehavior: behavior,
+		DryRun:            opts.DryRun,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := &adapter.SyncResult{Preview: res != nil && res.Preview}
+	if res != nil && len(res.Raw) > 0 {
+		out.RawDetail = string(res.Raw)
+	}
+	return out, nil
+}
+
 func (c *Client) doRequest(ctx context.Context, method, reqURL string, body []byte) (json.RawMessage, error) {
 	req, err := http.NewRequestWithContext(ctx, method, reqURL, bytes.NewReader(body))
 	if err != nil {
@@ -167,39 +184,12 @@ func (c *Client) doRequest(ctx context.Context, method, reqURL string, body []by
 	req.Header.Set("X-Apifox-Api-Version", c.APIVersion)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := c.HTTPClient.Do(req)
+	hc := &httputil.Client{HTTP: c.HTTPClient}
+	data, err := hc.DoRequest(ctx, req, c.Token)
 	if err != nil {
 		return nil, fmt.Errorf("apifox request: %w", err)
 	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
-	if err != nil {
-		return nil, fmt.Errorf("read apifox response: %w", err)
-	}
-	if len(data) > maxResponseBody {
-		return nil, fmt.Errorf("apifox response exceeds size limit")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := strings.TrimSpace(string(data))
-		msg = strings.ReplaceAll(msg, c.Token, "[REDACTED]")
-		msg = truncateRunes(msg, 512)
-		return nil, fmt.Errorf("apifox api error (http %d): %s", resp.StatusCode, msg)
-	}
 	return json.RawMessage(data), nil
-}
-
-func truncateRunes(s string, max int) string {
-	if utf8.RuneCountInString(s) <= max {
-		return s
-	}
-	var n int
-	for i := range s {
-		if n == max {
-			return s[:i]
-		}
-		n++
-	}
-	return s
 }
 
 func unwrapOpenAPIData(data json.RawMessage) ([]byte, error) {

@@ -7,7 +7,7 @@
 [![JetBrains Plugin](https://img.shields.io/badge/JetBrains%20Marketplace-DocSync-000000?logo=jetbrains)](https://plugins.jetbrains.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**Check whether your backend code matches your OpenAPI / Swagger / Apifox specs, and sync changed endpoints back to Apifox.**
+**Check whether your backend code matches OpenAPI / Swagger / Apifox / Postman / YApi / ApiPost specs, and sync incremental patches back to the configured platform.**
 
 Zero-runtime static analysis — no server startup needed. Catches breaking contract drifts (type changes, removed response fields, new required params) and generates minimal incremental OpenAPI patches.
 
@@ -73,7 +73,7 @@ docsync patch --src ./src/main/java --apifox-project 7319597 --sync-apifox
 | Dimension | Supported |
 |---|---|
 | **Frameworks** | Spring Boot (Java & Kotlin), Gin (Go), FastAPI (Python), Flask (Python), Django (Python), NestJS (TS), Express (JS/TS), ASP.NET Core (C#) (`--lang auto`) |
-| **Spec Formats** | Swagger 2.0, OpenAPI 3.0, OpenAPI 3.1 (local file / remote URL / Apifox / zero-spec source diff) |
+| **Spec Formats** | Swagger 2.0, OpenAPI 3.0, OpenAPI 3.1 (local file / remote URL / Apifox / Postman Collection / YApi / ApiPost / zero-spec source diff) |
 | **Interfaces** | CLI (`check` / `patch` / `diff` / `export` / `changelog`), Interactive TUI (`docsync ui`), CI/CD Gate, MCP Server (Cursor / Claude / Codex) |
 | **IDE Plugin** | **[DocSync for JetBrains](https://github.com/tangchengxiang666/DocSync-JetBrains)** (IDEA / GoLand / PyCharm / WebStorm / Rider 2024.1+ — Git pre-commit gate, 1-click `.http` generation, inline drift annotations & native side-by-side diff) |
 
@@ -97,7 +97,7 @@ All advanced options, CLI flags, and integration guides live on the **[DocSync D
 
 ## When to Use & Boundaries
 
-- **Best fit**: Teams maintaining specs in **Apifox** or standalone OpenAPI/Swagger files, or needing zero-startup CI breaking-change gates.
+- **Best fit**: Teams maintaining specs in **Apifox**, **Postman**, **YApi**, **ApiPost**, or standalone OpenAPI/Swagger files, or needing zero-startup CI breaking-change gates.
 - **Static analysis boundary**: Does not execute runtime interceptors, `@RestControllerAdvice` wrappers, or custom serializers. Pair with runtime testers like [Schemathesis](https://github.com/schemathesis/schemathesis) when needed.
 - **Auto-generated specs**: If your docs are already generated at runtime by `springdoc` / `swag` / FastAPI, daily syncing adds less value; use DocSync mainly for PR breaking-change checks.
 

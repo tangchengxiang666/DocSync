@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tangchengxiang666/DocSync/internal/adapter/postman"
 	"github.com/tangchengxiang666/DocSync/internal/diff"
 	"gopkg.in/yaml.v3"
 )
@@ -22,6 +23,18 @@ type Config struct {
 	ApifoxModuleID          int    `yaml:"apifox_module_id"`
 	ApifoxTargetFolder      int    `yaml:"apifox_target_folder"`
 	ApifoxOverwriteBehavior string `yaml:"apifox_overwrite_behavior"`
+	PostmanCollection       string `yaml:"postman_collection"`
+	PostmanBaseURL          string `yaml:"postman_base_url"`
+	PostmanWorkspace        string `yaml:"postman_workspace"`
+	PostmanTargetFolder     string `yaml:"postman_target_folder"`
+	YApiURL                 string `yaml:"yapi_url"`
+	YApiProject             int    `yaml:"yapi_project"`
+	YApiCat                 string `yaml:"yapi_cat"`
+	YApiMerge               string `yaml:"yapi_merge"`
+	ApiPostProject          string `yaml:"apipost_project"`
+	ApiPostURL              string `yaml:"apipost_url"`
+	ApiPostTargetFolder     string `yaml:"apipost_target_folder"`
+	ApiPostOverwriteBehavior string `yaml:"apipost_overwrite_behavior"`
 	Format             string `yaml:"format"`
 	FailOn             string `yaml:"fail_on"`
 	UILang             string `yaml:"ui_lang"`
@@ -55,6 +68,8 @@ var validFailOn = map[string]bool{"breaking": true, "warning": true, "none": tru
 var validFormat = map[string]bool{"text": true, "markdown": true, "json": true}
 var validSeverity = map[string]bool{"breaking": true, "warning": true, "ignore": true}
 var validUILang = map[string]bool{"auto": true, "zh": true, "zh-cn": true, "en": true, "en-us": true}
+var validYApiMerge = map[string]bool{"good": true, "normal": true, "merge": true}
+
 var validOverwriteBehaviors = map[string]bool{
 	"OVERWRITE_EXISTING": true,
 	"AUTO_MERGE":         true,
@@ -83,7 +98,7 @@ func Load(path string) (*Config, error) {
 		dec := yaml.NewDecoder(strings.NewReader(string(data)))
 		dec.KnownFields(true)
 		if err := dec.Decode(&c); err != nil && err != io.EOF {
-			return nil, fmt.Errorf("parse config: %w", err)
+			return nil, wrapConfigDecodeError(err)
 		}
 	}
 	c.BaseDir = filepath.Dir(abs)
@@ -119,6 +134,18 @@ func (c *Config) validate() error {
 			return fmt.Errorf("invalid apifox_overwrite_behavior %q (supported: OVERWRITE_EXISTING, AUTO_MERGE, KEEP_EXISTING, CREATE_NEW)", c.ApifoxOverwriteBehavior)
 		}
 	}
+	if c.YApiMerge != "" {
+		m := strings.ToLower(strings.TrimSpace(c.YApiMerge))
+		if !validYApiMerge[m] {
+			return fmt.Errorf("invalid yapi_merge %q (supported: good, normal, merge)", c.YApiMerge)
+		}
+	}
+	if c.ApiPostOverwriteBehavior != "" {
+		ob := strings.ToUpper(strings.TrimSpace(c.ApiPostOverwriteBehavior))
+		if !validOverwriteBehaviors[ob] {
+			return fmt.Errorf("invalid apipost_overwrite_behavior %q", c.ApiPostOverwriteBehavior)
+		}
+	}
 	for k, v := range c.Rules.SeverityOverrides {
 		if !validChangeTypes[k] {
 			return fmt.Errorf("invalid severity_overrides key %q", k)
@@ -137,6 +164,20 @@ func (c *Config) resolveRelativePaths() {
 	if c.Spec != "" && !filepath.IsAbs(c.Spec) {
 		c.Spec = filepath.Clean(filepath.Join(c.BaseDir, c.Spec))
 	}
+	if c.PostmanCollection != "" && !filepath.IsAbs(c.PostmanCollection) {
+		if postman.IsLocalCollectionPath(c.PostmanCollection, c.BaseDir) {
+			c.PostmanCollection = filepath.Clean(filepath.Join(c.BaseDir, c.PostmanCollection))
+		}
+	}
+}
+
+func wrapConfigDecodeError(err error) error {
+	msg := err.Error()
+	lower := strings.ToLower(msg)
+	if strings.Contains(lower, "token") || strings.Contains(lower, "api_key") || strings.Contains(lower, "apikey") {
+		msg += "\nfor security, pass API tokens via environment variables (APIFOX_ACCESS_TOKEN, POSTMAN_API_KEY, YAPI_TOKEN, APIPOST_TOKEN) instead of .docsyncrc.yaml"
+	}
+	return fmt.Errorf("parse config: %s", msg)
 }
 
 // Discover walks up from startDir looking for a config file.
