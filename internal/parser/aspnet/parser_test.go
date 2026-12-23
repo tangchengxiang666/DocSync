@@ -138,6 +138,37 @@ public class BooksController : ControllerBase {
 	}
 }
 
+func TestAspNetPositionalRecordParams(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, dir, "ProductsController.cs", `
+public record CreateProductDto(string Name, decimal Price, string? Description);
+
+[ApiController]
+[Route("api/products")]
+public class ProductsController : ControllerBase {
+    [HttpPost]
+    public ActionResult<CreateProductDto> Create([FromBody] CreateProductDto req) => null;
+}
+`)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Endpoints) != 1 || c.Endpoints[0].RequestBody == nil {
+		t.Fatalf("unexpected endpoints: %+v", c.Endpoints)
+	}
+	props := c.Endpoints[0].RequestBody.Properties
+	if props["Name"] == nil || props["Name"].Type != "string" || !props["Name"].Required {
+		t.Fatalf("expected required string Name, got %+v", props["Name"])
+	}
+	if props["Price"] == nil || props["Price"].Type != "number" || !props["Price"].Required {
+		t.Fatalf("expected required number Price, got %+v", props["Price"])
+	}
+	if props["Description"] == nil || props["Description"].Type != "string" || props["Description"].Required || !props["Description"].Nullable {
+		t.Fatalf("expected optional nullable string Description, got %+v", props["Description"])
+	}
+}
+
 func mustWrite(t *testing.T, dir, name, body string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0644); err != nil {

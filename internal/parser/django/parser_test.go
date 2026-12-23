@@ -151,6 +151,39 @@ class BookViewSet(ReadOnlyModelViewSet):
 			t.Fatalf("missing %s in %v", want, keys(c.Endpoints))
 		}
 	}
+	for _, ep := range c.Endpoints {
+		if epKey(ep) == "GET /api/books/{pk}" {
+			if len(ep.Parameters) != 1 || ep.Parameters[0].Name != "pk" || ep.Parameters[0].In != "path" || !ep.Parameters[0].Required {
+				t.Fatalf("expected path param pk for /api/books/{pk}, got %+v", ep.Parameters)
+			}
+		}
+	}
+}
+
+func TestDjangoExplicitTypedPathParam(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "urls.py", `
+from django.urls import path
+from . import views
+urlpatterns = [path("api/v1/books/<int:pk>/", views.book_detail)]
+`)
+	write(t, dir, "views.py", `
+from rest_framework.decorators import api_view
+@api_view(["GET"])
+def book_detail(request, pk):
+    pass
+`)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Endpoints) != 1 {
+		t.Fatalf("expected 1 endpoint, got %+v", c.Endpoints)
+	}
+	params := c.Endpoints[0].Parameters
+	if len(params) != 1 || params[0].Name != "pk" || params[0].In != "path" || !params[0].Required || params[0].Schema.Type != "integer" {
+		t.Fatalf("expected integer path param pk, got %+v", params)
+	}
 }
 
 func write(t *testing.T, dir, name, body string) {

@@ -263,3 +263,32 @@ func setup(r *gin.Engine) { r.GET("/arr", h) }
 		t.Fatalf("sch=%+v", sch)
 	}
 }
+
+func TestGinPathParamsGeneratedFromTemplateWithoutCParam(t *testing.T) {
+	dir := t.TempDir()
+	writeApp(t, dir, `package main
+import "github.com/gin-gonic/gin"
+func handlerWithoutParam(c *gin.Context) {
+  c.JSON(200, gin.H{"ok": true})
+}
+func setup(r *gin.Engine) {
+  r.GET("/a/:id/items/:itemId", handlerWithoutParam)
+}
+`)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Endpoints) != 1 {
+		t.Fatalf("expected 1 endpoint, got %+v", c.Endpoints)
+	}
+	got := map[string]bool{}
+	for _, p := range c.Endpoints[0].Parameters {
+		if p.In == "path" && p.Required {
+			got[p.Name] = true
+		}
+	}
+	if !got["id"] || !got["itemId"] {
+		t.Fatalf("expected path params id & itemId generated from template, got %+v", c.Endpoints[0].Parameters)
+	}
+}

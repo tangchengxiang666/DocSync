@@ -265,3 +265,41 @@ def fine():
 		t.Fatal(err)
 	}
 }
+
+func TestFieldEllipsisRequired(t *testing.T) {
+	dir := t.TempDir()
+	body := `
+from typing import Optional
+from fastapi import APIRouter
+from pydantic import BaseModel, Field
+
+class ItemCreate(BaseModel):
+    name: str
+    price: float = Field(..., gt=0)
+    sku: str = Field(default=..., min_length=1)
+    note: str = Field(default="")
+    opt: Optional[str] = Field(...)
+
+router = APIRouter()
+
+@router.post("/items")
+def create_item(req: ItemCreate):
+    pass
+`
+	_ = os.WriteFile(filepath.Join(dir, "items.py"), []byte(body), 0o644)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Endpoints) != 1 || c.Endpoints[0].RequestBody == nil {
+		t.Fatalf("unexpected endpoints: %+v", c.Endpoints)
+	}
+	props := c.Endpoints[0].RequestBody.Properties
+	if !props["name"].Required || !props["price"].Required || !props["sku"].Required {
+		t.Fatalf("expected name, price, sku required, got name=%v price=%v sku=%v",
+			props["name"].Required, props["price"].Required, props["sku"].Required)
+	}
+	if props["note"].Required || props["opt"].Required {
+		t.Fatalf("expected note and opt optional, got note=%v opt=%v", props["note"].Required, props["opt"].Required)
+	}
+}

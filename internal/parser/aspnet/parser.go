@@ -120,7 +120,7 @@ func parseModels(text string, models map[string]*ir.Schema) {
 	lines := strings.Split(text, "\n")
 	cur := ""
 	pendingJSONName := ""
-	for _, line := range lines {
+	for i, line := range lines {
 		trim := strings.TrimSpace(line)
 		if m := reClassDecl.FindStringSubmatch(trim); m != nil {
 			cur = cleanType(m[1])
@@ -135,6 +135,7 @@ func parseModels(text string, models map[string]*ir.Schema) {
 			cur = cleanType(m[1])
 			pendingJSONName = ""
 			models[cur] = &ir.Schema{Type: "object", Name: cur, Properties: map[string]*ir.Schema{}}
+			parseRecordPrimaryCtor(lines, i, models[cur])
 			for _, pm := range reProp.FindAllStringSubmatch(trim, -1) {
 				models[cur].Properties[pm[2]] = csTypeSchema(pm[1])
 			}
@@ -458,4 +459,117 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// parseRecordPrimaryCtor extracts positional record parameters, e.g.:
+// public record CreateProductDto(string Name, decimal Price, string? Description);
+func parseRecordPrimaryCtor(lines []string, startIdx int, model *ir.Schema) {
+	var buf strings.Builder
+	foundOpen := false
+	depth := 0
+	for j := startIdx; j < len(lines) && j <= startIdx+15; j++ {
+		line := lines[j]
+		for k := 0; k < len(line); k++ {
+			ch := line[k]
+			if !foundOpen {
+				if ch == '(' {
+					foundOpen = true
+					depth = 1
+				} else if ch == '{' || ch == ';' {
+					return
+				}
+				continue
+			}
+			if ch == '(' {
+				depth++
+				buf.WriteByte(ch)
+			} else if ch == ')' {
+				depth--
+				if depth == 0 {
+					goto parseParams
+				}
+				buf.WriteByte(ch)
+			} else {
+				buf.WriteByte(ch)
+			}
+		}
+		if foundOpen {
+			buf.WriteByte(' ')
+		}
+	}
+	return
+
+parseParams:
+	raw := strings.TrimSpace(buf.String())
+	if raw == "" {
+		return
+	}
+	for _, part := range splitTopLevelCommas(raw) {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		jsonAlias := ""
+		if jm := reJsonPropName.FindStringSubmatch(part); jm != nil {
+			jsonAlias = jm[1]
+		}
+		// Strip leading C# attributes like [property: JsonPropertyName("...")] or [Required]
+		for strings.HasPrefix(part, "[") {
+			end := strings.IndexByte(part, ']')
+			if end < 0 {
+				break
+			}
+			part = strings.TrimSpace(part[end+1:])
+		}
+		hasDefault := false
+		if eq := strings.IndexByte(part, '='); eq >= 0 {
+			hasDefault = true
+			part = strings.TrimSpace(part[:eq])
+		}
+		fields := strings.Fields(part)
+		if len(fields) < 2 {
+			continue
+		}
+		rawType := fields[len(fields)-2]
+		propName := fields[len(fields)-1]
+		if jsonAlias != "" {
+			propName = jsonAlias
+		}
+		sch := csTypeSchema(rawType)
+		if strings.HasSuffix(rawType, "?") {
+			sch.Nullable = true
+			sch.Required = false
+		} else if !hasDefault {
+			sch.Required = true
+		}
+		model.Properties[propName] = sch
+	}
+}
+
+func splitTopLevelCommas(s string) []string {
+	var out []string
+	depth := 0
+	start := 0
+	inStr := false
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '"':
+			inStr = !inStr
+		case '(', '[', '<':
+			if !inStr {
+				depth++
+			}
+		case ')', ']', '>':
+			if !inStr && depth > 0 {
+				depth--
+			}
+		case ',':
+			if !inStr && depth == 0 {
+				out = append(out, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, s[start:])
+	return out
 }

@@ -31,7 +31,7 @@ var (
 	reSerClass        = regexp.MustCompile(`serializer_class\s*=\s*([A-Za-z_][A-Za-z0-9_]*)`)
 	reFuncName        = regexp.MustCompile(`^def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
 	reQuotedHTTP      = regexp.MustCompile(`['"](GET|POST|PUT|PATCH|DELETE)['"]`)
-	reDjangoParam     = regexp.MustCompile(`<(?:[a-z_]+:)?([^>]+)>`)
+	reDjangoParam     = regexp.MustCompile(`<(?:([a-z_]+):)?([^>]+)>`)
 )
 
 type Parser struct{}
@@ -137,6 +137,7 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 	apiViewFuncs := map[string][]string{} // func -> methods
 	pathByFunc := map[string]string{}
 	pathByView := map[string]string{}
+	rawPathByNormalized := map[string]string{}
 	funcPathFile := map[string]string{}
 	viewPathFile := map[string]string{}
 	var routes []ir.Endpoint
@@ -169,13 +170,16 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 				continue
 			}
 			full := ir.JoinPaths(pfx, normPath(m[1]))
+			rawPathByNormalized[ir.NormalizeHTTPPath(full)] = m[1]
 			pathByFunc[m[2]] = full
 			pathByView[m[2]] = full
 			funcPathFile[m[2]] = f
 			viewPathFile[m[2]] = f
 		}
 		for _, m := range reAsViewPath.FindAllStringSubmatch(text, -1) {
-			pathByView[m[2]] = ir.JoinPaths(pfx, normPath(m[1]))
+			full := ir.JoinPaths(pfx, normPath(m[1]))
+			rawPathByNormalized[ir.NormalizeHTTPPath(full)] = m[1]
+			pathByView[m[2]] = full
 			viewPathFile[m[2]] = f
 		}
 	}
@@ -290,6 +294,9 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 	}
 
 	routes = dedupe(filterByDirty(routes, dirty))
+	for i := range routes {
+		attachDjangoPathParams(&routes[i], rawPathByNormalized[ir.NormalizeHTTPPath(routes[i].Path)])
+	}
 	return &ir.Contract{Endpoints: routes}, nil
 }
 
@@ -374,8 +381,51 @@ func normPath(p string) string {
 	if p == "" {
 		return "/"
 	}
-	p = reDjangoParam.ReplaceAllString(p, "{$1}")
+	p = reDjangoParam.ReplaceAllString(p, "{$2}")
 	return "/" + p
+}
+
+func attachDjangoPathParams(ep *ir.Endpoint, rawPath string) {
+	typeByName := map[string]string{}
+	if rawPath != "" {
+		for _, m := range reDjangoParam.FindAllStringSubmatch(rawPath, -1) {
+			conv := strings.ToLower(strings.TrimSpace(m[1]))
+			name := strings.TrimSpace(m[2])
+			if name == "" {
+				continue
+			}
+			switch conv {
+			case "int":
+				typeByName[name] = "integer"
+			default:
+				typeByName[name] = "string"
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for _, p := range ep.Parameters {
+		if p.In == "path" {
+			seen[p.Name] = true
+		}
+	}
+	for _, seg := range strings.Split(ep.Path, "/") {
+		if len(seg) > 2 && seg[0] == '{' && seg[len(seg)-1] == '}' {
+			name := seg[1 : len(seg)-1]
+			if name != "" && !seen[name] {
+				seen[name] = true
+				typ := typeByName[name]
+				if typ == "" {
+					typ = "string"
+				}
+				ep.Parameters = append(ep.Parameters, ir.Parameter{
+					Name:     name,
+					In:       "path",
+					Required: true,
+					Schema:   &ir.Schema{Type: typ},
+				})
+			}
+		}
+	}
 }
 
 func fieldSchema(kind, args string) *ir.Schema {

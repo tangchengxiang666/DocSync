@@ -91,6 +91,11 @@ func mergeChangelogOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang
 
 func runChangelog(sf sourceFlags, co checkOpts, output, format, webhook, webhookType, baseRef, headRef, ignoreFile string, out, errOut io.Writer) (err error) {
 	_ = ignoreFile
+	switch strings.ToLower(strings.TrimSpace(webhookType)) {
+	case "", "generic", "feishu", "dingtalk", "wecom":
+	default:
+		return fmt.Errorf("unsupported --webhook-type %q (supported: generic, feishu, dingtalk, wecom)", webhookType)
+	}
 	lang := co.lang
 	if lang == "" {
 		lang = "auto"

@@ -520,24 +520,6 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 		}
 	}
 
-	w := out
-	var f *os.File
-	if output != "" {
-		f, err = os.Create(output)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			if cerr := f.Close(); cerr != nil && err == nil {
-				err = cerr
-			}
-		}()
-		w = f
-	}
-	_, err = w.Write(b)
-	if err != nil {
-		return err
-	}
 	if applySpec && sum.Count > 0 && !dryRun && !specMergedViaSync {
 		patchBytes := b
 		if !strings.EqualFold(format, "json") {
@@ -561,6 +543,25 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 			}
 			fmt.Fprintf(errOut, "Merged patch into Postman collection %s (%d endpoints).\n", sf.postmanCollection, sum.Count)
 		}
+	}
+
+	w := out
+	var f *os.File
+	if output != "" {
+		f, err = os.Create(output)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if cerr := f.Close(); cerr != nil && err == nil {
+				err = cerr
+			}
+		}()
+		w = f
+	}
+	_, err = w.Write(b)
+	if err != nil {
+		return err
 	}
 	return nil
 }
