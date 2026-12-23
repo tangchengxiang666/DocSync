@@ -881,6 +881,9 @@ class OrderSerializer(serializers.Serializer):
       }
     },
     "/drf/orders/{pk}": {
+      "parameters": [
+        {"name": "pk", "in": "path", "required": true, "schema": {"type": "string"}}
+      ],
       "get": {"responses": {"200": {"description": "OK"}}},
       "put": {
         "requestBody": {

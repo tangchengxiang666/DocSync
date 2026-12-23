@@ -145,7 +145,8 @@ func parseFields(body string) []pyField {
 		rest := strings.TrimSpace(parts[1])
 		pf := pyField{name: name, required: true}
 		if i := strings.Index(rest, "="); i >= 0 {
-			pf.required = false
+			rhs := strings.TrimSpace(rest[i+1:])
+			pf.required = isPydanticFieldRequired(rhs)
 			rest = strings.TrimSpace(rest[:i])
 		}
 		typ := rest
@@ -612,4 +613,16 @@ func routeUsesDirtyModels(r routeInfo, idx map[string]*pyClass, dset map[string]
 		}
 	}
 	return false
+}
+
+var (
+	reFieldEllipsisPos = regexp.MustCompile(`Field\s*\(\s*\.\.\.\s*(?:,|\))`)
+	reFieldEllipsisKw  = regexp.MustCompile(`Field\s*\([^)]*\bdefault\s*=\s*\.\.\.\s*(?:,|\))`)
+)
+
+func isPydanticFieldRequired(rhs string) bool {
+	if !strings.Contains(rhs, "Field(") {
+		return false
+	}
+	return reFieldEllipsisPos.MatchString(rhs) || reFieldEllipsisKw.MatchString(rhs)
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
+	"github.com/tangchengxiang666/DocSync/internal/config"
 	"github.com/tangchengxiang666/DocSync/internal/diff"
 	"github.com/tangchengxiang666/DocSync/internal/i18n"
 	"github.com/tangchengxiang666/DocSync/internal/progress"
@@ -15,7 +16,7 @@ import (
 
 func newUI() *cobra.Command {
 	var sf sourceFlags
-	var lang, configPath, exportPath string
+	var lang, configPath, ignoreFile, exportPath string
 	var targetFolder int
 	cmd := &cobra.Command{
 		Use:          "ui",
@@ -78,7 +79,17 @@ func newUI() *cobra.Command {
 			bar.Step(2, i18n.T(uiLang, "progress.diff"))
 			var rules diff.FilterRules
 			if cfg != nil {
-				rules = cfg.Rules.ToFilterRules()
+				merged, err := config.MergeRules(cfg.Rules, ignoreFile)
+				if err != nil {
+					return err
+				}
+				rules = merged.ToFilterRules()
+			} else if ignoreFile != "" {
+				r, err := config.LoadIgnoreFile(ignoreFile)
+				if err != nil {
+					return err
+				}
+				rules = r.ToFilterRules()
 			}
 			rep := runner.CompareWithOptions(code, doc, diff.CompareOptions{
 				Scoped:            scoped,
@@ -129,6 +140,7 @@ func newUI() *cobra.Command {
 	sf.bind(cmd)
 	cmd.Flags().StringVar(&lang, "lang", "", "parser: auto, spring-boot, gin, fastapi, flask, django, aspnet, nestjs, express")
 	cmd.Flags().StringVar(&configPath, "config", "", "path to .docsyncrc.yaml")
+	cmd.Flags().StringVar(&ignoreFile, "ignore-file", "", "path to ignore rules file (YAML/JSON)")
 	cmd.Flags().IntVar(&targetFolder, "target-folder", 0, "Apifox target folder id when syncing from TUI")
 	cmd.Flags().StringVar(&exportPath, "export", "docsync-patch.json", "default output file when pressing 'w' to export patch")
 	return cmd
