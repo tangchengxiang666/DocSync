@@ -272,7 +272,7 @@ func handlerWithoutParam(c *gin.Context) {
   c.JSON(200, gin.H{"ok": true})
 }
 func setup(r *gin.Engine) {
-  r.GET("/a/:id/items/:itemId", handlerWithoutParam)
+  r.GET("/v:ver/a/:id/items/file-:itemId", handlerWithoutParam)
 }
 `)
 	c, err := New().Parse(dir)
@@ -288,7 +288,7 @@ func setup(r *gin.Engine) {
 			got[p.Name] = true
 		}
 	}
-	if !got["id"] || !got["itemId"] {
-		t.Fatalf("expected path params id & itemId generated from template, got %+v", c.Endpoints[0].Parameters)
+	if c.Endpoints[0].Path != "/v{ver}/a/{id}/items/file-{itemId}" || !got["id"] || !got["itemId"] || !got["ver"] || len(c.Endpoints[0].Parameters) != 3 {
+		t.Fatalf("expected all three path params, got %+v", c.Endpoints[0])
 	}
 }

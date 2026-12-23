@@ -2,6 +2,25 @@ package ir
 
 import "strings"
 
+// PathParamNames returns the placeholders in an HTTP path in positional order.
+func PathParamNames(path string) []string {
+	var names []string
+	for {
+		_, tail, found := strings.Cut(path, "{")
+		if !found {
+			return names
+		}
+		name, rest, closed := strings.Cut(tail, "}")
+		if !closed {
+			return names
+		}
+		if name != "" {
+			names = append(names, name)
+		}
+		path = rest
+	}
+}
+
 // NormalizeHTTPPath ensures leading slash, collapses duplicate slashes, trims trailing slash except root.
 func NormalizeHTTPPath(p string) string {
 	if p == "" {

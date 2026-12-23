@@ -69,6 +69,8 @@ docsync patch --src ./src --apipost-project YOUR_ID --sync-apipost
 
 Token 请使用环境变量：`POSTMAN_API_KEY`、`YAPI_TOKEN`、`APIPOST_TOKEN`（勿写入 `.docsyncrc.yaml`）。
 
+Postman 的 raw JSON 示例无法声明字段是否必填。DocSync 会比较字段是否存在和类型，跳过已有示例字段的必填性比较。Swagger 2.0 支持 `check` 和导出补丁，使用 `patch --apply` 前请先将文档转换为 OpenAPI 3。
+
 ### 3b. 同步回 Apifox（原有用法）
 
 ```bash
@@ -97,7 +99,7 @@ docsync patch --src ./src/main/java --apifox-project 7319597 --sync-apifox
 
 - [源码跨版本对比（`docsync diff`）与零文档导出（`docsync export`）](https://docsync.tangchengxiang.win:8443/#docs/diff)
 - [增量扫描（`--git-diff` / `--git-staged` / `--file`）](https://docsync.tangchengxiang.win:8443/#docs/incremental)
-- [Apifox 同步、本地原位合并（`--apply`）与僵尸接口标废弃（`--deprecate-zombies`）](https://docsync.tangchengxiang.win:8443/#docs/patch)
+- [Apifox 同步、本地原位合并（`--apply`）与僵尸接口标废弃（`--mark-zombies-deprecated`）](https://docsync.tangchengxiang.win:8443/#docs/patch)
 - [契约变更日志与群通知（`docsync changelog`）](https://docsync.tangchengxiang.win:8443/#docs/changelog)
 - [配置文件 `.docsyncrc.yaml` 与统一 `--ignore-file` 忽略规则](https://docsync.tangchengxiang.win:8443/#docs/config)
 - [GitHub Actions / GitLab CI 开箱模板](https://docsync.tangchengxiang.win:8443/#docs/ci)

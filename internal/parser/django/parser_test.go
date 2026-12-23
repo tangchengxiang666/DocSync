@@ -186,6 +186,98 @@ def book_detail(request, pk):
 	}
 }
 
+func TestNestedIncludesPreserveAliasesAndRouterTypes(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "z.py", `urlpatterns = [
+    path("v1/", include("c")),
+    path("v2/", include("c")),
+]`)
+	write(t, dir, "c.py", `urlpatterns = [path("orgs/<int:org_id>/", include("b"))]`)
+	write(t, dir, "b.py", `urlpatterns = [re_path(r"^groups/(?P<group_id>\d+)/", include("a"))]`)
+	write(t, dir, "a.py", `router.register("books", views.BookViewSet)
+urlpatterns = [
+    path("summary/", views.summary),
+    path("stats/", views.summary),
+    path("stores/<int:store_id>/", include(router.urls)),
+]`)
+	write(t, dir, "views.py", `@api_view(["GET"])
+def summary(request):
+    pass
+class BookViewSet(ReadOnlyModelViewSet):
+    pass`)
+	write(t, dir, "other.py", `urlpatterns = [path("unrelated/", views.summary)]`)
+	for _, changed := range []string{"", "z.py", "a.py", "views.py"} {
+		var c *ir.Contract
+		var err error
+		if changed == "" {
+			c, err = New().Parse(dir)
+		} else {
+			c, err = New().ParseChanged(dir, []string{changed})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]int{}
+		for _, version := range []string{"v1", "v2"} {
+			base := "/" + version + "/orgs/{org_id}/groups/{group_id}"
+			want[base+"/summary"] = 2
+			want[base+"/stats"] = 2
+			want[base+"/stores/{store_id}/books"] = 3
+			want[base+"/stores/{store_id}/books/{pk}"] = 4
+		}
+		if changed == "" || changed == "views.py" {
+			want["/unrelated"] = 0
+		}
+		for _, ep := range c.Endpoints {
+			if count, ok := want[ep.Path]; !ok || ep.Method != "GET" || len(ep.Parameters) != count {
+				t.Errorf("changed=%q unexpected route or parameters: %+v", changed, ep)
+			}
+			for _, p := range ep.Parameters {
+				if p.Name != "pk" && p.Schema.Type != "integer" {
+					t.Errorf("expected integer for %s on %s", p.Name, ep.Path)
+				}
+			}
+			delete(want, ep.Path)
+		}
+		if len(want) != 0 {
+			t.Errorf("changed=%q missing %v", changed, want)
+		}
+	}
+}
+
+func TestEmbeddedDjangoPathParameters(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "urls.py", `urlpatterns = [
+    path("v<int:ver>/items/", views.items),
+    re_path(r"^api/v(?P<ver>\d+)/", include("files")),
+]`)
+	write(t, dir, "files.py", `urlpatterns = [path("files/file-<int:fid>/", views.items)]`)
+	write(t, dir, "views.py", `@api_view(["GET"])
+def items(request):
+    pass`)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"/v{ver}/items": "ver", "/api/v{ver}/files/file-{fid}": "ver,fid"}
+	for _, ep := range c.Endpoints {
+		var names []string
+		for _, p := range ep.Parameters {
+			if p.In != "path" || !p.Required || p.Schema.Type != "integer" {
+				t.Errorf("incorrect parameter on %s: %+v", ep.Path, p)
+			}
+			names = append(names, p.Name)
+		}
+		if expected, ok := want[ep.Path]; !ok || expected != strings.Join(names, ",") {
+			t.Errorf("unexpected route %s with parameters %v", ep.Path, names)
+		}
+		delete(want, ep.Path)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing routes: %v", want)
+	}
+}
+
 func TestDjangoRePathNamedGroups(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "urls.py", `

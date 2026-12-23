@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/parser/mounts"
+	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 )
 
 var skipDirs = map[string]bool{
@@ -15,18 +17,18 @@ var skipDirs = map[string]bool{
 }
 
 var (
-	reRouteCall    = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(get|post|put|delete|patch|head|options|all)\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]`)
-	reChainRoute   = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*route\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*\)`)
-	reUseMount     = regexp.MustCompile(`\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*use\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)`)
-	reImportDef    = regexp.MustCompile(`import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+['"]([^'"]+)['"]`)
-	reRequireDef   = regexp.MustCompile(`(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)`)
-	reQueryDot     = regexp.MustCompile(`\breq\.query\.([A-Za-z_$][A-Za-z0-9_$]*)`)
-	reQueryDestr   = regexp.MustCompile(`(?:const|let|var)\s*\{\s*([^}]+)\}\s*=\s*req\.query`)
-	reBodyDot      = regexp.MustCompile(`\breq\.body\.([A-Za-z_$][A-Za-z0-9_$]*)`)
-	reBodyDestr    = regexp.MustCompile(`(?:const|let|var)\s*\{\s*([^}]+)\}\s*=\s*req\.body`)
-	reResJSONObj   = regexp.MustCompile(`\bres\.(?:status\([^)]*\)\.)?(?:json|send)\s*\(\s*\{([^}]+)\}\s*\)`)
-	reColonParam   = regexp.MustCompile(`:([A-Za-z_][A-Za-z0-9_]*)`)
-	reLineComment  = regexp.MustCompile(`^\s*//\s*(.+)$`)
+	reRouteCall   = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(get|post|put|delete|patch|head|options|all)\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]`)
+	reChainRoute  = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*route\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*\)`)
+	reUseMount    = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*use\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)`)
+	reImportDef   = regexp.MustCompile(`import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+['"]([^'"]+)['"]`)
+	reRequireDef  = regexp.MustCompile(`(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)`)
+	reQueryDot    = regexp.MustCompile(`\breq\.query\.([A-Za-z_$][A-Za-z0-9_$]*)`)
+	reQueryDestr  = regexp.MustCompile(`(?:const|let|var)\s*\{\s*([^}]+)\}\s*=\s*req\.query`)
+	reBodyDot     = regexp.MustCompile(`\breq\.body\.([A-Za-z_$][A-Za-z0-9_$]*)`)
+	reBodyDestr   = regexp.MustCompile(`(?:const|let|var)\s*\{\s*([^}]+)\}\s*=\s*req\.body`)
+	reResJSONObj  = regexp.MustCompile(`\bres\.(?:status\([^)]*\)\.)?(?:json|send)\s*\(\s*\{([^}]+)\}\s*\)`)
+	reColonParam  = regexp.MustCompile(`:([A-Za-z_][A-Za-z0-9_]*)`)
+	reLineComment = regexp.MustCompile(`^\s*//\s*(.+)$`)
 )
 
 // Parser parses Express.js / Express TypeScript routes.
@@ -41,7 +43,7 @@ func (p *Parser) Parse(srcDir string) (*ir.Contract, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.parseFiles(srcDir, files, nil)
+	return p.parseFiles(files, nil)
 }
 
 func (p *Parser) ParseChanged(srcDir string, changedFiles []string) (*ir.Contract, error) {
@@ -49,15 +51,11 @@ func (p *Parser) ParseChanged(srcDir string, changedFiles []string) (*ir.Contrac
 	if err != nil {
 		return nil, err
 	}
-	filter := map[string]bool{}
-	for _, cf := range changedFiles {
-		abs := cf
-		if !filepath.IsAbs(abs) {
-			abs = filepath.Join(srcDir, cf)
-		}
-		filter[filepath.Clean(abs)] = true
+	filter := pathnorm.MatchChangedFiles(srcDir, files, changedFiles)
+	if len(filter) == 0 {
+		return &ir.Contract{}, nil
 	}
-	return p.parseFiles(srcDir, files, filter)
+	return p.parseFiles(files, filter)
 }
 
 func collectFiles(srcDir string) ([]string, error) {
@@ -88,83 +86,87 @@ func collectFiles(srcDir string) ([]string, error) {
 	return files, err
 }
 
-func (p *Parser) parseFiles(srcDir string, files []string, filter map[string]bool) (*ir.Contract, error) {
+func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contract, error) {
 	fileContents := make(map[string]string, len(files))
-	filePrefix := map[string]string{}
-	localVarPrefix := map[string]map[string]string{}
-
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
-			continue
+			return nil, err
 		}
 		fileContents[f] = string(b)
 	}
 
-	// Pass 1: discover app.use('/prefix', routerVar) mounts (2 passes for nested router mounts)
-	for pass := 0; pass < 2; pass++ {
-		for _, f := range files {
-			content := fileContents[f]
-			imports := map[string]string{}
-			for _, m := range reImportDef.FindAllStringSubmatch(content, -1) {
+	graph := mounts.Graph{}
+	local := map[mounts.Node]bool{}
+	receiver := func(file, name string) mounts.Node {
+		n := mounts.Node{File: file, Name: name}
+		if local[n] {
+			return n
+		}
+		return mounts.Node{File: file}
+	}
+	for _, f := range files {
+		content := fileContents[f]
+		imports := map[string]string{}
+		for _, re := range []*regexp.Regexp{reImportDef, reRequireDef} {
+			for _, m := range re.FindAllStringSubmatch(content, -1) {
 				imports[m[1]] = m[2]
 			}
-			for _, m := range reRequireDef.FindAllStringSubmatch(content, -1) {
-				imports[m[1]] = m[2]
+		}
+		// Identify local receivers before connecting edges, regardless of declaration order.
+		uses := reUseMount.FindAllStringSubmatch(content, -1)
+		for _, m := range uses {
+			if _, imported := imports[m[3]]; !imported {
+				local[mounts.Node{File: f, Name: m[3]}] = true
 			}
-			dir := filepath.Dir(f)
-			for _, m := range reUseMount.FindAllStringSubmatch(content, -1) {
-				prefix := m[1]
-				varName := m[2]
-				if rel, ok := imports[varName]; ok {
-					if resolved := resolveImportPath(dir, rel, fileContents); resolved != "" {
-						filePrefix[resolved] = ir.JoinPaths(filePrefix[f], prefix)
-					}
-				} else {
-					if localVarPrefix[f] == nil {
-						localVarPrefix[f] = map[string]string{}
-					}
-					localVarPrefix[f][varName] = prefix
+		}
+		for _, m := range uses {
+			child := mounts.Node{File: f, Name: m[3]}
+			if rel, imported := imports[m[3]]; imported {
+				resolved := resolveImportPath(filepath.Dir(f), rel, fileContents)
+				if resolved == "" {
+					continue
 				}
+				child = mounts.Node{File: resolved}
 			}
+			graph.Add(receiver(f, m[1]), child, m[2])
 		}
 	}
 
-	// Pass 2: extract routes from each file
 	var endpoints []ir.Endpoint
 	for _, f := range files {
-		if filter != nil && !filter[f] {
-			continue
-		}
 		content := fileContents[f]
-		prefix := filePrefix[f]
 		lines := strings.Split(content, "\n")
-		for idx, line := range lines {
-			m := reRouteCall.FindStringSubmatch(line)
-			if m == nil {
-				continue
+		cache := map[mounts.Node][]string{}
+		prefixes := func(recv string) []string {
+			node := receiver(f, recv)
+			if _, ok := cache[node]; !ok {
+				cache[node] = graph.Prefixes(node, filter)
 			}
-			rawRecv := m[1]
-			recv := strings.ToLower(rawRecv)
-			// Ignore obvious non-router HTTP clients like axios.get / http.get / fetch
-			if recv == "axios" || recv == "http" || recv == "https" || recv == "client" || recv == "console" || recv == "map" {
-				continue
-			}
-			method := strings.ToUpper(m[2])
-			rawPath := m[3]
-			routePrefix := prefix
-			if lp := localVarPrefix[f][rawRecv]; lp != "" {
-				routePrefix = ir.JoinPaths(routePrefix, lp)
-			}
-			fullPath := ir.NormalizeHTTPPath(ir.JoinPaths(routePrefix, convertExpressPath(rawPath)))
-			bodyBlock := extractHandlerBlock(lines, idx)
-			endpoints = append(endpoints, buildExpressEndpoint(f, method, rawPath, fullPath, bodyBlock, lines, idx))
+			return cache[node]
 		}
-
-		// Also extract chained routes: app.route('/items').get(...).post(...)
-		endpoints = append(endpoints, extractChainedRoutes(f, content, lines, prefix, localVarPrefix[f])...)
+		last, lineIdx := 0, 0
+		for _, loc := range reRouteCall.FindAllStringSubmatchIndex(content, -1) {
+			recv := content[loc[2]:loc[3]]
+			if ignoreReceiver(recv) {
+				continue
+			}
+			lineIdx += strings.Count(content[last:loc[0]], "\n")
+			last = loc[0]
+			open := loc[0] + strings.IndexByte(content[loc[0]:loc[1]], '(')
+			end := findMatchingParen(content, open)
+			if end < 0 {
+				continue
+			}
+			method := strings.ToUpper(content[loc[4]:loc[5]])
+			rawPath := content[loc[6]:loc[7]]
+			for _, prefix := range prefixes(recv) {
+				full := ir.JoinPaths(prefix, rawPath)
+				endpoints = append(endpoints, buildExpressEndpoint(f, method, full, content[loc[1]:end], lines, lineIdx))
+			}
+		}
+		endpoints = append(endpoints, extractChainedRoutes(f, content, lines, prefixes)...)
 	}
-
 	sort.Slice(endpoints, func(i, j int) bool {
 		if endpoints[i].Path != endpoints[j].Path {
 			return endpoints[i].Path < endpoints[j].Path
@@ -206,32 +208,12 @@ func extractPrecedingComment(lines []string, idx int) string {
 	return ""
 }
 
-func extractHandlerBlock(lines []string, startIdx int) string {
-	var b strings.Builder
-	depth := 0
-	started := false
-	limit := startIdx + 40
-	if limit > len(lines) {
-		limit = len(lines)
+func ignoreReceiver(name string) bool {
+	switch strings.ToLower(name) {
+	case "axios", "http", "https", "client", "console", "map":
+		return true
 	}
-	for i := startIdx; i < limit; i++ {
-		line := lines[i]
-		b.WriteString(line)
-		b.WriteByte('\n')
-		for _, ch := range line {
-			switch ch {
-			case '{':
-				depth++
-				started = true
-			case '}':
-				depth--
-			}
-		}
-		if started && depth <= 0 {
-			break
-		}
-	}
-	return b.String()
+	return false
 }
 
 func extractReqFields(block string, reDot, reDestr *regexp.Regexp) []string {
@@ -303,17 +285,20 @@ func isJSIdent(s string) bool {
 	return true
 }
 
-func buildExpressEndpoint(file, method, rawPath, fullPath, bodyBlock string, lines []string, lineIdx int) ir.Endpoint {
+func buildExpressEndpoint(file, method, rawPath, bodyBlock string, lines []string, lineIdx int) ir.Endpoint {
 	ep := ir.Endpoint{
-		Method:     method,
-		Path:       fullPath,
+		Method: method, Path: convertExpressPath(rawPath),
 		Summary:    extractPrecedingComment(lines, lineIdx),
-		SourceFile: file,
-		Line:       lineIdx + 1,
+		SourceFile: file, Line: lineIdx + 1,
 	}
-	for _, pm := range reColonParam.FindAllStringSubmatch(rawPath, -1) {
+	seenPath := map[string]bool{}
+	for _, name := range ir.PathParamNames(ep.Path) {
+		if seenPath[name] {
+			continue
+		}
+		seenPath[name] = true
 		ep.Parameters = append(ep.Parameters, ir.Parameter{
-			Name:     pm[1],
+			Name:     name,
 			In:       "path",
 			Required: true,
 			Schema:   &ir.Schema{Type: "string"},
@@ -348,22 +333,15 @@ var validExpressChainMethods = map[string]string{
 	"patch": "PATCH", "head": "HEAD", "options": "OPTIONS", "all": "ALL",
 }
 
-func extractChainedRoutes(file, content string, lines []string, filePfx string, localVars map[string]string) []ir.Endpoint {
+func extractChainedRoutes(file, content string, lines []string, prefixes func(string) []string) []ir.Endpoint {
 	var out []ir.Endpoint
 	matches := reChainRoute.FindAllStringSubmatchIndex(content, -1)
 	for _, loc := range matches {
-		rawRecv := content[loc[2]:loc[3]]
-		recv := strings.ToLower(rawRecv)
-		if recv == "axios" || recv == "http" || recv == "https" || recv == "client" || recv == "console" || recv == "map" {
+		recv := content[loc[2]:loc[3]]
+		if ignoreReceiver(recv) {
 			continue
 		}
 		rawPath := content[loc[4]:loc[5]]
-		routePrefix := filePfx
-		if lp := localVars[rawRecv]; lp != "" {
-			routePrefix = ir.JoinPaths(routePrefix, lp)
-		}
-		fullPath := ir.NormalizeHTTPPath(ir.JoinPaths(routePrefix, convertExpressPath(rawPath)))
-
 		pos := loc[1]
 		for pos < len(content) {
 			pos = skipJSWhitespaceAndComments(content, pos)
@@ -388,7 +366,9 @@ func extractChainedRoutes(file, content string, lines []string, filePfx string, 
 			if httpMethod, ok := validExpressChainMethods[methodWord]; ok {
 				bodyBlock := content[pos+1 : argEnd]
 				lineIdx := strings.Count(content[:mStart], "\n")
-				out = append(out, buildExpressEndpoint(file, httpMethod, rawPath, fullPath, bodyBlock, lines, lineIdx))
+				for _, prefix := range prefixes(recv) {
+					out = append(out, buildExpressEndpoint(file, httpMethod, ir.JoinPaths(prefix, rawPath), bodyBlock, lines, lineIdx))
+				}
 			}
 			pos = argEnd + 1
 		}
@@ -435,12 +415,8 @@ func findMatchingParen(s string, openPos int) int {
 			}
 			continue
 		}
-		if ch == '/' && i+1 < len(s) && s[i+1] == '/' {
-			nl := strings.IndexByte(s[i:], '\n')
-			if nl < 0 {
-				return -1
-			}
-			i += nl
+		if ch == '/' && i+1 < len(s) && (s[i+1] == '/' || s[i+1] == '*') {
+			i = skipJSWhitespaceAndComments(s, i) - 1
 			continue
 		}
 		switch ch {
@@ -457,4 +433,3 @@ func findMatchingParen(s string, openPos int) int {
 	}
 	return -1
 }
-

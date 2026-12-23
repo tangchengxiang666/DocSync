@@ -187,8 +187,8 @@ func compareEndpoints(code, doc ir.Endpoint, opts CompareOptions) []DriftItem {
 }
 
 func comparePathParamNames(cp, dp string) []DriftItem {
-	cc := pathParamNames(cp)
-	dc := pathParamNames(dp)
+	cc := ir.PathParamNames(cp)
+	dc := ir.PathParamNames(dp)
 	if len(cc) != len(dc) {
 		return nil
 	}
@@ -204,54 +204,37 @@ func comparePathParamNames(cp, dp string) []DriftItem {
 	return items
 }
 
-func pathParamNames(p string) []string {
-	var names []string
-	for i := 0; i < len(p); i++ {
-		if p[i] == '{' {
-			j := i + 1
-			for j < len(p) && p[j] != '}' {
-				j++
-			}
-			if j < len(p) {
-				names = append(names, p[i+1:j])
-				i = j
-			}
-		}
-	}
-	return names
-}
-
 func compareParams(codeParams, docParams []ir.Parameter, opts CompareOptions) []DriftItem {
 	codeMap := map[string]ir.Parameter{}
 	docMap := map[string]ir.Parameter{}
 	for _, p := range codeParams {
-		codeMap[p.In+"."+p.Name] = p
+		codeMap[p.Key()] = p
 	}
 	for _, p := range docParams {
-		docMap[p.In+"."+p.Name] = p
+		docMap[p.Key()] = p
 	}
 	var items []DriftItem
-	for k, cp := range codeMap {
-		dp, ok := docMap[k]
+	for key, cp := range codeMap {
+		k := cp.In + "." + cp.Name
+		dp, ok := docMap[key]
 		if !ok {
 			sev, ct, msg := paramAddedItem(k, cp.Required, opts)
 			items = append(items, DriftItem{Severity: sev, ChangeType: ct, Path: k, Message: msg})
 			continue
 		}
 		items = append(items, compareRequiredChange(k, cp.Required, dp.Required, true)...)
-		if !schemaEqual(cp.Schema, dp.Schema) {
-			items = append(items, DriftItem{
-				Severity: SeverityBreaking, ChangeType: ChangeTypeTypeChanged,
-				Path: k, Message: fmt.Sprintf("type changed (%s -> %s)", typeLabel(dp.Schema), typeLabel(cp.Schema)),
-				OldType: typeLabel(dp.Schema), NewType: typeLabel(cp.Schema),
-			})
+		if !schemaTypesLooselyEqual(cp.Schema, dp.Schema) {
+			reportTypeChanged(k, cp.Schema, dp.Schema, true, &items)
+		} else if cp.Schema != nil && dp.Schema != nil && cp.Schema.Type == "array" && dp.Schema.Type == "array" {
+			walkSchema(k+"[]", safeItems(cp.Schema), safeItems(dp.Schema), true, opts, &items, map[string]bool{})
 		}
 		if opts.CheckDescriptions {
 			items = append(items, compareDescription(k, cp.Description, dp.Description, opts)...)
 		}
 	}
-	for k, dp := range docMap {
-		if _, ok := codeMap[k]; !ok {
+	for key, dp := range docMap {
+		if _, ok := codeMap[key]; !ok {
+			k := dp.In + "." + dp.Name
 			// Doc-only headers are commonly injected globally by gateways, filters, or middleware
 			// rather than declared per-controller method; do not report them as removed from code.
 			if !opts.SourceToSource && dp.In == "header" {
@@ -322,6 +305,12 @@ func pickResponse(m map[string]*ir.Schema) *ir.Schema {
 		}
 	}
 	return nil
+}
+
+// BodyMatches lets sync adapters keep handwritten examples when only another
+// part of the endpoint drifted. Use the same structural rules as check.
+func BodyMatches(code, doc *ir.Schema, request bool) bool {
+	return len(compareSchema("body", code, doc, request, CompareOptions{})) == 0
 }
 
 func compareSchema(prefix string, code, doc *ir.Schema, request bool, opts CompareOptions) []DriftItem {
@@ -410,7 +399,9 @@ func walkSchema(path string, code, doc *ir.Schema, request bool, opts CompareOpt
 				*items = append(*items, DriftItem{Severity: sev, ChangeType: ct, Path: fp, Message: msg})
 				continue
 			}
-			*items = append(*items, compareFieldRequired(fp, cs.Required, ds.Required, request)...)
+			if !doc.RequiredFieldsUnknown {
+				*items = append(*items, compareFieldRequired(fp, cs.Required, ds.Required, request)...)
+			}
 			if opts.CheckDescriptions {
 				*items = append(*items, compareDescription(fp, cs.Description, ds.Description, opts)...)
 			}
@@ -605,10 +596,6 @@ func schemaTypesLooselyEqual(a, b *ir.Schema) bool {
 		return false
 	}
 	return true
-}
-
-func schemaEqual(a, b *ir.Schema) bool {
-	return schemaTypesLooselyEqual(a, b)
 }
 
 func typeLabel(s *ir.Schema) string {

@@ -68,6 +68,25 @@ func DirtySet(srcDir string, changedFiles []string, suffix string) (map[string]b
 	return out, nil
 }
 
+// MatchChangedFiles maps absolute or source-relative changes back to the
+// original file names used by the parser's route graph.
+func MatchChangedFiles(srcDir string, files, changed []string) map[string]bool {
+	keys := make(map[string]bool, len(changed))
+	for _, f := range changed {
+		if !filepath.IsAbs(f) {
+			f = filepath.Join(srcDir, f)
+		}
+		keys[FileKey(f)] = true
+	}
+	matches := map[string]bool{}
+	for _, f := range files {
+		if keys[FileKey(f)] {
+			matches[f] = true
+		}
+	}
+	return matches
+}
+
 // FilterChanged keeps changed files under srcDir with the given suffix (e.g. ".go").
 func FilterChanged(srcDir string, changedFiles []string, suffix string) ([]string, error) {
 	set, err := DirtySet(srcDir, changedFiles, suffix)

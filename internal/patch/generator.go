@@ -174,9 +174,18 @@ func Generate(code *ir.Contract, report *diff.Report, opts Options) ([]byte, *Pa
 	filter := endpointFilter(opts.Endpoints)
 
 	codeMap := map[string]ir.Endpoint{}
+	allRoutes := map[string]ir.Endpoint{}
 	for _, ep := range code.Endpoints {
 		key := endpointKey(ep.Method, ep.Path)
-		codeMap[key] = ep
+		if _, seen := codeMap[key]; !seen {
+			codeMap[key] = ep
+		}
+		if ep.Method == "ALL" {
+			tmpl := diff.TemplatePath(ep.Path)
+			if _, seen := allRoutes[tmpl]; !seen {
+				allRoutes[tmpl] = ep
+			}
+		}
 	}
 
 	seen := map[string]bool{}
@@ -213,7 +222,15 @@ func Generate(code *ir.Contract, report *diff.Report, opts Options) ([]byte, *Pa
 		}
 		ep, ok := codeMap[key]
 		if !ok {
-			continue
+			// Compare reports a wildcard handler under the concrete documented method.
+			ep, ok = allRoutes[diff.TemplatePath(ed.Path)]
+			if !ok {
+				continue
+			}
+			ep.Method = ed.Method
+			if ep.Path != ed.Path {
+				ep = withDocumentPath(ep, ed.Path)
+			}
 		}
 		seen[key] = true
 		selected = append(selected, ep)
@@ -288,6 +305,28 @@ func Generate(code *ir.Contract, report *diff.Report, opts Options) ([]byte, *Pa
 		DeprecatedZombies:   deprecatedCount,
 	}
 	return out, sum, nil
+}
+
+// withDocumentPath keeps the path key and its parameter names consistent when
+// the same route template uses different placeholder names in the document.
+func withDocumentPath(ep ir.Endpoint, path string) ir.Endpoint {
+	oldNames, newNames := ir.PathParamNames(ep.Path), ir.PathParamNames(path)
+	if len(oldNames) != len(newNames) {
+		return ep
+	}
+	ep.Path = path
+	ep.Parameters = append([]ir.Parameter(nil), ep.Parameters...)
+	for i, p := range ep.Parameters {
+		if p.In == "path" {
+			for j, name := range oldNames {
+				if name == p.Name {
+					ep.Parameters[i].Name = newNames[j]
+					break
+				}
+			}
+		}
+	}
+	return ep
 }
 
 func writeEndpointOperation(paths map[string]any, ep ir.Endpoint, componentsSchemas map[string]map[string]any, opts Options, deprecated bool) {

@@ -10,6 +10,7 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/changelog"
 	"github.com/tangchengxiang666/DocSync/internal/config"
 	"github.com/tangchengxiang666/DocSync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/i18n"
 	"github.com/tangchengxiang666/DocSync/internal/runner"
 )
 
@@ -130,12 +131,11 @@ func runChangelog(sf sourceFlags, co checkOpts, output, format, webhook, webhook
 	if err = validateChangelogFormat(format); err != nil {
 		return err
 	}
-	chOpts := changelog.Options{Format: format}
-	if strings.EqualFold(co.uiLang, "en") {
-		chOpts.UILang = "en"
-	} else {
-		chOpts.UILang = "zh"
+	uiLang, err := i18n.Resolve(co.uiLang)
+	if err != nil {
+		return err
 	}
+	chOpts := changelog.Options{Format: format, UILang: string(uiLang)}
 	b, err := changelog.Generate(rep, chOpts)
 	if err != nil {
 		return err

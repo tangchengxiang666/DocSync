@@ -19,14 +19,14 @@ func sampleCode() *ir.Contract {
 	return &ir.Contract{Endpoints: []ir.Endpoint{
 		{
 			Method: "POST", Path: "/social/report/page",
-			Parameters: []ir.Parameter{{Name: "q", In: "query", Required: true}},
+			Parameters:  []ir.Parameter{{Name: "q", In: "query", Required: true}},
 			RequestBody: body, Responses: map[string]*ir.Schema{"200": arr},
 		},
 		{Method: "GET", Path: "/social/report/{id}"},
 		{
 			Method: "POST", Path: "/social/report/export",
 			RequestBody: anySch,
-			Responses: map[string]*ir.Schema{"200": nil},
+			Responses:   map[string]*ir.Schema{"200": nil},
 		},
 	}}
 }
@@ -93,6 +93,86 @@ func TestGenerateEndpointFilter(t *testing.T) {
 	}
 	if sum.Count != 1 || sum.Endpoints[0] != "POST /social/report/page" {
 		t.Fatalf("%+v", sum)
+	}
+}
+
+func TestGenerateAllDriftOnlyPatchesMatchedMethod(t *testing.T) {
+	code := &ir.Contract{Endpoints: []ir.Endpoint{
+		{Method: "ALL", Path: "/echo", Parameters: []ir.Parameter{{In: "query", Name: "q", Schema: &ir.Schema{Type: "string"}}}},
+		{Method: "GET", Path: "/echo"},
+	}}
+	orig := []byte(`{"openapi":"3.0.3","paths":{"/echo":{"get":{"summary":"read"},"delete":{"summary":"delete"}}}}`)
+	doc, err := openapi.LoadBytes(orig, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := diff.Compare(code, doc)
+	if report.DriftedEndpoints != 1 || report.Endpoints[0].Method != "DELETE" {
+		t.Fatalf("unexpected drift: %+v", report)
+	}
+	b, sum, err := Generate(code, report, Options{ExistingDoc: doc, Endpoints: []string{"DELETE /echo"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Count != 1 || sum.Endpoints[0] != "DELETE /echo" {
+		t.Fatalf("missing concrete method in patch: %+v", sum)
+	}
+	merged, err := MergeSpecBytes(orig, true, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := openapi.LoadBytes(merged, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := diff.Compare(code, updated); len(updated.Endpoints) != 2 || r.DriftedEndpoints != 0 {
+		t.Fatalf("unexpected operations or residual drift: %s, %+v", merged, r)
+	}
+}
+
+func TestWildcardKeepsDocumentPlaceholderNames(t *testing.T) {
+	code := &ir.Contract{Endpoints: []ir.Endpoint{{
+		Method: "ALL", Path: "/users/{id}",
+		Parameters: []ir.Parameter{{In: "path", Name: "id", Required: true, Schema: &ir.Schema{Type: "string"}}},
+	}}}
+	doc := &ir.Contract{Endpoints: []ir.Endpoint{{Method: "PUT", Path: "/users/{userId}"}}}
+	b, _, err := Generate(code, diff.Compare(code, doc), Options{ExistingDoc: doc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch, err := openapi.LoadBytes(b, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(patch.Endpoints) != 1 || patch.Endpoints[0].Path != "/users/{userId}" ||
+		len(patch.Endpoints[0].Parameters) != 1 || patch.Endpoints[0].Parameters[0].Name != "userId" ||
+		code.Endpoints[0].Parameters[0].Name != "id" {
+		t.Fatalf("invalid template or mutated input: %s", b)
+	}
+}
+
+func TestPatchHeaderOverridePreservesDescription(t *testing.T) {
+	spec := []byte(`{"openapi":"3.0.3","paths":{"/reports":{
+		"parameters":[{"in":"header","name":"X-Tenant","description":"default","schema":{"type":"string"}}],
+		"get":{"parameters":[{"in":"header","name":"x-tenant","description":"tenant id","schema":{"type":"string"}}]}
+	}}}`)
+	doc, err := openapi.LoadBytes(spec, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Endpoints[0].Parameters) != 1 {
+		t.Fatalf("expected one overridden header, got %+v", doc.Endpoints[0].Parameters)
+	}
+	code := &ir.Contract{Endpoints: []ir.Endpoint{{
+		Method: "GET", Path: "/reports",
+		Parameters: []ir.Parameter{{In: "header", Name: "X-Tenant", Required: true, Schema: &ir.Schema{Type: "string"}}},
+	}}}
+	b, _, err := Generate(code, diff.Compare(code, doc), Options{ExistingDoc: doc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "tenant id") || strings.Contains(string(b), "default") {
+		t.Fatalf("lost operation header description: %s", b)
 	}
 }
 

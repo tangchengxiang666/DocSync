@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/parser/mounts"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 )
 
@@ -16,20 +17,18 @@ var skipDirs = map[string]bool{
 }
 
 var (
-	reRouterReg       = regexp.MustCompile(`router\.register\s*\(\s*r?['"]([^'"]+)['"]\s*,\s*(?:[\w.]+\.)?([A-Za-z_][A-Za-z0-9_]*)`)
-	reIncludePath     = regexp.MustCompile(`(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*include\s*\(\s*(?:\(\s*)?['"]([^'"]+)['"]`)
-	reIncludeRouter   = regexp.MustCompile(`(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*include\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\.urls\s*\)`)
-	rePath            = regexp.MustCompile(`\b(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*(?:[\w.]+\.)?([A-Za-z_][A-Za-z0-9_]*)(?:\.as_view\s*\(\s*\))?`)
-	reAsViewPath      = regexp.MustCompile(`\b(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*(?:[\w.]+\.)?([A-Za-z_][A-Za-z0-9_]*)\.as_view`)
-	reApiView         = regexp.MustCompile(`@api_view\s*\(\s*\[([^\]]+)\]`)
-	reClassView       = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*APIView`)
-	reClassVS         = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*(?:ModelViewSet|ViewSet|ReadOnlyModelViewSet)`)
-	reDefHTTP         = regexp.MustCompile(`^    def\s+(get|post|put|patch|delete)\s*\(`)
-	reDefHTTPInClass  = regexp.MustCompile(`def\s+(get|post|put|patch|delete)\s*\(`)
-	reSerializer      = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*serializers\.(?:Serializer|ModelSerializer)`)
-	reSerField        = regexp.MustCompile(`^\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*serializers\.([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)`)
-	reSerClass        = regexp.MustCompile(`serializer_class\s*=\s*([A-Za-z_][A-Za-z0-9_]*)`)
-	reFuncName        = regexp.MustCompile(`^def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
+	reRouterReg        = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)\.register\s*\(\s*r?['"]([^'"]+)['"]\s*,\s*(?:[\w.]+\.)?([A-Za-z_][A-Za-z0-9_]*)`)
+	reIncludePath      = regexp.MustCompile(`(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*include\s*\(\s*(?:\(\s*)?['"]([^'"]+)['"]`)
+	reIncludeRouter    = regexp.MustCompile(`(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*include\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\.urls\s*\)`)
+	rePath             = regexp.MustCompile(`\b(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*([\w.]+)`)
+	reApiView          = regexp.MustCompile(`@api_view\s*\(\s*\[([^\]]+)\]`)
+	reClassView        = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*APIView`)
+	reClassVS          = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*(?:ModelViewSet|ViewSet|ReadOnlyModelViewSet)`)
+	reDefHTTPInClass   = regexp.MustCompile(`def\s+(get|post|put|patch|delete)\s*\(`)
+	reSerializer       = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*serializers\.(?:Serializer|ModelSerializer)`)
+	reSerField         = regexp.MustCompile(`^\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*serializers\.([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)`)
+	reSerClass         = regexp.MustCompile(`serializer_class\s*=\s*([A-Za-z_][A-Za-z0-9_]*)`)
+	reFuncName         = regexp.MustCompile(`^def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
 	reQuotedHTTP       = regexp.MustCompile(`['"](GET|POST|PUT|PATCH|DELETE)['"]`)
 	reDjangoParam      = regexp.MustCompile(`<(?:([a-z_]+):)?([^>]+)>`)
 	reDjangoNamedGroup = regexp.MustCompile(`\(\?P<([A-Za-z_][A-Za-z0-9_]*)>([^)]*)\)`)
@@ -54,14 +53,11 @@ func (p *Parser) ParseChanged(srcDir string, changed []string) (*ir.Contract, er
 	if err != nil {
 		return nil, err
 	}
-	dset, err := pathnorm.DirtySet(srcDir, changed, ".py")
-	if err != nil {
-		return nil, err
-	}
-	if len(dset) == 0 {
+	changedFiles := pathnorm.MatchChangedFiles(srcDir, files, changed)
+	if len(changedFiles) == 0 {
 		return &ir.Contract{}, nil
 	}
-	return p.build(files, dset)
+	return p.build(files, changedFiles)
 }
 
 func collectPy(srcDir string) ([]string, error) {
@@ -85,28 +81,6 @@ func collectPy(srcDir string) ([]string, error) {
 	return files, err
 }
 
-func filterByDirty(eps []ir.Endpoint, dirty map[string]bool) []ir.Endpoint {
-	if dirty == nil {
-		return eps
-	}
-	var out []ir.Endpoint
-	for _, ep := range eps {
-		if dirty[pathnorm.FileKey(ep.SourceFile)] {
-			out = append(out, ep)
-		}
-	}
-	return out
-}
-
-func sortedFileKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
 func lineNumberAt(text, substr string) int {
 	idx := strings.Index(text, substr)
 	if idx < 0 {
@@ -126,182 +100,121 @@ func methodAllowsBody(method string) bool {
 
 func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, error) {
 	contents := map[string]string{}
-	for _, f := range files {
-		b, _ := os.ReadFile(f)
-		contents[f] = string(b)
-	}
-
+	graph := mounts.Graph{}
 	serializers := map[string]*ir.Schema{}
 	viewHTTP := map[string][]string{}
 	viewSerializer := map[string]string{}
 	viewReadOnly := map[string]bool{}
-	apiViewFuncs := map[string][]string{} // func -> methods
-	pathByFunc := map[string]string{}
-	pathByView := map[string]string{}
-	rawPathByNormalized := map[string]string{}
-	funcPathFile := map[string]string{}
-	viewPathFile := map[string]string{}
-	var routes []ir.Endpoint
+	changedViews := map[string]bool{}
+	changedSerializers := map[string]bool{}
 
-	// Pass 0: discover Django include("app.urls") and include(router.urls) route prefixes
-	filePrefix := map[string]string{}
-	fileRawPrefix := map[string]string{}
-	routerPrefixByFile := map[string]string{}
-	sortedFiles := sortedFileKeys(contents)
-	for pass := 0; pass < 2; pass++ {
-		for _, f := range sortedFiles {
-			text := contents[f]
-			for _, m := range reIncludePath.FindAllStringSubmatch(text, -1) {
-				incPrefix := normPath(m[1])
-				modPath := m[2]
-				if target := resolveDjangoIncludeFile(modPath, sortedFiles); target != "" {
-					filePrefix[target] = ir.JoinPaths(filePrefix[f], incPrefix)
-					fileRawPrefix[target] = strings.TrimRight(fileRawPrefix[f], "/") + "/" + strings.TrimLeft(m[1], "/")
-				}
-			}
-			for _, m := range reIncludeRouter.FindAllStringSubmatch(text, -1) {
-				routerPrefixByFile[f] = ir.JoinPaths(filePrefix[f], normPath(m[1]))
+	// Collect declarations and raw mount paths first. Keeping converters until
+	// the complete path is known preserves types from every include and router.
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		text := string(b)
+		contents[f] = text
+		for _, m := range reIncludePath.FindAllStringSubmatch(text, -1) {
+			if target := resolveDjangoIncludeFile(m[2], files); target != "" {
+				graph.Add(mounts.Node{File: f}, mounts.Node{File: target}, stripAnchors(m[1]))
 			}
 		}
-	}
-
-	for _, f := range sortedFiles {
-		text := contents[f]
-		pfx := filePrefix[f]
-		rawPfx := fileRawPrefix[f]
-		for _, m := range rePath.FindAllStringSubmatch(text, -1) {
-			if m[2] == "include" {
-				continue
-			}
-			full := ir.JoinPaths(pfx, normPath(m[1]))
-			rawPathByNormalized[ir.NormalizeHTTPPath(full)] = rawPfx + "/" + m[1]
-			pathByFunc[m[2]] = full
-			pathByView[m[2]] = full
-			funcPathFile[m[2]] = f
-			viewPathFile[m[2]] = f
+		for view, methods := range collectAPIViewMethods(text) {
+			viewHTTP[view] = methods
 		}
-		for _, m := range reAsViewPath.FindAllStringSubmatch(text, -1) {
-			full := ir.JoinPaths(pfx, normPath(m[1]))
-			rawPathByNormalized[ir.NormalizeHTTPPath(full)] = rawPfx + "/" + m[1]
-			pathByView[m[2]] = full
-			viewPathFile[m[2]] = f
-		}
-	}
-
-	for _, f := range sortedFileKeys(contents) {
-		text := contents[f]
-		lines := strings.Split(text, "\n")
 		var pendingAPI []string
-		var pendingLine int
-		inSer := ""
-		inView := ""
-		for i, line := range lines {
-			ln := i + 1
+		var inSer, inView string
+		for _, line := range strings.Split(text, "\n") {
 			trim := strings.TrimSpace(line)
+			if strings.HasPrefix(trim, "class ") {
+				inSer, inView = "", ""
+			}
 			if m := reSerializer.FindStringSubmatch(trim); m != nil {
 				inSer = m[1]
 				serializers[inSer] = &ir.Schema{Type: "object", Name: inSer, Properties: map[string]*ir.Schema{}}
-			}
-			if inSer != "" && strings.HasPrefix(trim, "class ") && !strings.Contains(trim, inSer) {
-				inSer = ""
+				changedSerializers[inSer] = dirty[f]
 			}
 			if fm := reSerField.FindStringSubmatch(line); fm != nil && inSer != "" {
 				serializers[inSer].Properties[fm[1]] = fieldSchema(fm[2], fm[3])
 			}
 			if m := reClassView.FindStringSubmatch(trim); m != nil {
 				inView = m[1]
-				if _, ok := viewHTTP[inView]; !ok {
-					viewHTTP[inView] = nil
-				}
+				changedViews[inView] = dirty[f]
 			}
 			if m := reClassVS.FindStringSubmatch(trim); m != nil {
 				inView = m[1]
+				changedViews[inView] = dirty[f]
 				viewReadOnly[inView] = strings.Contains(trim, "ReadOnlyModelViewSet")
-			}
-			if m := reDefHTTP.FindStringSubmatch(trim); m != nil && inView != "" {
-				viewHTTP[inView] = append(viewHTTP[inView], strings.ToUpper(m[1]))
 			}
 			if m := reSerClass.FindStringSubmatch(trim); m != nil && inView != "" {
 				viewSerializer[inView] = m[1]
 			}
 			if m := reApiView.FindStringSubmatch(trim); m != nil {
 				pendingAPI = parseHTTPList(m[1])
-				pendingLine = ln
 			}
 			if fn := reFuncName.FindStringSubmatch(trim); fn != nil && pendingAPI != nil {
-				apiViewFuncs[fn[1]] = pendingAPI
+				viewHTTP[fn[1]] = pendingAPI
+				changedViews[fn[1]] = dirty[f]
 				pendingAPI = nil
-				_ = pendingLine
 			}
 		}
 	}
 
-	type reg struct {
-		prefix, view, file string
-		line               int
-	}
-	var regs []reg
-	for _, f := range sortedFiles {
+	var routes []ir.Endpoint
+	for _, f := range files {
 		text := contents[f]
-		rPfx := routerPrefixByFile[f]
-		if rPfx == "" {
-			rPfx = filePrefix[f]
+		root := mounts.Node{File: f}
+		prefixes := graph.Prefixes(root, dirty)
+		forView := func(view string) []string {
+			if changedViews[view] || changedSerializers[viewSerializer[view]] {
+				return graph.Prefixes(root, nil)
+			}
+			return prefixes
 		}
-		for _, m := range reRouterReg.FindAllStringSubmatch(text, -1) {
-			regs = append(regs, reg{
-				prefix: ir.JoinPaths(rPfx, normPath(m[1])), view: m[2], file: f,
-				line: lineNumberAt(text, m[0]),
-			})
-		}
-	}
-	sort.Slice(regs, func(i, j int) bool {
-		if regs[i].file != regs[j].file {
-			return regs[i].file < regs[j].file
-		}
-		return regs[i].line < regs[j].line
-	})
-	for _, r := range regs {
-		addViewSet(&routes, r.prefix, r.file, r.line, viewSerializer[r.view], serializers, viewReadOnly[r.view])
-	}
-
-	for _, f := range sortedFileKeys(contents) {
-		text := contents[f]
-		for view, methods := range collectAPIViewMethods(text) {
-			p := pathByView[view]
-			if p == "" {
+		for _, m := range rePath.FindAllStringSubmatch(text, -1) {
+			view := strings.TrimSuffix(m[2], ".as_view")
+			view = view[strings.LastIndexByte(view, '.')+1:]
+			if view == "include" || len(viewHTTP[view]) == 0 {
 				continue
 			}
-			srcFile := viewPathFile[view]
-			if srcFile == "" {
-				srcFile = f
-			}
-			ser := viewSerializer[view]
-			for _, method := range methods {
-				ep := ir.Endpoint{Method: method, Path: p, SourceFile: srcFile, Line: 1}
-				if ser != "" && methodAllowsBody(method) {
-					ep.RequestBody = cloneSch(serializers[ser])
+			for _, prefix := range forView(view) {
+				raw := ir.JoinPaths(prefix, stripAnchors(m[1]))
+				for _, method := range viewHTTP[view] {
+					ep := ir.Endpoint{Method: method, Path: normPath(raw), SourceFile: f, Line: lineNumberAt(text, m[0])}
+					if methodAllowsBody(method) {
+						ep.RequestBody = cloneSch(serializers[viewSerializer[view]])
+					}
+					attachDjangoPathParams(&ep, raw)
+					routes = append(routes, ep)
 				}
-				routes = append(routes, ep)
+			}
+		}
+
+		routerPaths := map[string][]string{}
+		for _, m := range reIncludeRouter.FindAllStringSubmatch(text, -1) {
+			routerPaths[m[2]] = append(routerPaths[m[2]], stripAnchors(m[1]))
+		}
+		for _, m := range reRouterReg.FindAllStringSubmatch(text, -1) {
+			router, view := m[1], m[3]
+			paths := routerPaths[router]
+			if len(paths) == 0 {
+				if router != "router" {
+					continue
+				}
+				paths = []string{""} // urlpatterns += router.urls
+			}
+			for _, prefix := range forView(view) {
+				for _, path := range paths {
+					raw := ir.JoinPaths(ir.JoinPaths(prefix, path), stripAnchors(m[2]))
+					addViewSet(&routes, raw, f, lineNumberAt(text, m[0]), viewSerializer[view], serializers, viewReadOnly[view])
+				}
 			}
 		}
 	}
-	for fn, methods := range apiViewFuncs {
-		p := pathByFunc[fn]
-		if p == "" {
-			continue
-		}
-		file := funcPathFile[fn]
-		if file == "" {
-			file = firstFile(contents, "def "+fn)
-		}
-		appendRoutesForMethods(&routes, methods, p, file, 1, serializers, "")
-	}
-
-	routes = dedupe(filterByDirty(routes, dirty))
-	for i := range routes {
-		attachDjangoPathParams(&routes[i], rawPathByNormalized[ir.NormalizeHTTPPath(routes[i].Path)])
-	}
-	return &ir.Contract{Endpoints: routes}, nil
+	return &ir.Contract{Endpoints: dedupe(routes)}, nil
 }
 
 func collectAPIViewMethods(text string) map[string][]string {
@@ -325,16 +238,6 @@ func collectAPIViewMethods(text string) map[string][]string {
 	return out
 }
 
-func appendRoutesForMethods(routes *[]ir.Endpoint, methods []string, path, file string, line int, serializers map[string]*ir.Schema, serName string) {
-	for _, method := range methods {
-		ep := ir.Endpoint{Method: method, Path: path, SourceFile: file, Line: line}
-		if serName != "" && methodAllowsBody(method) {
-			ep.RequestBody = cloneSch(serializers[serName])
-		}
-		*routes = append(*routes, ep)
-	}
-}
-
 func addViewSet(routes *[]ir.Endpoint, prefix, file string, line int, serName string, serializers map[string]*ir.Schema, readOnly bool) {
 	steps := []struct {
 		m string
@@ -350,26 +253,16 @@ func addViewSet(routes *[]ir.Endpoint, prefix, file string, line int, serName st
 			{"GET", ""}, {"GET", "{pk}"},
 		}
 	}
+	base := normPath(prefix)
 	for _, st := range steps {
-		p := prefix
-		if st.s != "" {
-			p = ir.JoinPaths(prefix, st.s)
-		}
+		p := ir.JoinPaths(base, st.s)
 		ep := ir.Endpoint{Method: st.m, Path: p, SourceFile: file, Line: line}
 		if methodAllowsBody(st.m) && serName != "" {
 			ep.RequestBody = cloneSch(serializers[serName])
 		}
+		attachDjangoPathParams(&ep, prefix)
 		*routes = append(*routes, ep)
 	}
-}
-
-func firstFile(contents map[string]string, needle string) string {
-	for _, f := range sortedFileKeys(contents) {
-		if strings.Contains(contents[f], needle) {
-			return f
-		}
-	}
-	return ""
 }
 
 func parseHTTPList(raw string) []string {
@@ -380,12 +273,14 @@ func parseHTTPList(raw string) []string {
 	return out
 }
 
-func normPath(p string) string {
-	p = strings.TrimSpace(p)
-	p = strings.TrimPrefix(p, "^")
+func stripAnchors(p string) string {
+	p = strings.TrimPrefix(strings.TrimSpace(p), "^")
 	p = strings.TrimSuffix(p, "$")
-	p = strings.TrimSuffix(p, "/?")
-	p = strings.Trim(p, "/")
+	return strings.TrimSuffix(p, "/?")
+}
+
+func normPath(p string) string {
+	p = strings.Trim(stripAnchors(p), "/")
 	if p == "" {
 		return "/"
 	}
@@ -429,23 +324,18 @@ func attachDjangoPathParams(ep *ir.Endpoint, rawPath string) {
 			seen[p.Name] = true
 		}
 	}
-	for _, seg := range strings.Split(ep.Path, "/") {
-		if len(seg) > 2 && seg[0] == '{' && seg[len(seg)-1] == '}' {
-			name := seg[1 : len(seg)-1]
-			if name != "" && !seen[name] {
-				seen[name] = true
-				typ := typeByName[name]
-				if typ == "" {
-					typ = "string"
-				}
-				ep.Parameters = append(ep.Parameters, ir.Parameter{
-					Name:     name,
-					In:       "path",
-					Required: true,
-					Schema:   &ir.Schema{Type: typ},
-				})
-			}
+	for _, name := range ir.PathParamNames(ep.Path) {
+		if seen[name] {
+			continue
 		}
+		seen[name] = true
+		typ := typeByName[name]
+		if typ == "" {
+			typ = "string"
+		}
+		ep.Parameters = append(ep.Parameters, ir.Parameter{
+			Name: name, In: "path", Required: true, Schema: &ir.Schema{Type: typ},
+		})
 	}
 }
 

@@ -133,7 +133,7 @@ func LoadBytes(data []byte, isJSON bool) (*ir.Contract, error) {
 			}
 			fmt.Fprintf(os.Stderr, "warning: %s document has no \"paths\" field; treating as empty spec\n", verLabel)
 		}
-		return &ir.Contract{}, nil
+		return &ir.Contract{Swagger2: isSwagger2}, nil
 	}
 	var endpoints []ir.Endpoint
 	for path, pi := range paths {
@@ -176,7 +176,7 @@ func LoadBytes(data []byte, isJSON bool) (*ir.Contract, error) {
 			endpoints = append(endpoints, ep)
 		}
 	}
-	return &ir.Contract{Endpoints: endpoints}, nil
+	return &ir.Contract{Endpoints: endpoints, Swagger2: isSwagger2}, nil
 }
 
 func isHTTPMethod(m string) bool {
@@ -250,7 +250,8 @@ func (l *Loader) resolveParameters(params []any, visited map[string]bool) ([]ir.
 			continue
 		}
 
-		key := in + ":" + name
+		param := ir.Parameter{Name: name, In: in, Required: req, Description: desc}
+		key := param.Key()
 		if _, exists := byKey[key]; !exists {
 			order = append(order, key)
 		}
@@ -261,7 +262,8 @@ func (l *Loader) resolveParameters(params []any, visited map[string]bool) ([]ir.
 			// Swagger 2.0 inline parameter type/format/items
 			sch = l.schemaFrom(pm, copyRefVisited(visited))
 		}
-		byKey[key] = ir.Parameter{Name: name, In: in, Required: req, Schema: sch, Description: desc}
+		param.Schema = sch
+		byKey[key] = param
 	}
 	out := make([]ir.Parameter, 0, len(order))
 	for _, k := range order {

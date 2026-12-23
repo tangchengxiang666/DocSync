@@ -1,8 +1,11 @@
 package ir
 
+import "strings"
+
 // Contract is the unified intermediate representation of API surface.
 type Contract struct {
 	Endpoints []Endpoint
+	Swagger2  bool // Readable by check, incompatible with OpenAPI 3 patch writes.
 }
 
 // Endpoint describes one HTTP operation.
@@ -27,6 +30,16 @@ type Parameter struct {
 	Description string
 }
 
+// Key identifies a parameter by location and name. HTTP header names are
+// case-insensitive, while query and path parameter names are case-sensitive.
+func (p Parameter) Key() string {
+	name := p.Name
+	if p.In == "header" {
+		name = strings.ToLower(name)
+	}
+	return p.In + "." + name
+}
+
 // Schema describes a JSON-like type tree.
 type Schema struct {
 	Name        string // optional source type name for reusable components.schemas ($ref)
@@ -44,4 +57,6 @@ type Schema struct {
 	Items       *Schema
 	Properties  map[string]*Schema
 	Nullable    bool
+	// JSON examples describe values, but cannot declare which properties are required.
+	RequiredFieldsUnknown bool
 }

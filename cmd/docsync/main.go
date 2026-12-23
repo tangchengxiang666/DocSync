@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/tangchengxiang666/DocSync/internal/adapter"
 	"github.com/tangchengxiang666/DocSync/internal/adapter/apifox"
 	"github.com/tangchengxiang666/DocSync/internal/adapter/postman"
@@ -20,7 +21,6 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/progress"
 	"github.com/tangchengxiang666/DocSync/internal/reporter"
 	"github.com/tangchengxiang666/DocSync/internal/runner"
-	"github.com/spf13/cobra"
 )
 
 var version = "dev"
@@ -56,36 +56,36 @@ func newRoot() *cobra.Command {
 }
 
 type sourceFlags struct {
-	src           string
-	spec          string
-	specURL       string
-	specHeaders   []string
-	apifoxProject string
-	apifoxModule  int
-	apifoxToken   string
-	apifoxBaseURL         string
-	postmanCollection     string
-	postmanAPIKey         string
-	postmanBaseURL        string
-	postmanWorkspace      string
-	yapiURL               string
-	yapiToken             string
-	yapiProject           int
-	yapiCat               string
-	yapiMerge             string
-	apipostProject        string
-	apipostToken          string
-	apipostURL            string
-	apipostOverwrite      string
-	postmanTargetFolder   string
-	apipostTargetFolder   string
-	gitDiff       string
-	gitStaged     bool
-	files         []string
-	noCache           bool
-	cacheTTL          int
-	checkDescriptions bool
-	allowEmptyFiles   bool
+	src                 string
+	spec                string
+	specURL             string
+	specHeaders         []string
+	apifoxProject       string
+	apifoxModule        int
+	apifoxToken         string
+	apifoxBaseURL       string
+	postmanCollection   string
+	postmanAPIKey       string
+	postmanBaseURL      string
+	postmanWorkspace    string
+	yapiURL             string
+	yapiToken           string
+	yapiProject         int
+	yapiCat             string
+	yapiMerge           string
+	apipostProject      string
+	apipostToken        string
+	apipostURL          string
+	apipostOverwrite    string
+	postmanTargetFolder string
+	apipostTargetFolder string
+	gitDiff             string
+	gitStaged           bool
+	files               []string
+	noCache             bool
+	cacheTTL            int
+	checkDescriptions   bool
+	allowEmptyFiles     bool
 }
 
 func (s *sourceFlags) bind(cmd *cobra.Command) {
@@ -403,7 +403,7 @@ func newPatch() *cobra.Command {
 	cmd.Flags().BoolVar(&markZombiesDeprecated, "mark-zombies-deprecated", false, "mark doc-only (zombie) endpoints as deprecated in the patch")
 	cmd.Flags().StringVar(&lang, "lang", "", "parser language (auto, spring-boot, gin, fastapi, flask, django, aspnet, nestjs, express)")
 	cmd.Flags().StringVar(&configPath, "config", "", "path to .docsyncrc.yaml (default: discover upward)")
-	cmd.Flags().StringVar(&output, "output", "", "write patch to file (default stdout)")
+	cmd.Flags().StringVar(&output, "output", "", "write patch to file (default stdout except with --apply)")
 	cmd.Flags().StringVar(&format, "format", "json", "patch format: json or yaml")
 	cmd.Flags().StringArrayVar(&endpoints, "endpoints", nil, "filter endpoints (e.g. POST /api/foo)")
 	cmd.Flags().StringVar(&endpointsFile, "endpoints-file", "", "file containing endpoint filters (one per line)")
@@ -417,7 +417,7 @@ func newPatch() *cobra.Command {
 	cmd.Flags().IntVar(&targetFolder, "target-folder", 0, "Apifox target folder id")
 	cmd.Flags().StringVar(&targetFolderPath, "target-folder-path", "", "target folder path or YApi category (platform-specific)")
 	cmd.Flags().StringVar(&overwriteBehavior, "apifox-overwrite", "", "Apifox overwrite behavior: OVERWRITE_EXISTING, AUTO_MERGE, KEEP_EXISTING, CREATE_NEW")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview sync without writing to remote or local files")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview patch on stdout without syncing or writing local files (ignores --output)")
 	cmd.Flags().StringVar(&ignoreFile, "ignore-file", "", "path to ignore rules file")
 	return cmd
 }
@@ -442,6 +442,16 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 	if err := sync.validate(); err != nil {
 		return err
 	}
+	// Check before any sync or in-place merge. --output contains only the patch.
+	if output != "" {
+		if dst, err := os.Stat(output); err == nil {
+			for _, path := range []string{sf.spec, sf.postmanCollection} {
+				if src, err := os.Stat(path); err == nil && os.SameFile(src, dst) {
+					return fmt.Errorf("--output must differ from the source document %q; use --apply for an in-place merge", path)
+				}
+			}
+		}
+	}
 	if applySpec && sf.spec == "" && !(sf.postmanCollection != "" && postman.IsLocalCollectionPath(sf.postmanCollection, "")) {
 		return fmt.Errorf("--apply requires a local --spec file or local --postman-collection .json file")
 	}
@@ -459,6 +469,10 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 	}, compareSrc)
 	if err != nil {
 		return err
+	}
+	// Reject incompatible targets before any other sync, even for an empty patch.
+	if applySpec && !dryRun && sf.spec != "" && doc.Swagger2 {
+		return patch.ErrSwagger2Target
 	}
 	po := patch.Options{Format: format, Endpoints: endpoints, TargetFolderPath: targetFolderPath, MarkZombiesDeprecated: markZombiesDeprecated}
 	cmpOpts := diff.CompareOptions{Scoped: scoped, CheckDescriptions: sf.checkDescriptions}
@@ -545,9 +559,12 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 		}
 	}
 
+	if applySpec && !dryRun && output == "" {
+		return nil
+	}
 	w := out
 	var f *os.File
-	if output != "" {
+	if output != "" && !dryRun {
 		f, err = os.Create(output)
 		if err != nil {
 			return err

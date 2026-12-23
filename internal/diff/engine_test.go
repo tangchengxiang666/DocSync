@@ -69,6 +69,30 @@ func TestPathParamTypeChangeBreaking(t *testing.T) {
 	}
 }
 
+func TestParameterIdentityAndArrayItemDrift(t *testing.T) {
+	contract := func(header, query, itemType string) *ir.Contract {
+		return &ir.Contract{Endpoints: []ir.Endpoint{{
+			Method: "GET", Path: "/search",
+			Parameters: []ir.Parameter{
+				{In: "header", Name: header, Required: true, Schema: &ir.Schema{Type: "string"}},
+				{In: "query", Name: query, Schema: &ir.Schema{Type: "array", Items: &ir.Schema{Type: itemType}}},
+			},
+		}}}
+	}
+	doc := contract("X-Trace", "ids", "integer")
+	code := contract("x-trace", "ids", "integer")
+	if r := Compare(code, doc); r.DriftedEndpoints != 0 {
+		t.Errorf("header case caused false drift: %+v", r.Endpoints)
+	}
+	if r := Compare(contract("X-Trace", "IDs", "integer"), doc); r.WarningCount != 1 {
+		t.Errorf("query parameter names must remain case-sensitive: %+v", r.Endpoints)
+	}
+	if r := Compare(contract("X-Trace", "ids", "string"), doc); r.BreakingCount != 1 ||
+		len(r.Endpoints[0].Items) != 1 || r.Endpoints[0].Items[0].Path != "query.ids[]" {
+		t.Errorf("missed breaking array item change: %+v", r.Endpoints)
+	}
+}
+
 func TestIntegerFormatCompatible(t *testing.T) {
 	code := &ir.Schema{Type: "integer", Format: "int32"}
 	doc := &ir.Schema{Type: "integer"}
