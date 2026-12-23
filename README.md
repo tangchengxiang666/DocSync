@@ -72,10 +72,10 @@ docsync patch --src ./src/main/java --apifox-project 7319597 --sync-apifox
 
 | 维度 | 支持内容 |
 |---|---|
-| **后端框架** | Spring Boot (Java & Kotlin)、Gin (Go)、FastAPI (Python)、Flask (Python)、NestJS (TS)、Express (JS/TS)（`--lang auto` 自动识别） |
-| **文档协议** | Swagger 2.0、OpenAPI 3.0、OpenAPI 3.1（本地文件 / 远程 URL / Apifox） |
-| **使用形态** | CLI 命令行、交互式 TUI（`docsync ui`）、CI/CD 门禁、MCP Server（Cursor / Claude / Codex） |
-| **IDE 插件** | **[DocSync for JetBrains](https://github.com/tangchengxiang666/DocSync-JetBrains)**（已上架 JetBrains Marketplace，在 IDEA / GoLand / PyCharm / WebStorm 插件市场搜 `DocSync` 直接安装） |
+| **后端框架** | Spring Boot (Java & Kotlin)、Gin (Go)、FastAPI (Python)、Flask (Python)、Django (Python)、NestJS (TS)、Express (JS/TS)、ASP.NET Core (C#)（`--lang auto` 自动识别） |
+| **文档协议** | Swagger 2.0、OpenAPI 3.0、OpenAPI 3.1（本地文件 / 远程 URL / Apifox / 零文档源码直对） |
+| **使用形态** | CLI（`check` / `patch` / `diff` / `export` / `changelog`）、交互式 TUI（`docsync ui`）、CI/CD 门禁、MCP Server（Cursor / Claude / Codex） |
+| **IDE 插件** | **[DocSync for JetBrains](https://github.com/tangchengxiang666/DocSync-JetBrains)**（支持 IDEA / GoLand / PyCharm / WebStorm / Rider 2024.1+，含 Git 提交前契约门禁、一键生成 `.http` 调试请求、行内漂移波浪线与原生左右 Diff） |
 
 ---
 
@@ -83,9 +83,11 @@ docsync patch --src ./src/main/java --apifox-project 7319597 --sync-apifox
 
 高级用法、完整参数表与工程集成指南已整理至 **[DocSync 官网文档中心](https://docsync.tangchengxiang.win:8443)**：
 
+- [源码跨版本对比（`docsync diff`）与零文档导出（`docsync export`）](https://docsync.tangchengxiang.win:8443/#docs/diff)
 - [增量扫描（`--git-diff` / `--git-staged` / `--file`）](https://docsync.tangchengxiang.win:8443/#docs/incremental)
-- [Apifox 高级同步（分模块、目录路径、覆盖策略与批量端点文件）](https://docsync.tangchengxiang.win:8443/#docs/patch)
-- [配置文件 `.docsyncrc.yaml` 与忽略规则](https://docsync.tangchengxiang.win:8443/#docs/config)
+- [Apifox 同步、本地原位合并（`--apply`）与僵尸接口标废弃（`--deprecate-zombies`）](https://docsync.tangchengxiang.win:8443/#docs/patch)
+- [契约变更日志与群通知（`docsync changelog`）](https://docsync.tangchengxiang.win:8443/#docs/changelog)
+- [配置文件 `.docsyncrc.yaml` 与统一 `--ignore-file` 忽略规则](https://docsync.tangchengxiang.win:8443/#docs/config)
 - [GitHub Actions / GitLab CI 开箱模板](https://docsync.tangchengxiang.win:8443/#docs/ci)
 - [MCP Server 接入（Cursor / Claude / Codex）](https://docsync.tangchengxiang.win:8443/#docs/mcp)
 - [JetBrains 全家桶插件指南](https://docsync.tangchengxiang.win:8443/#plugin)
