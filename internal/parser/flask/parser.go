@@ -19,6 +19,14 @@ var (
 	reURLPrefix     = regexp.MustCompile(`url_prefix\s*=\s*['"]([^'"]+)['"]`)
 	reRegBlueprint  = regexp.MustCompile(`register_blueprint\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)([^)]*)\)`)
 	reRouteDeco     = regexp.MustCompile(`^\s*@([A-Za-z_][A-Za-z0-9_]*)\.(route|get|post|put|delete|patch|head|options)\s*\(\s*['"]([^'"]*)['"]([^)]*)\)`)
+	reAddURLRule    = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\.add_url_rule\s*\(`)
+	reMethodViewCls = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*MethodView[^)]*\)\s*:`)
+	reTopDef        = regexp.MustCompile(`^def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
+	reClassHTTPDef  = regexp.MustCompile(`^\s+def\s+(get|post|put|delete|patch|head|options)\s*\(`)
+	reAsViewAssign  = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_]*)\.as_view\s*\(`)
+	reAsViewInline  = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\.as_view\s*\(`)
+	reViewFuncKw    = regexp.MustCompile(`\bview_func\s*=\s*([A-Za-z_][A-Za-z0-9_.]*(?:\.as_view\s*\([^)]*\))?)`)
+	reFirstStrArg   = regexp.MustCompile(`^\s*['"]([^'"]*)['"]`)
 	reMethodsArg    = regexp.MustCompile(`methods\s*=\s*[\[\(]([^\]\)]+)[\]\)]`)
 	reStringLit     = regexp.MustCompile(`['"]([A-Za-z]+)['"]`)
 	reFlaskParam    = regexp.MustCompile(`<((?:[A-Za-z_]+:)?[A-Za-z_][A-Za-z0-9_]*)>`)
@@ -86,6 +94,9 @@ func collectFiles(srcDir string) ([]string, error) {
 func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contract, error) {
 	contents := make(map[string]string, len(files))
 	bpPrefixes := map[string]string{}
+	funcBlocks := map[string]flaskBlock{}
+	methodViews := map[string]map[string]flaskBlock{}
+	asViewVars := map[string]string{}
 
 	for _, f := range files {
 		b, err := os.ReadFile(f)
@@ -104,6 +115,7 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 				bpPrefixes[m[1]] = ir.JoinPaths(pm[1], bpPrefixes[m[1]])
 			}
 		}
+		scanFlaskSymbols(s, funcBlocks, methodViews, asViewVars)
 	}
 
 	var endpoints []ir.Endpoint
@@ -113,38 +125,112 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 		}
 		lines := strings.Split(contents[f], "\n")
 		for idx, line := range lines {
-			m := reRouteDeco.FindStringSubmatch(line)
-			if m == nil {
+			if m := reRouteDeco.FindStringSubmatch(line); m != nil {
+				owner := m[1]
+				deco := strings.ToLower(m[2])
+				rawPath := m[3]
+				restArgs := m[4]
+
+				methods := extractFlaskMethods(deco, restArgs)
+				prefix := bpPrefixes[owner]
+				oasPath, pathParams := convertFlaskPath(ir.JoinPaths(prefix, rawPath))
+				bodyBlock, summary := extractDefBlock(lines, idx+1)
+
+				queryParams := extractQueryParams(bodyBlock)
+				bodyProps := extractBodyProps(bodyBlock)
+				respSchema := extractResponseSchema(bodyBlock)
+
+				for _, method := range methods {
+					ep := ir.Endpoint{
+						Method:     method,
+						Path:       ir.NormalizeHTTPPath(oasPath),
+						Summary:    summary,
+						Parameters: append(append([]ir.Parameter(nil), pathParams...), queryParams...),
+						Responses:  map[string]*ir.Schema{"200": respSchema},
+						SourceFile: f,
+						Line:       idx + 1,
+					}
+					if len(bodyProps) > 0 && (method == "POST" || method == "PUT" || method == "PATCH") {
+						ep.RequestBody = &ir.Schema{Type: "object", Properties: bodyProps}
+					}
+					endpoints = append(endpoints, ep)
+				}
 				continue
 			}
-			owner := m[1]
-			deco := strings.ToLower(m[2])
-			rawPath := m[3]
-			restArgs := m[4]
 
-			methods := extractFlaskMethods(deco, restArgs)
-			prefix := bpPrefixes[owner]
-			oasPath, pathParams := convertFlaskPath(ir.JoinPaths(prefix, rawPath))
-			bodyBlock, summary := extractDefBlock(lines, idx+1)
-
-			queryParams := extractQueryParams(bodyBlock)
-			bodyProps := extractBodyProps(bodyBlock)
-			respSchema := extractResponseSchema(bodyBlock)
-
-			for _, method := range methods {
-				ep := ir.Endpoint{
-					Method:     method,
-					Path:       ir.NormalizeHTTPPath(oasPath),
-					Summary:    summary,
-					Parameters: append(append([]ir.Parameter(nil), pathParams...), queryParams...),
-					Responses:  map[string]*ir.Schema{"200": respSchema},
-					SourceFile: f,
-					Line:       idx + 1,
+			if am := reAddURLRule.FindStringSubmatchIndex(line); am != nil {
+				owner := line[am[2]:am[3]]
+				argStr, ok := collectBalancedCallArgs(lines, idx, am[1]-1)
+				if !ok {
+					continue
 				}
-				if len(bodyProps) > 0 && (method == "POST" || method == "PUT" || method == "PATCH") {
-					ep.RequestBody = &ir.Schema{Type: "object", Properties: bodyProps}
+				pm := reFirstStrArg.FindStringSubmatch(argStr)
+				if pm == nil {
+					continue
 				}
-				endpoints = append(endpoints, ep)
+				rawPath := pm[1]
+				prefix := bpPrefixes[owner]
+				oasPath, pathParams := convertFlaskPath(ir.JoinPaths(prefix, rawPath))
+
+				viewClass, viewFunc := resolveAddURLRuleTarget(argStr, asViewVars)
+				explicitMethods := extractExplicitMethodsArg(argStr)
+
+				if viewClass != "" {
+					mvMethods := methodViews[viewClass]
+					var methodList []string
+					if len(explicitMethods) > 0 {
+						methodList = explicitMethods
+					} else {
+						for mName := range mvMethods {
+							methodList = append(methodList, mName)
+						}
+						sort.Strings(methodList)
+					}
+					for _, method := range methodList {
+						blk := mvMethods[method]
+						queryParams := extractQueryParams(blk.body)
+						bodyProps := extractBodyProps(blk.body)
+						respSchema := extractResponseSchema(blk.body)
+						ep := ir.Endpoint{
+							Method:     method,
+							Path:       ir.NormalizeHTTPPath(oasPath),
+							Summary:    blk.summary,
+							Parameters: append(append([]ir.Parameter(nil), pathParams...), queryParams...),
+							Responses:  map[string]*ir.Schema{"200": respSchema},
+							SourceFile: f,
+							Line:       idx + 1,
+						}
+						if len(bodyProps) > 0 && (method == "POST" || method == "PUT" || method == "PATCH") {
+							ep.RequestBody = &ir.Schema{Type: "object", Properties: bodyProps}
+						}
+						endpoints = append(endpoints, ep)
+					}
+					continue
+				}
+
+				methods := explicitMethods
+				if len(methods) == 0 {
+					methods = []string{"GET"}
+				}
+				blk := funcBlocks[viewFunc]
+				queryParams := extractQueryParams(blk.body)
+				bodyProps := extractBodyProps(blk.body)
+				respSchema := extractResponseSchema(blk.body)
+				for _, method := range methods {
+					ep := ir.Endpoint{
+						Method:     method,
+						Path:       ir.NormalizeHTTPPath(oasPath),
+						Summary:    blk.summary,
+						Parameters: append(append([]ir.Parameter(nil), pathParams...), queryParams...),
+						Responses:  map[string]*ir.Schema{"200": respSchema},
+						SourceFile: f,
+						Line:       idx + 1,
+					}
+					if len(bodyProps) > 0 && (method == "POST" || method == "PUT" || method == "PATCH") {
+						ep.RequestBody = &ir.Schema{Type: "object", Properties: bodyProps}
+					}
+					endpoints = append(endpoints, ep)
+				}
 			}
 		}
 	}
@@ -303,3 +389,169 @@ func extractResponseSchema(block string) *ir.Schema {
 	// Fallback to opaque "any" so documented response fields are not falsely reported as removed.
 	return &ir.Schema{Type: "any"}
 }
+
+type flaskBlock struct {
+	body    string
+	summary string
+}
+
+func scanFlaskSymbols(src string, funcBlocks map[string]flaskBlock, methodViews map[string]map[string]flaskBlock, asViewVars map[string]string) {
+	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
+	curClass := ""
+	classIndent := -1
+	for i, line := range lines {
+		if m := reAsViewAssign.FindStringSubmatch(line); m != nil {
+			asViewVars[m[1]] = m[2]
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+		if curClass != "" && indent <= classIndent {
+			curClass = ""
+			classIndent = -1
+		}
+		if cm := reMethodViewCls.FindStringSubmatch(trimmed); cm != nil {
+			curClass = cm[1]
+			classIndent = indent
+			if methodViews[curClass] == nil {
+				methodViews[curClass] = map[string]flaskBlock{}
+			}
+			continue
+		}
+		if curClass != "" {
+			if dm := reClassHTTPDef.FindStringSubmatch(line); dm != nil {
+				method := strings.ToUpper(dm[1])
+				body, summary := extractDefBlock(lines, i)
+				methodViews[curClass][method] = flaskBlock{body: body, summary: summary}
+			}
+			continue
+		}
+		if indent == 0 {
+			if fm := reTopDef.FindStringSubmatch(line); fm != nil {
+				body, summary := extractDefBlock(lines, i)
+				funcBlocks[fm[1]] = flaskBlock{body: body, summary: summary}
+			}
+		}
+	}
+}
+
+func collectBalancedCallArgs(lines []string, startLine, openParenCol int) (string, bool) {
+	var buf strings.Builder
+	buf.WriteString(lines[startLine][openParenCol:])
+	for j := startLine; j < len(lines) && j <= startLine+15; j++ {
+		if j > startLine {
+			buf.WriteByte(' ')
+			buf.WriteString(lines[j])
+		}
+		s := buf.String()
+		depth := 0
+		var quote byte
+		for k := 0; k < len(s); k++ {
+			ch := s[k]
+			if quote != 0 {
+				if ch == '\\' && k+1 < len(s) {
+					k++
+					continue
+				}
+				if ch == quote {
+					quote = 0
+				}
+				continue
+			}
+			switch ch {
+			case '\'', '"':
+				quote = ch
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 {
+					return s[1:k], true
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+func resolveAddURLRuleTarget(argStr string, asViewVars map[string]string) (viewClass, viewFunc string) {
+	if am := reAsViewInline.FindStringSubmatch(argStr); am != nil {
+		return am[1], ""
+	}
+	if km := reViewFuncKw.FindStringSubmatch(argStr); km != nil {
+		target := strings.TrimSpace(km[1])
+		if cls, ok := asViewVars[target]; ok {
+			return cls, ""
+		}
+		if dot := strings.LastIndexByte(target, '.'); dot >= 0 {
+			target = target[dot+1:]
+		}
+		return "", target
+	}
+	// Positional form: add_url_rule("/health", "health", health, methods=["GET"])
+	parts := splitTopLevelArgs(argStr)
+	if len(parts) >= 3 {
+		p := strings.TrimSpace(parts[2])
+		if !strings.Contains(p, "=") {
+			if cls, ok := asViewVars[p]; ok {
+				return cls, ""
+			}
+			if dot := strings.LastIndexByte(p, '.'); dot >= 0 {
+				p = p[dot+1:]
+			}
+			return "", p
+		}
+	}
+	return "", ""
+}
+
+func splitTopLevelArgs(s string) []string {
+	var out []string
+	depth := 0
+	var quote byte
+	start := 0
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"':
+			quote = ch
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				out = append(out, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, s[start:])
+	return out
+}
+
+func extractExplicitMethodsArg(argStr string) []string {
+	if mm := reMethodsArg.FindStringSubmatch(argStr); mm != nil {
+		var out []string
+		for _, sm := range reStringLit.FindAllStringSubmatch(mm[1], -1) {
+			out = append(out, strings.ToUpper(sm[1]))
+		}
+		return out
+	}
+	return nil
+}
+

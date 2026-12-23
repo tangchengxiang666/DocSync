@@ -271,7 +271,7 @@ func renderInitConfig(lang, src, spec, specURL, apifoxProject, postmanCollection
 	b.WriteString("# =============================================================================\n\n")
 
 	b.WriteString("# 1. 目标后端框架解析器\n")
-	b.WriteString("#    可选值：auto（自动探测）| spring-boot | gin | fastapi | flask | nestjs | express\n")
+	b.WriteString("#    可选值：auto（自动探测）| spring-boot | gin | fastapi | flask | django | aspnet | nestjs | express\n")
 	fmt.Fprintf(&b, "parser: %s\n\n", lang)
 
 	b.WriteString("# 2. 业务源码目录（相对路径以本配置文件所在目录为基准）\n")
