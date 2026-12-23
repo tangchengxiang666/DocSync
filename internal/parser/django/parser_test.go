@@ -186,6 +186,52 @@ def book_detail(request, pk):
 	}
 }
 
+func TestDjangoRePathNamedGroups(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "urls.py", `
+from django.urls import path, re_path
+from . import views
+urlpatterns = [
+    path("articles/", views.list_articles),
+    re_path(r"^articles/(?P<slug>[-\w]+)/$", views.article_detail),
+    re_path(r"^legacy/(?P<pk>\d+)$", views.legacy_detail),
+]
+`)
+	write(t, dir, "views.py", `
+from rest_framework.decorators import api_view
+@api_view(["GET"])
+def list_articles(request):
+    pass
+@api_view(["GET"])
+def article_detail(request, slug):
+    pass
+@api_view(["GET"])
+def legacy_detail(request, pk):
+    pass
+`)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byKey := map[string]ir.Endpoint{}
+	for _, ep := range c.Endpoints {
+		byKey[epKey(ep)] = ep
+	}
+	for _, want := range []string{"GET /articles", "GET /articles/{slug}", "GET /legacy/{pk}"} {
+		if _, ok := byKey[want]; !ok {
+			t.Fatalf("missing %s in %v", want, keys(c.Endpoints))
+		}
+	}
+	slugParams := byKey["GET /articles/{slug}"].Parameters
+	if len(slugParams) != 1 || slugParams[0].Name != "slug" || slugParams[0].Schema.Type != "string" {
+		t.Fatalf("expected string path param slug, got %+v", slugParams)
+	}
+	pkParams := byKey["GET /legacy/{pk}"].Parameters
+	if len(pkParams) != 1 || pkParams[0].Name != "pk" || pkParams[0].Schema.Type != "integer" {
+		t.Fatalf("expected integer path param pk, got %+v", pkParams)
+	}
+}
+
 func write(t *testing.T, dir, name, body string) {
 	t.Helper()
 	if err := osWrite(dir, name, body); err != nil {
