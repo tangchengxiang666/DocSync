@@ -58,14 +58,26 @@ DocSync Report — Checked 4 endpoints (3 drifted, 1 breaking, 1 warning, 1 zomb
   - endpoint exists in doc, not found in code
 ```
 
-### 3. Generate Incremental Patch & Sync to Apifox
+### 3. Generate Incremental Patch & Sync Back to Your Platform
+
+In addition to Apifox, DocSync supports Postman Collection (local v2.1 JSON or remote UID), YApi (`import_data`), and ApiPost OpenAPI gateway:
+
+```bash
+docsync patch --src ./src --postman-collection ./api.postman_collection.json --sync-postman
+docsync patch --src ./src --yapi-url https://yapi.example.com --sync-yapi --yapi-merge good
+docsync patch --src ./src --apipost-project YOUR_ID --sync-apipost
+```
+
+Pass tokens via environment variables: `POSTMAN_API_KEY`, `YAPI_TOKEN`, `APIPOST_TOKEN` (never commit them to `.docsyncrc.yaml`).
+
+Postman raw JSON examples cannot declare required fields. DocSync checks field presence and types, skipping requiredness comparisons for fields in the example. You can check Swagger 2.0 documents and export patches. Convert the document to OpenAPI 3 before using `patch --apply`.
+
+### 3b. Sync Back to Apifox
 
 ```bash
 # Sync only drifted endpoints with reusable components.schemas ($ref); untouched endpoints are never overwritten
 docsync patch --src ./src/main/java --apifox-project 7319597 --sync-apifox
 ```
-
-Postman raw JSON examples cannot declare required fields. DocSync checks field presence and types, skipping requiredness comparisons for fields in the example. You can check Swagger 2.0 documents and export patches. Convert the document to OpenAPI 3 before using `patch --apply`.
 
 > Prefer an interactive terminal UI? Run `docsync ui`. Want to scaffold `.docsyncrc.yaml`? Run `docsync init`.
 
