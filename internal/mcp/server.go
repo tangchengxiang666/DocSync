@@ -99,8 +99,14 @@ func (s *Server) writeResponse(out io.Writer, id json.RawMessage, result any, rp
 func (s *Server) dispatch(req jsonRPCRequest) (any, *jsonRPCError) {
 	switch req.Method {
 	case "initialize":
+		var p initializeParams
+		if len(req.Params) > 0 {
+			if err := json.Unmarshal(req.Params, &p); err != nil {
+				return nil, &jsonRPCError{Code: -32602, Message: "Invalid params"}
+			}
+		}
 		return map[string]any{
-			"protocolVersion": protocolVersion,
+			"protocolVersion": negotiateProtocolVersion(strings.TrimSpace(p.ProtocolVersion)),
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "docsync", "version": s.version},
 		}, nil
@@ -250,25 +256,62 @@ func toolDefinitions() []map[string]any {
 			"config":              map[string]any{"type": "string"},
 		},
 	}
-	// Both read-only tools can load a remote spec, but only return data to the caller.
-	readAnnotations := map[string]bool{
-		"readOnlyHint":    true,
-		"destructiveHint": false,
-		"idempotentHint":  true,
-		"openWorldHint":   true,
-	}
-	// Annotations cover dry_run=false as well, when existing docs may be overwritten.
-	syncAnnotations := map[string]bool{
-		"readOnlyHint":    false,
-		"destructiveHint": true,
-		"idempotentHint":  false,
-		"openWorldHint":   true,
-	}
+	// Inline annotations on each tool definition so static analyzers and MCP clients
+	// can inspect every hint directly without resolving shared variable references.
+	// Read-only tools can load a remote spec, while sync tools may overwrite docs when dry_run=false.
 	return []map[string]any{
-		{"name": "check_api_drift", "description": "Compare API code vs OpenAPI", "inputSchema": checkSchema, "annotations": readAnnotations},
-		{"name": "generate_openapi_patch", "description": "Generate incremental OpenAPI patch", "inputSchema": patchSchema, "annotations": readAnnotations},
-		{"name": "sync_to_apifox", "description": "Preview an Apifox sync or update existing API docs when dry_run=false", "inputSchema": syncSchema, "annotations": syncAnnotations},
-		{"name": "sync_api_docs", "description": "Preview a sync or update a local spec, Apifox, Postman, YApi or ApiPost when dry_run=false", "inputSchema": syncAPISchema, "annotations": syncAnnotations},
+		{
+			"name":        "check_api_drift",
+			"title":       "Check API Drift",
+			"description": "Compare API code vs OpenAPI",
+			"inputSchema": checkSchema,
+			"annotations": map[string]any{
+				"title":           "Check API Drift",
+				"readOnlyHint":    true,
+				"destructiveHint": false,
+				"idempotentHint":  true,
+				"openWorldHint":   true,
+			},
+		},
+		{
+			"name":        "generate_openapi_patch",
+			"title":       "Generate OpenAPI Patch",
+			"description": "Generate incremental OpenAPI patch",
+			"inputSchema": patchSchema,
+			"annotations": map[string]any{
+				"title":           "Generate OpenAPI Patch",
+				"readOnlyHint":    true,
+				"destructiveHint": false,
+				"idempotentHint":  true,
+				"openWorldHint":   true,
+			},
+		},
+		{
+			"name":        "sync_to_apifox",
+			"title":       "Sync to Apifox",
+			"description": "Preview an Apifox sync or update existing API docs when dry_run=false",
+			"inputSchema": syncSchema,
+			"annotations": map[string]any{
+				"title":           "Sync to Apifox",
+				"readOnlyHint":    false,
+				"destructiveHint": true,
+				"idempotentHint":  false,
+				"openWorldHint":   true,
+			},
+		},
+		{
+			"name":        "sync_api_docs",
+			"title":       "Sync API Docs",
+			"description": "Preview a sync or update a local spec, Apifox, Postman, YApi or ApiPost when dry_run=false",
+			"inputSchema": syncAPISchema,
+			"annotations": map[string]any{
+				"title":           "Sync API Docs",
+				"readOnlyHint":    false,
+				"destructiveHint": true,
+				"idempotentHint":  false,
+				"openWorldHint":   true,
+			},
+		},
 	}
 }
 
