@@ -145,6 +145,7 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 
 	// Pass 0: discover Django include("app.urls") and include(router.urls) route prefixes
 	filePrefix := map[string]string{}
+	fileRawPrefix := map[string]string{}
 	routerPrefixByFile := map[string]string{}
 	sortedFiles := sortedFileKeys(contents)
 	for pass := 0; pass < 2; pass++ {
@@ -155,6 +156,7 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 				modPath := m[2]
 				if target := resolveDjangoIncludeFile(modPath, sortedFiles); target != "" {
 					filePrefix[target] = ir.JoinPaths(filePrefix[f], incPrefix)
+					fileRawPrefix[target] = strings.TrimRight(fileRawPrefix[f], "/") + "/" + strings.TrimLeft(m[1], "/")
 				}
 			}
 			for _, m := range reIncludeRouter.FindAllStringSubmatch(text, -1) {
@@ -166,12 +168,13 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 	for _, f := range sortedFiles {
 		text := contents[f]
 		pfx := filePrefix[f]
+		rawPfx := fileRawPrefix[f]
 		for _, m := range rePath.FindAllStringSubmatch(text, -1) {
 			if m[2] == "include" {
 				continue
 			}
 			full := ir.JoinPaths(pfx, normPath(m[1]))
-			rawPathByNormalized[ir.NormalizeHTTPPath(full)] = m[1]
+			rawPathByNormalized[ir.NormalizeHTTPPath(full)] = rawPfx + "/" + m[1]
 			pathByFunc[m[2]] = full
 			pathByView[m[2]] = full
 			funcPathFile[m[2]] = f
@@ -179,7 +182,7 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 		}
 		for _, m := range reAsViewPath.FindAllStringSubmatch(text, -1) {
 			full := ir.JoinPaths(pfx, normPath(m[1]))
-			rawPathByNormalized[ir.NormalizeHTTPPath(full)] = m[1]
+			rawPathByNormalized[ir.NormalizeHTTPPath(full)] = rawPfx + "/" + m[1]
 			pathByView[m[2]] = full
 			viewPathFile[m[2]] = f
 		}

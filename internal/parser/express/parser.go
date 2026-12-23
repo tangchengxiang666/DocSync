@@ -101,29 +101,31 @@ func (p *Parser) parseFiles(srcDir string, files []string, filter map[string]boo
 		fileContents[f] = string(b)
 	}
 
-	// Pass 1: discover app.use('/prefix', routerVar) mounts (both imported and same-file routers)
-	for _, f := range files {
-		content := fileContents[f]
-		imports := map[string]string{}
-		for _, m := range reImportDef.FindAllStringSubmatch(content, -1) {
-			imports[m[1]] = m[2]
-		}
-		for _, m := range reRequireDef.FindAllStringSubmatch(content, -1) {
-			imports[m[1]] = m[2]
-		}
-		dir := filepath.Dir(f)
-		for _, m := range reUseMount.FindAllStringSubmatch(content, -1) {
-			prefix := m[1]
-			varName := m[2]
-			if rel, ok := imports[varName]; ok {
-				if resolved := resolveImportPath(dir, rel, fileContents); resolved != "" {
-					filePrefix[resolved] = ir.JoinPaths(filePrefix[f], prefix)
+	// Pass 1: discover app.use('/prefix', routerVar) mounts (2 passes for nested router mounts)
+	for pass := 0; pass < 2; pass++ {
+		for _, f := range files {
+			content := fileContents[f]
+			imports := map[string]string{}
+			for _, m := range reImportDef.FindAllStringSubmatch(content, -1) {
+				imports[m[1]] = m[2]
+			}
+			for _, m := range reRequireDef.FindAllStringSubmatch(content, -1) {
+				imports[m[1]] = m[2]
+			}
+			dir := filepath.Dir(f)
+			for _, m := range reUseMount.FindAllStringSubmatch(content, -1) {
+				prefix := m[1]
+				varName := m[2]
+				if rel, ok := imports[varName]; ok {
+					if resolved := resolveImportPath(dir, rel, fileContents); resolved != "" {
+						filePrefix[resolved] = ir.JoinPaths(filePrefix[f], prefix)
+					}
+				} else {
+					if localVarPrefix[f] == nil {
+						localVarPrefix[f] = map[string]string{}
+					}
+					localVarPrefix[f][varName] = prefix
 				}
-			} else {
-				if localVarPrefix[f] == nil {
-					localVarPrefix[f] = map[string]string{}
-				}
-				localVarPrefix[f][varName] = prefix
 			}
 		}
 	}
