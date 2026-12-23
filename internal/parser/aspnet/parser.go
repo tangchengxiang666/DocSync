@@ -29,6 +29,7 @@ var skipDirs = map[string]bool{
 }
 
 var (
+	reActionName    = regexp.MustCompile(`\bpublic\s+[^(){};=\[\]]+?\s+([A-Za-z_]\w*)\s*\(`)
 	reApiController = regexp.MustCompile(`\[ApiController\]`)
 	reClassRoute    = regexp.MustCompile(`\[Route\s*\(\s*"([^"]+)"\s*\)\]`)
 	reHttpVerb      = regexp.MustCompile(`\[(HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch)(?:\("([^"]*)"\))?\]`)
@@ -181,17 +182,20 @@ func parseControllerFile(file, text string, models map[string]*ir.Schema) []ir.E
 			classRoute = m[1]
 		}
 		if m := reClassDecl.FindStringSubmatch(trim); m != nil {
-			controller = strings.TrimSuffix(m[1], "Controller")
+			controller = m[1]
 		}
 		if m := reHttpVerb.FindStringSubmatch(trim); m != nil {
 			method := strings.ToUpper(strings.TrimPrefix(m[1], "Http"))
 			sub := m[2]
-			path := buildPath(classRoute, controller, sub)
-			ep := ir.Endpoint{Method: method, Path: path, SourceFile: file, Line: ln}
+			path := buildPath(classRoute, strings.TrimSuffix(controller, "Controller"), sub)
+			ep := ir.Endpoint{Method: method, Path: path, Controller: controller, SourceFile: file, Line: ln}
 			for _, p := range templatePathParams(sub) {
 				ep.Parameters = append(ep.Parameters, p)
 			}
 			sigLine := joinMethodSignature(lines, i)
+			if match := reActionName.FindStringSubmatch(sigLine); match != nil {
+				ep.MethodName = match[1]
+			}
 			if bm := reFromBody.FindStringSubmatch(sigLine); bm != nil {
 				ep.RequestBody = cloneSch(models[cleanType(bm[1])])
 			}

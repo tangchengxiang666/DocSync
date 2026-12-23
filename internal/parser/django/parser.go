@@ -184,6 +184,10 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 				raw := ir.JoinPaths(prefix, stripAnchors(m[1]))
 				for _, method := range viewHTTP[view] {
 					ep := ir.Endpoint{Method: method, Path: normPath(raw), SourceFile: f, Line: lineNumberAt(text, m[0])}
+					ep.MethodName = view
+					if strings.HasSuffix(m[2], ".as_view") {
+						ep.Controller, ep.MethodName = view, strings.ToLower(method)
+					}
 					if methodAllowsBody(method) {
 						ep.RequestBody = cloneSch(serializers[viewSerializer[view]])
 					}
@@ -209,7 +213,7 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 			for _, prefix := range forView(view) {
 				for _, path := range paths {
 					raw := ir.JoinPaths(ir.JoinPaths(prefix, path), stripAnchors(m[2]))
-					addViewSet(&routes, raw, f, lineNumberAt(text, m[0]), viewSerializer[view], serializers, viewReadOnly[view])
+					addViewSet(&routes, raw, f, lineNumberAt(text, m[0]), view, viewSerializer[view], serializers, viewReadOnly[view])
 				}
 			}
 		}
@@ -238,26 +242,20 @@ func collectAPIViewMethods(text string) map[string][]string {
 	return out
 }
 
-func addViewSet(routes *[]ir.Endpoint, prefix, file string, line int, serName string, serializers map[string]*ir.Schema, readOnly bool) {
-	steps := []struct {
-		m string
-		s string
-	}{
-		{"GET", ""}, {"POST", ""}, {"GET", "{pk}"}, {"PUT", "{pk}"}, {"PATCH", "{pk}"}, {"DELETE", "{pk}"},
-	}
-	if readOnly {
-		steps = []struct {
-			m string
-			s string
-		}{
-			{"GET", ""}, {"GET", "{pk}"},
-		}
+func addViewSet(routes *[]ir.Endpoint, prefix, file string, line int, view, serName string, serializers map[string]*ir.Schema, readOnly bool) {
+	steps := []struct{ method, suffix, action string }{
+		{"GET", "", "list"}, {"GET", "{pk}", "retrieve"},
+		{"POST", "", "create"}, {"PUT", "{pk}", "update"},
+		{"PATCH", "{pk}", "partial_update"}, {"DELETE", "{pk}", "destroy"},
 	}
 	base := normPath(prefix)
 	for _, st := range steps {
-		p := ir.JoinPaths(base, st.s)
-		ep := ir.Endpoint{Method: st.m, Path: p, SourceFile: file, Line: line}
-		if methodAllowsBody(st.m) && serName != "" {
+		if readOnly && st.method != "GET" {
+			continue
+		}
+		ep := ir.Endpoint{Method: st.method, Path: ir.JoinPaths(base, st.suffix), SourceFile: file, Line: line,
+			Controller: view, MethodName: st.action}
+		if methodAllowsBody(st.method) && serName != "" {
 			ep.RequestBody = cloneSch(serializers[serName])
 		}
 		attachDjangoPathParams(&ep, prefix)

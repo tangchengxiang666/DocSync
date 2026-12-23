@@ -37,6 +37,7 @@ type routerInfo struct {
 }
 
 type routeInfo struct {
+	handler       string
 	method        string
 	path          string
 	routerVar     string
@@ -211,6 +212,9 @@ func parseRoutes(src, file string) []routeInfo {
 		for k := i + 1; k < len(lines) && k < i+5; k++ {
 			if strings.Contains(lines[k], "def ") || strings.Contains(lines[k], "async def ") {
 				r.funcLine = k + 1
+				before, _, _ := strings.Cut(lines[k], "(")
+				_, r.handler, _ = strings.Cut(before, "def ")
+				r.handler = strings.TrimSpace(r.handler)
 				r.params = parseFuncParams(lines[k])
 				break
 			}
@@ -259,6 +263,7 @@ func buildEndpoints(idx map[string]*pyClass, routers map[string]routerInfo, pref
 			Method:     r.method,
 			Path:       ir.NormalizeHTTPPath(full),
 			SourceFile: r.file,
+			MethodName: r.handler,
 			Line:       r.line,
 			Responses:  map[string]*ir.Schema{"200": {Type: "object"}},
 		}

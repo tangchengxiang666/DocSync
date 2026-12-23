@@ -36,6 +36,8 @@ type tsType struct {
 }
 
 type methodRoute struct {
+	controller string
+	handler    string
 	method     string
 	path       string
 	ctrlPath   string
@@ -186,15 +188,22 @@ func parseTSFields(body string) []tsField {
 	return out
 }
 
+var controllerClass = regexp.MustCompile(`\bclass\s+([a-zA-Z_$][\w$]*)`)
+var handlerSig = regexp.MustCompile(`([a-zA-Z_$][\w$]*)\s*(?:<[^()]*>)?\s*\(`)
+
 func parseController(src, file string) []methodRoute {
 	src = strings.ReplaceAll(src, "\r\n", "\n")
 	scan := stripCommentsOnly(src)
 	ctrlPaths := []string{""}
+	controller := ""
 	var routes []methodRoute
 	methodRe := regexp.MustCompile(`@(Get|Post|Put|Delete|Patch)\s*\(\s*['"]?([^'")]*?)['"]?\s*\)`)
 	lines := strings.Split(scan, "\n")
 	rawLines := strings.Split(src, "\n")
 	for i, line := range lines {
+		if class := controllerClass.FindStringSubmatch(line); class != nil {
+			controller = class[1]
+		}
 		if strings.Contains(line, "@Controller") {
 			if parsed, ok := parseControllerDecorator(lines, i); ok {
 				ctrlPaths = parsed
@@ -204,7 +213,7 @@ func parseController(src, file string) []methodRoute {
 		if m == nil {
 			continue
 		}
-		params, ret := collectMethodSig(rawLines, i)
+		params, ret, handler := collectMethodSig(rawLines, i)
 		okType := ""
 		for _, l := range lines[max(0, i-3):i] {
 			if strings.Contains(l, "@ApiOkResponse") {
@@ -216,6 +225,7 @@ func parseController(src, file string) []methodRoute {
 				method:     strings.ToUpper(m[1]),
 				path:       nestPathToOpenAPI(m[2]),
 				ctrlPath:   cp,
+				controller: controller, handler: handler,
 				file:       file,
 				line:       i + 1,
 				params:     params,
@@ -326,7 +336,7 @@ func extractQuotedPaths(raw string) []string {
 	return out
 }
 
-func collectMethodSig(lines []string, decoLine int) (params, ret string) {
+func collectMethodSig(lines []string, decoLine int) (params, ret, handler string) {
 	start := decoLine + 1
 	for start < len(lines) && start < decoLine+20 {
 		trim := strings.TrimSpace(lines[start])
@@ -340,7 +350,7 @@ func collectMethodSig(lines []string, decoLine int) (params, ret string) {
 		start++
 	}
 	if start >= len(lines) {
-		return "", ""
+		return "", "", ""
 	}
 	var b strings.Builder
 	for k := start; k < len(lines) && k < start+20; k++ {
@@ -360,6 +370,9 @@ func collectMethodSig(lines []string, decoLine int) (params, ret string) {
 		}
 	}
 	sig := b.String()
+	if match := handlerSig.FindStringSubmatch(sig); match != nil {
+		handler = match[1]
+	}
 	if p := strings.Index(sig, "("); p >= 0 {
 		end := readBalancedParen(sig, p)
 		params = sig[p:end]
@@ -377,7 +390,7 @@ func collectMethodSig(lines []string, decoLine int) (params, ret string) {
 			ret = rt
 		}
 	}
-	return params, ret
+	return params, ret, handler
 }
 
 func buildEndpoints(idx map[string]*tsType, routes []methodRoute) []ir.Endpoint {
@@ -394,11 +407,12 @@ func buildEndpoints(idx map[string]*tsType, routes []methodRoute) []ir.Endpoint 
 		}
 		seen[key] = true
 		ep := ir.Endpoint{
-			Method: r.method,
-			Path:   ir.NormalizeHTTPPath(full),
+			Method:     r.method,
+			Path:       ir.NormalizeHTTPPath(full),
+			Controller: r.controller, MethodName: r.handler,
 			SourceFile: r.file,
-			Line: r.line,
-			Responses: map[string]*ir.Schema{"200": {Type: "object"}},
+			Line:       r.line,
+			Responses:  map[string]*ir.Schema{"200": {Type: "object"}},
 		}
 		parseMethodParams(idx, r, &ep)
 		rt := r.okType

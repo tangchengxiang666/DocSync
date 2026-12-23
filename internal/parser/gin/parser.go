@@ -333,6 +333,10 @@ func (p *Parser) materialize(idx *fileIndex, routes []rawRoute) []ir.Endpoint {
 			Line:       r.line,
 			Responses:  map[string]*ir.Schema{"200": {Type: "object"}},
 		}
+		ep.MethodName = r.handler
+		if i := strings.LastIndexByte(r.handler, '.'); i >= 0 {
+			ep.Controller, ep.MethodName = r.handler[:i], r.handler[i+1:]
+		}
 		if r.fnLit != nil {
 			extractHandlerContract(idx, &ast.FuncDecl{Body: r.fnLit.Body}, &ep)
 		} else if fn := findHandler(idx, r.handler); fn != nil && fn.Body != nil {

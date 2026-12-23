@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -13,8 +12,6 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/diff"
 	"github.com/tangchengxiang666/DocSync/internal/gitdiff"
 	"github.com/tangchengxiang666/DocSync/internal/i18n"
-	"github.com/tangchengxiang666/DocSync/internal/ir"
-	"github.com/tangchengxiang666/DocSync/internal/parser"
 	"github.com/tangchengxiang666/DocSync/internal/reporter"
 	"github.com/tangchengxiang666/DocSync/internal/runner"
 )
@@ -194,13 +191,10 @@ func runDiff(opts diffRunOpts, stdout io.Writer) (int, error) {
 				head = "."
 			}
 		}
-		base = absPath(base)
-		head = absPath(head)
-		pair, err := runner.LoadCodePair(base, head, lang, opts.sf.files)
+		report, err = runner.DiffDirectories(base, head, lang, opts.sf.files, cmpOpts, opts.co.rules)
 		if err != nil {
 			return 2, err
 		}
-		report = runner.DiffSources(pair, cmpOpts, opts.co.rules, base, head)
 	} else {
 		rep, err := diffFromGitRefs(opts, lang, cmpOpts)
 		if err != nil {
@@ -231,279 +225,10 @@ func validateDiffSources(opts diffRunOpts) error {
 }
 
 func diffFromGitRefs(opts diffRunOpts, lang string, cmpOpts diff.CompareOptions) (*diff.Report, error) {
-	startDir := opts.sf.src
-	if startDir == "" {
-		startDir = "."
-	}
-	repoRoot, err := gitdiff.RepoRoot(startDir)
-	if err != nil {
-		return nil, fmt.Errorf("not a git repository (use --base-dir and --head-dir to compare directories outside git): %w", err)
-	}
-	base := opts.baseRef
-	head := opts.headRef
-	if base == "" && head == "" {
-		return nil, fmt.Errorf("missing git ref: use positional argument or --base")
-	}
-	if base == "" {
-		return nil, fmt.Errorf("--base ref is required")
-	}
-	if head == "" {
-		head = "WORKTREE"
-	}
-	if opts.threeDot {
-		merged, err := gitdiff.ResolveThreeDotBase(repoRoot, base, head)
-		if err != nil {
-			return nil, fmt.Errorf("invalid git ref for three-dot diff: %w", err)
-		}
-		base = merged
-	}
-	if !gitdiff.IsWorktreeRef(head) {
-		if err := gitdiff.VerifyRef(repoRoot, base); err != nil {
-			return nil, fmt.Errorf("invalid --base ref %q: %w", base, err)
-		}
-		if err := gitdiff.VerifyRef(repoRoot, head); err != nil {
-			return nil, fmt.Errorf("invalid --head ref %q: %w", head, err)
-		}
-	} else {
-		if err := gitdiff.VerifyRef(repoRoot, base); err != nil {
-			return nil, fmt.Errorf("invalid --base ref %q: %w", base, err)
-		}
-	}
-	slashRel := gitdiff.EnsureSlashPath(relSrcInRepo(repoRoot, startDir))
-	if !gitdiff.IsWorktreeRef(head) {
-		bTree, _ := gitdiff.TreeSHA(repoRoot, base)
-		hTree, _ := gitdiff.TreeSHA(repoRoot, head)
-		if bTree != "" && bTree == hTree {
-			pair, err := loadGitPair(repoRoot, startDir, slashRel, head, head, lang, opts.sf.files)
-			if err != nil {
-				return nil, err
-			}
-			rep := runner.DiffSources(pair, cmpOpts, opts.co.rules, base, head)
-			rep.DriftedEndpoints = 0
-			rep.Endpoints = nil
-			rep.BreakingCount = 0
-			rep.WarningCount = 0
-			rep.ZombieCount = 0
-			return rep, nil
-		}
-	}
-	pair, err := loadGitPair(repoRoot, startDir, slashRel, base, head, lang, opts.sf.files)
-	if err != nil {
-		return nil, err
-	}
-	return runner.DiffSources(pair, cmpOpts, opts.co.rules, base, displayHead(head)), nil
-}
-
-func displayHead(head string) string {
-	if gitdiff.IsWorktreeRef(head) {
-		return "WORKTREE"
-	}
-	return head
-}
-
-func relSrcInRepo(repoRoot, src string) string {
-	src = filepath.Clean(absPath(src))
-	repoRoot = filepath.Clean(repoRoot)
-	if src == repoRoot {
-		return "."
-	}
-	rel, err := filepath.Rel(repoRoot, src)
-	if err != nil {
-		return "."
-	}
-	return rel
-}
-
-func loadGitPair(repoRoot, srcDir, slashRel, baseRef, headRef, lang string, files []string) (*runner.SourcePair, error) {
-	baseExtracted, baseOK, baseClean, err := gitdiff.ExtractRefTree(srcDir, baseRef, slashRel)
-	if err != nil {
-		return nil, err
-	}
-	headExtracted, headOK, headClean, err := gitdiff.ExtractRefTree(srcDir, headRef, slashRel)
-	if err != nil {
-		baseClean()
-		return nil, err
-	}
-	defer baseClean()
-	defer headClean()
-
-	if !baseOK && !headOK {
-		return nil, fmt.Errorf("source path %q not found in either revision", slashRel)
-	}
-
-	var baseDir, headDir string
-	if baseOK {
-		baseDir = gitdiff.JoinExtractedSrc(baseExtracted, slashRel)
-	}
-	if headOK {
-		headDir = gitdiff.JoinExtractedSrc(headExtracted, slashRel)
-	}
-
-	logicalSrc := srcScanRoot(repoRoot, slashRel)
-	allowFiles := len(files) > 0
-
-	var relFiles []string
-	if allowFiles {
-		var err error
-		relFiles, err = resolveRelFilesUnderSrc(logicalSrc, files)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if lang == "auto" {
-		detectDir := headDir
-		if !headOK {
-			detectDir = baseDir
-		}
-		if detectDir != "" {
-			if detected, err := parser.Detect(detectDir); err == nil && detected != "" {
-				lang = detected
-			}
-		}
-	}
-
-	var baseFiles, headFiles []string
-	if allowFiles {
-		if baseOK {
-			var err error
-			baseFiles, err = filterExistingSideFiles(baseDir, relFiles)
-			if err != nil {
-				return nil, err
-			}
-		}
-		if headOK {
-			var err error
-			headFiles, err = filterExistingSideFiles(headDir, relFiles)
-			if err != nil {
-				return nil, err
-			}
-		}
-		if len(baseFiles) == 0 && len(headFiles) == 0 {
-			return nil, fmt.Errorf("--file %q not found in either revision", strings.Join(files, ", "))
-		}
-	}
-
-	var baseContract, headContract *ir.Contract
-	if baseOK && (!allowFiles || len(baseFiles) > 0) {
-		var err error
-		baseContract, err = parseSide(baseDir, lang, baseFiles, allowFiles)
-		if err != nil {
-			return nil, fmt.Errorf("parse base: %w", err)
-		}
-	} else {
-		baseContract = &ir.Contract{}
-	}
-	if headOK && (!allowFiles || len(headFiles) > 0) {
-		var err error
-		headContract, err = parseSide(headDir, lang, headFiles, allowFiles)
-		if err != nil {
-			return nil, fmt.Errorf("parse head: %w", err)
-		}
-	} else {
-		headContract = &ir.Contract{}
-	}
-	return &runner.SourcePair{Base: baseContract, Head: headContract}, nil
-}
-
-func srcScanRoot(repoRoot, slashRel string) string {
-	if slashRel == "" || slashRel == "." {
-		return filepath.Clean(repoRoot)
-	}
-	return filepath.Join(filepath.Clean(repoRoot), filepath.FromSlash(slashRel))
-}
-
-func parseSide(dir, lang string, files []string, allowEmptyFiles bool) (*ir.Contract, error) {
-	c, _, err := runner.ParseCode(runner.ScanOptions{
-		Src: dir, Lang: lang, Files: files, AllowEmptyFiles: allowEmptyFiles,
-	})
-	return c, err
-}
-
-func resolveRelFilesUnderSrc(logicalSrc string, files []string) ([]string, error) {
-	if len(files) == 0 {
-		return nil, nil
-	}
-	logicalSrc = filepath.Clean(absPath(logicalSrc))
-	out := make([]string, 0, len(files))
-	for _, raw := range files {
-		rel, err := resolveRelFileUnderSrc(logicalSrc, raw)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, rel)
-	}
-	return out, nil
-}
-
-func resolveRelFileUnderSrc(logicalSrc, raw string) (string, error) {
-	f := strings.TrimSpace(raw)
-	if f == "" {
-		return "", fmt.Errorf("empty --file path")
-	}
-	if filepath.IsAbs(f) {
-		cleanF := filepath.Clean(f)
-		if info, err := os.Stat(cleanF); err == nil && info.IsDir() {
-			return "", fmt.Errorf("--file %q is a directory", f)
-		}
-		if rel, ok := relWithinBase(logicalSrc, cleanF); ok {
-			return rel, nil
-		}
-		return "", fmt.Errorf("--file %q is outside source directory %q", f, logicalSrc)
-	}
-	if info, err := os.Stat(f); err == nil {
-		if info.IsDir() {
-			return "", fmt.Errorf("--file %q is a directory", f)
-		}
-		if rel, ok := relWithinBase(logicalSrc, filepath.Clean(absPath(f))); ok {
-			return rel, nil
-		}
-	}
-	if rel, ok := relWithinBase(logicalSrc, filepath.Clean(absPath(f))); ok {
-		return rel, nil
-	}
-	joined := filepath.Clean(filepath.Join(logicalSrc, f))
-	if info, err := os.Stat(joined); err == nil && info.IsDir() {
-		return "", fmt.Errorf("--file %q is a directory", joined)
-	}
-	if rel, ok := relWithinBase(logicalSrc, joined); ok {
-		return rel, nil
-	}
-	return "", fmt.Errorf("--file %q is outside source directory %q", f, logicalSrc)
-}
-
-func relWithinBase(base, target string) (string, bool) {
-	rel, err := filepath.Rel(base, target)
-	if err != nil || rel == "." || rel == ".." || filepath.IsAbs(rel) {
-		return "", false
-	}
-	if strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	return rel, true
-}
-
-func filterExistingSideFiles(sideDir string, relFiles []string) ([]string, error) {
-	if sideDir == "" || len(relFiles) == 0 {
-		return nil, nil
-	}
-	sideDir = filepath.Clean(absPath(sideDir))
-	var out []string
-	for _, rel := range relFiles {
-		candidate := filepath.Join(sideDir, rel)
-		info, err := os.Stat(candidate)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return nil, err
-		}
-		if info.IsDir() {
-			return nil, fmt.Errorf("--file %q is a directory", rel)
-		}
-		out = append(out, candidate)
-	}
-	return out, nil
+	return runner.DiffRevisions(runner.RevisionOptions{
+		Src: opts.sf.src, Lang: lang, Files: opts.sf.files,
+		Base: opts.baseRef, Head: opts.headRef, ThreeDot: opts.threeDot,
+	}, cmpOpts, opts.co.rules)
 }
 
 func writeDiffReport(w io.Writer, opts diffRunOpts, report *diff.Report, uiLang i18n.Lang) error {
@@ -548,12 +273,4 @@ func shouldFailSource(report *diff.Report, failOn string) bool {
 	default:
 		return report.BreakingCount > 0
 	}
-}
-
-func absPath(p string) string {
-	a, err := filepath.Abs(p)
-	if err != nil {
-		return p
-	}
-	return a
 }
