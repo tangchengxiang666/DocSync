@@ -2,11 +2,18 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
-## [Unreleased]
+## [v0.7.0] - 2026-12-23
 
 ### Added
-- `list_api_endpoints` searches local routes by keyword and HTTP method with pagination. `get_api_detail` returns source locations, inline schemas and generated request and response examples. Both tools are read-only and operate offline.
-- Four read-only MCP tools for source-only OpenAPI export (`export_openapi`), Git and directory comparisons (`diff_api_contracts`), changelogs (`generate_api_changelog`) and offline configuration diagnostics (`inspect_project`). MCP 2025-06-18 clients receive structured results alongside text.
+- **Multi-Platform Documentation Adapters**: full support for **Postman** (local Collection v2.1 JSON & remote UID), **YApi** (`import_data` with merge strategies), and **ApiPost** OpenAPI gateway across CLI (`check` / `patch`), TUI (`docsync ui`), MCP Server (`sync_api_docs`), and GitHub Action
+- **Expanded MCP Server (10 Tools & Protocol Negotiation)**:
+  - `list_api_endpoints` searches local routes by keyword and HTTP method with pagination. `get_api_detail` returns source locations, inline schemas and generated request and response examples. Both tools are read-only and operate offline.
+  - Four read-only MCP tools for source-only OpenAPI export (`export_openapi`), Git and directory comparisons (`diff_api_contracts`), changelogs (`generate_api_changelog`) and offline configuration diagnostics (`inspect_project`). MCP 2025-06-18 clients receive structured results alongside text.
+  - Upgraded MCP protocol version negotiation and inline standard tool behavior annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`)
+
+### Fixed
+- Guarded against unintended writes to Swagger 2.0 specs during `patch --apply`, cleaned up stale `required` fields, and improved unquoted `swagger: 2.0` compatibility
+- Improved static route and schema parsing across frameworks: Express `app.all`/`router.all`, `app.route`/`router.route`, nested mounts; Flask `add_url_rule()` and `MethodView`; Django `re_path()` named groups and `include()` prefixes; NestJS object/array `@Controller` paths; FastAPI `Field(...)` requiredness; Spring fully-qualified annotations; ASP.NET positional `record` types; and Postman incremental sync
 
 ## [v0.6.0] - 2026-12-23
 
