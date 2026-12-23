@@ -21,15 +21,15 @@ import (
 
 func newDiff() *cobra.Command {
 	var (
-		baseDir, headDir     string
-		baseRef, headRef     string
-		format, failOn       string
-		output               string
-		noColor              bool
-		lang, configPath     string
-		ignoreFile           string
-		checkDescriptions    bool
-		threeDot             bool
+		baseDir, headDir  string
+		baseRef, headRef  string
+		format, failOn    string
+		output            string
+		noColor           bool
+		lang, configPath  string
+		ignoreFile        string
+		checkDescriptions bool
+		threeDot          bool
 	)
 	var sf sourceFlags
 	cmd := &cobra.Command{
@@ -528,12 +528,7 @@ func writeDiffReport(w io.Writer, opts diffRunOpts, report *diff.Report, uiLang 
 			return err
 		}
 	case "changelog":
-		chOpts := changelog.Options{Format: "markdown"}
-		if uiLang == i18n.LangEN {
-			chOpts.UILang = "en"
-		} else {
-			chOpts.UILang = "zh"
-		}
+		chOpts := changelog.Options{Format: "markdown", UILang: string(uiLang)}
 		b, err := changelog.Generate(report, chOpts)
 		if err != nil {
 			return err

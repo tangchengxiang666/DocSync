@@ -64,6 +64,84 @@ export default router;
 	}
 }
 
+func TestNestedMountsWithParamsAndChangedParent(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"z.js": `const api = require('./c');
+app.use('/v1', api);
+app.use('/v2', api);
+app.get('/health', health);`,
+		"c.js": `const groups = require('./b');
+router.use('/tenants/:tenant', groups);`,
+		"b.js": `const users = require('./a');
+router.use('/teams/:team', users);`,
+		"a.js": `router.use('/users', local);
+local.use('/:user', detail);
+detail.get('/profile', show);
+detail.route('/photos/:id').delete(remove);`,
+		"other.js": `app.get('/other', other);`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, changed := range []string{"", "z.js", "a.js"} {
+		var c *ir.Contract
+		var err error
+		if changed == "" {
+			c, err = New().Parse(dir)
+		} else {
+			c, err = New().ParseChanged(dir, []string{filepath.Join(dir, changed)})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]int{}
+		for _, version := range []string{"v1", "v2"} {
+			base := "/" + version + "/tenants/{tenant}/teams/{team}/users/{user}"
+			want["GET "+base+"/profile"] = 3
+			want["DELETE "+base+"/photos/{id}"] = 4
+		}
+		if changed != "a.js" {
+			want["GET /health"] = 0
+		}
+		if changed == "" {
+			want["GET /other"] = 0
+		}
+		for _, ep := range c.Endpoints {
+			key := ep.Method + " " + ep.Path
+			if count, ok := want[key]; !ok || len(ep.Parameters) != count {
+				t.Errorf("changed=%q unexpected route or parameters: %s %+v", changed, key, ep.Parameters)
+			}
+			for _, p := range ep.Parameters {
+				if p.In != "path" || !p.Required || p.Schema.Type != "string" {
+					t.Errorf("incorrect path parameter: %+v", p)
+				}
+			}
+			delete(want, key)
+		}
+		if len(want) != 0 {
+			t.Errorf("changed=%q missing routes %v", changed, want)
+		}
+	}
+}
+
+func TestExpressHandlerBoundaries(t *testing.T) {
+	dir := t.TempDir()
+	src := `app.get('/first', getFirst);
+app.post('/second', (req, res) => { res.json({ name: req.body.name }); }); app.get('/third', getThird);`
+	if err := os.WriteFile(filepath.Join(dir, "app.js"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Endpoints) != 3 || c.Endpoints[0].RequestBody != nil || c.Endpoints[1].RequestBody == nil || c.Endpoints[2].RequestBody != nil {
+		t.Fatalf("handler bodies leaked across route calls or a route was skipped: %+v", c.Endpoints)
+	}
+}
+
 func TestExpressResponseFieldsAndOpaqueFallback(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "tasks.ts"), []byte(`
@@ -242,6 +320,3 @@ app.use('/api', router);
 		t.Fatalf("expected 0 drifts when app.all/router.all matches doc concrete methods, got %+v", rep.Endpoints)
 	}
 }
-
-
-

@@ -408,7 +408,9 @@ func splitParamsAware(inner string) []string {
 	for i := 0; i < len(inner); i++ {
 		ch := inner[i]
 		if quote != 0 {
-			if ch == quote {
+			if ch == '\\' {
+				i++
+			} else if ch == quote {
 				quote = 0
 			}
 			continue
@@ -417,9 +419,9 @@ func splitParamsAware(inner string) []string {
 			quote = ch
 			continue
 		}
-		if ch == '(' || ch == '[' {
+		if ch == '(' || ch == '[' || ch == '{' {
 			depth++
-		} else if ch == ')' || ch == ']' {
+		} else if ch == ')' || ch == ']' || ch == '}' {
 			depth--
 		} else if ch == ',' && depth == 0 {
 			params = append(params, strings.TrimSpace(inner[start:i]))

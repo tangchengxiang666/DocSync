@@ -29,15 +29,15 @@ func enrichEndpoint(ep ir.Endpoint, existing *ir.Endpoint, overrides map[string]
 	existingParams := map[string]string{}
 	codeParamKeys := map[string]bool{}
 	for _, p := range out.Parameters {
-		codeParamKeys[strings.ToLower(p.In+":"+p.Name)] = true
+		codeParamKeys[p.Key()] = true
 	}
 	if existing != nil {
 		for _, p := range existing.Parameters {
 			if p.Description != "" {
-				existingParams[p.In+":"+p.Name] = p.Description
+				existingParams[p.Key()] = p.Description
 			}
 			// Preserve doc-only global/auth headers when syncing back to Apifox/OpenAPI.
-			if p.In == "header" && !codeParamKeys[strings.ToLower(p.In+":"+p.Name)] {
+			if p.In == "header" && !codeParamKeys[p.Key()] {
 				out.Parameters = append(out.Parameters, ir.Parameter{
 					Name:        p.Name,
 					In:          p.In,
@@ -45,14 +45,14 @@ func enrichEndpoint(ep ir.Endpoint, existing *ir.Endpoint, overrides map[string]
 					Description: p.Description,
 					Schema:      cloneSchema(p.Schema, map[*ir.Schema]*ir.Schema{}),
 				})
-				codeParamKeys[strings.ToLower(p.In+":"+p.Name)] = true
+				codeParamKeys[p.Key()] = true
 			}
 		}
 	}
 	for i := range out.Parameters {
 		p := &out.Parameters[i]
 		if p.Description == "" {
-			if d := existingParams[p.In+":"+p.Name]; d != "" {
+			if d := existingParams[p.Key()]; d != "" {
 				p.Description = d
 			}
 		}

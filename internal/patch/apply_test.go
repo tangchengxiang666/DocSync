@@ -6,6 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tangchengxiang666/DocSync/internal/adapter/openapi"
+	"github.com/tangchengxiang666/DocSync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
 
 func TestMergeSpecBytesPreservesUntouchedPaths(t *testing.T) {
@@ -69,6 +73,62 @@ func TestMergeSpecBytesRejectsSwagger2(t *testing.T) {
 	_, err := MergeSpecBytes(orig, true, patch)
 	if err == nil || !strings.Contains(err.Error(), "Swagger 2.0") {
 		t.Fatalf("want swagger 2 rejection, got %v", err)
+	}
+}
+
+func TestApplyRejectsNumericSwaggerWithoutWriting(t *testing.T) {
+	for name, spec := range map[string]string{
+		"swagger.yaml": "swagger: 2.0\npaths: {}\n",
+		"integer.yaml": "swagger: 2\npaths: {}\n",
+		"swagger.json": `{"swagger":2.0,"paths":{}}`,
+		"short.yaml":   "swagger: '2'\npaths: {}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), name)
+			if err := os.WriteFile(path, []byte(spec), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			err := ApplyToSpecFile(path, []byte(`{"paths":{"/new":{"get":{}}}}`))
+			if err == nil || !strings.Contains(err.Error(), "Swagger 2.0") {
+				t.Errorf("expected Swagger 2.0 rejection, got %v", err)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != spec {
+				t.Fatalf("original spec changed: %s (%v)", got, err)
+			}
+		})
+	}
+}
+
+func TestMergePreservesJSONNumberPrecision(t *testing.T) {
+	orig := []byte(`{"openapi":"3.0.3","paths":{"/old":{"get":{"x-id":9223372036854775807}}}}`)
+	patch := []byte(`{"paths":{"/new":{"post":{"x-id":9007199254740993}}}}`)
+	out, err := MergeSpecBytes(orig, true, patch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"9223372036854775807", "9007199254740993"} {
+		if !strings.Contains(string(out), `"x-id": `+n) {
+			t.Errorf("number %s changed in %s", n, out)
+		}
+	}
+}
+
+func TestMergeRequiredListAndLiteralPropertyNames(t *testing.T) {
+	orig := []byte(`{"openapi":"3.0.3","paths":{},"components":{"schemas":{"Model":{"type":"object","required":["properties"],"properties":{"properties":{"type":"integer"},"required":{"type":"string"}}}}}}`)
+	patch := []byte(`{"components":{"schemas":{"Model":{"type":"object","properties":{"properties":{"type":"string"}}}}}}`)
+	for _, isJSON := range []bool{true, false} {
+		out, err := MergeSpecBytes(orig, isJSON, patch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := parseSpecMap(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		model := doc["components"].(map[string]any)["schemas"].(map[string]any)["Model"].(map[string]any)
+		if _, ok := model["required"]; ok || model["properties"].(map[string]any)["required"] == nil {
+			t.Errorf("only the stale required list should be removed (json=%t): %s", isJSON, out)
+		}
 	}
 }
 
@@ -270,3 +330,40 @@ paths:
 	}
 }
 
+func TestPatchChangedShapesConvergeAfterReload(t *testing.T) {
+	orig := []byte(`{"openapi":"3.0.3","paths":{"/items":{"get":{"responses":{"200":{
+		"description":"OK","content":{"application/json":{"schema":{"type":"object","properties":{
+			"tags":{"type":"array","items":{"type":"integer"},"description":"tag list"},
+			"label":{"type":"object","required":["text"],"properties":{"text":{"type":"string"}}},
+			"names":{"properties":{"first":{"type":"string"}}}
+		}}}}
+	}}}}}}`)
+	code := &ir.Contract{Endpoints: []ir.Endpoint{{
+		Method: "GET", Path: "/items",
+		Responses: map[string]*ir.Schema{"200": {Type: "object", Properties: map[string]*ir.Schema{
+			"tags": {Type: "string"}, "label": {Type: "string"},
+			"names": {Type: "array", Items: &ir.Schema{Type: "string"}},
+		}}},
+	}}}
+	for _, isJSON := range []bool{true, false} {
+		doc, err := openapi.LoadBytes(orig, isJSON)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, sum, err := Generate(code, diff.Compare(code, doc), Options{ExistingDoc: doc})
+		if err != nil || sum.Count != 1 {
+			t.Fatalf("expected one patch, got %+v, err=%v", sum, err)
+		}
+		out, err := MergeSpecBytes(orig, isJSON, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		updated, err := openapi.LoadBytes(out, isJSON)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report := diff.Compare(code, updated); report.DriftedEndpoints != 0 || !strings.Contains(string(out), "tag list") {
+			t.Errorf("json=%t unexpected drift or lost metadata: %+v\n%s", isJSON, report.Endpoints, out)
+		}
+	}
+}

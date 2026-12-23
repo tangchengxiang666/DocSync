@@ -64,6 +64,8 @@ DocSync Report — Checked 4 endpoints (3 drifted, 1 breaking, 1 warning, 1 zomb
 docsync patch --src ./src/main/java --apifox-project 7319597 --sync-apifox
 ```
 
+Postman raw JSON examples cannot declare required fields. DocSync checks field presence and types, skipping requiredness comparisons for fields in the example. You can check Swagger 2.0 documents and export patches. Convert the document to OpenAPI 3 before using `patch --apply`.
+
 > Prefer an interactive terminal UI? Run `docsync ui`. Want to scaffold `.docsyncrc.yaml`? Run `docsync init`.
 
 ---
@@ -85,7 +87,7 @@ All advanced options, CLI flags, and integration guides live on the **[DocSync D
 
 - [Source-to-Source Diff (`docsync diff`) & Zero-Spec Export (`docsync export`)](https://docsync.tangchengxiang.win:8443/#docs/diff)
 - [Incremental Scanning (`--git-diff` / `--git-staged` / `--file`)](https://docsync.tangchengxiang.win:8443/#docs/incremental)
-- [Apifox Sync, In-Place Merge (`--apply`) & Zombie Deprecation (`--deprecate-zombies`)](https://docsync.tangchengxiang.win:8443/#docs/patch)
+- [Apifox Sync, In-Place Merge (`--apply`) & Zombie Deprecation (`--mark-zombies-deprecated`)](https://docsync.tangchengxiang.win:8443/#docs/patch)
 - [API Changelog & Webhook Notifications (`docsync changelog`)](https://docsync.tangchengxiang.win:8443/#docs/changelog)
 - [`.docsyncrc.yaml` Configuration & Unified `--ignore-file` Rules](https://docsync.tangchengxiang.win:8443/#docs/config)
 - [GitHub Actions & GitLab CI Templates](https://docsync.tangchengxiang.win:8443/#docs/ci)

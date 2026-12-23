@@ -3,19 +3,22 @@ package patch
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/tangchengxiang666/DocSync/internal/fileutil"
 	"gopkg.in/yaml.v3"
 )
+
+var ErrSwagger2Target = errors.New("patch --apply does not support Swagger 2.0 target documents; convert the spec to OpenAPI 3.0 first or export the patch without --apply")
 
 // ApplyToSpecFile merges patchJSON into the OpenAPI file at specPath (atomic replace).
 // Preserves the original file permissions and, for YAML specs, preserves comments,
 // key order, and 2-space indentation.
 func ApplyToSpecFile(specPath string, patchJSON []byte) error {
-	info, statErr := os.Stat(specPath)
 	orig, err := os.ReadFile(specPath)
 	if err != nil {
 		return fmt.Errorf("read spec: %w", err)
@@ -30,33 +33,7 @@ func ApplyToSpecFile(specPath string, patchJSON []byte) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(specPath)
-	tmp, err := os.CreateTemp(dir, ".docsync-spec-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp file: %w", err)
-	}
-	tmpPath := tmp.Name()
-	ok := false
-	defer func() {
-		_ = tmp.Close()
-		if !ok {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if _, err := tmp.Write(merged); err != nil {
-		return fmt.Errorf("write temp spec: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if statErr == nil {
-		_ = os.Chmod(tmpPath, info.Mode().Perm())
-	}
-	if err := os.Rename(tmpPath, specPath); err != nil {
-		return fmt.Errorf("replace spec: %w", err)
-	}
-	ok = true
-	return nil
+	return fileutil.Replace(specPath, merged)
 }
 
 // MergeSpecBytes merges patch paths (by HTTP method) and components.schemas into orig.
@@ -66,15 +43,16 @@ func MergeSpecBytes(orig []byte, isJSON bool, patchJSON []byte) ([]byte, error) 
 	if err != nil {
 		return nil, fmt.Errorf("parse original spec: %w", err)
 	}
-	if isSwagger2(origDoc) {
-		return nil, fmt.Errorf("patch --apply does not support Swagger 2.0 target documents; convert the spec to OpenAPI 3.0 first or export the patch without --apply")
+	if _, swagger := origDoc["swagger"]; swagger {
+		return nil, ErrSwagger2Target
 	}
 	if isJSON {
 		patchDoc, err := parseSpecMap(patchJSON)
 		if err != nil {
 			return nil, fmt.Errorf("parse patch: %w", err)
 		}
-		mergeSpecMaps(origDoc, patchDoc)
+		mergePaths(origDoc, patchDoc)
+		mergeComponentsSchemas(origDoc, patchDoc)
 		return json.MarshalIndent(origDoc, "", "  ")
 	}
 	return mergeSpecYAML(orig, patchJSON)
@@ -85,17 +63,14 @@ func mergeSpecYAML(orig, patchJSON []byte) ([]byte, error) {
 	if err := yaml.Unmarshal(orig, &origNode); err != nil {
 		return nil, fmt.Errorf("parse original yaml: %w", err)
 	}
-	patchMap, err := parseSpecMap(patchJSON)
-	if err != nil {
+	// Decode directly as YAML to preserve numeric types when constructing nodes.
+	var patchMap map[string]any
+	if err := yaml.Unmarshal(patchJSON, &patchMap); err != nil {
 		return nil, fmt.Errorf("parse patch: %w", err)
 	}
-	patchYAML, err := yaml.Marshal(patchMap)
-	if err != nil {
-		return nil, fmt.Errorf("encode patch yaml: %w", err)
-	}
 	var patchNode yaml.Node
-	if err := yaml.Unmarshal(patchYAML, &patchNode); err != nil {
-		return nil, fmt.Errorf("parse patch yaml: %w", err)
+	if err := patchNode.Encode(patchMap); err != nil {
+		return nil, fmt.Errorf("encode patch yaml: %w", err)
 	}
 	origRoot := unwrapDocumentNode(&origNode)
 	patchRoot := unwrapDocumentNode(&patchNode)
@@ -202,6 +177,25 @@ func deleteMapKeyNode(m *yaml.Node, key string) {
 	}
 }
 
+// A loader can infer array/object from items/properties even without "type".
+// Keep documentation metadata, but discard constraints for the old shape.
+func obsoleteSchemaKeys(oldType, newType string, hasProps, hasItems bool) []string {
+	if newType == "" {
+		return nil
+	}
+	var keys []string
+	if oldType != "" && oldType != newType {
+		keys = append(keys, "format")
+	}
+	if newType != "object" && (oldType == "object" || hasProps) {
+		keys = append(keys, "properties", "required", "additionalProperties", "minProperties", "maxProperties")
+	}
+	if newType != "array" && (oldType == "array" || hasItems) {
+		keys = append(keys, "items", "minItems", "maxItems", "uniqueItems")
+	}
+	return keys
+}
+
 func mergeYAMLMappingNodes(base, overlay *yaml.Node) *yaml.Node {
 	if base == nil || base.Kind != yaml.MappingNode || overlay == nil || overlay.Kind != yaml.MappingNode {
 		return cloneYAMLNode(overlay)
@@ -215,18 +209,24 @@ func mergeYAMLMappingNodes(base, overlay *yaml.Node) *yaml.Node {
 		replaced.FootComment = base.FootComment
 		return replaced
 	}
-	// If schema type changes (e.g. integer -> string) and overlay doesn't specify a new format,
-	// drop the stale format from base (e.g. format: int64).
-	baseType, _ := findMapValueNode(base, "type")
-	overlayType, _ := findMapValueNode(overlay, "type")
-	overlayFmt, _ := findMapValueNode(overlay, "format")
-	if baseType != nil && overlayType != nil && baseType.Value != overlayType.Value && overlayFmt == nil {
-		deleteMapKeyNode(base, "format")
+	if typ, _ := findMapValueNode(overlay, "type"); typ != nil && typ.Kind == yaml.ScalarNode {
+		oldType := ""
+		if prev, _ := findMapValueNode(base, "type"); prev != nil {
+			oldType = prev.Value
+		}
+		props, _ := findMapValueNode(base, "properties")
+		items, _ := findMapValueNode(base, "items")
+		for _, key := range obsoleteSchemaKeys(oldType, typ.Value, props != nil, items != nil) {
+			if replacement, _ := findMapValueNode(overlay, key); replacement == nil {
+				deleteMapKeyNode(base, key)
+			}
+		}
 	}
 	// If an object schema's properties are updated by the patch and the patch omits "required",
 	// drop stale "required" from base so fields that became optional don't stay required forever.
-	if overlayProps, _ := findMapValueNode(overlay, "properties"); overlayProps != nil {
-		if overlayReq, _ := findMapValueNode(overlay, "required"); overlayReq == nil {
+	if req, _ := findMapValueNode(base, "required"); req != nil && req.Kind == yaml.SequenceNode {
+		overlayProps, _ := findMapValueNode(overlay, "properties")
+		if overlayReq, _ := findMapValueNode(overlay, "required"); overlayProps != nil && overlayReq == nil {
 			deleteMapKeyNode(base, "required")
 		}
 	}
@@ -324,30 +324,21 @@ func mergeYAMLComponentsSchemas(origRoot, patchRoot *yaml.Node) {
 	}
 }
 
-func isSwagger2(doc map[string]any) bool {
-	sw, _ := doc["swagger"].(string)
-	return strings.HasPrefix(strings.TrimSpace(sw), "2.")
-}
-
 func parseSpecMap(b []byte) (map[string]any, error) {
 	var doc map[string]any
-	if err := json.Unmarshal(b, &doc); err == nil && len(doc) > 0 {
-		return doc, nil
-	}
-	doc = map[string]any{}
-	if err := yaml.Unmarshal(b, &doc); err != nil {
+	if json.Valid(b) {
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.UseNumber() // Preserve int64 IDs and decimal examples in untouched operations.
+		if err := dec.Decode(&doc); err != nil {
+			return nil, err
+		}
+	} else if err := yaml.Unmarshal(b, &doc); err != nil {
 		return nil, err
 	}
-	return doc, nil
-}
-
-func mergeSpecMaps(orig, patch map[string]any) {
-	mergePaths(orig, patch)
-	if _, ok := orig["swagger"]; ok {
-		mergeDefinitions(orig, patch)
-		return
+	if doc == nil {
+		return nil, fmt.Errorf("expected a document mapping")
 	}
-	mergeComponentsSchemas(orig, patch)
+	return doc, nil
 }
 
 func mergePaths(orig, patch map[string]any) {
@@ -425,27 +416,6 @@ func mergeComponentsSchemas(orig, patch map[string]any) {
 	}
 }
 
-func mergeDefinitions(orig, patch map[string]any) {
-	patchDefs, _ := patch["definitions"].(map[string]any)
-	if len(patchDefs) == 0 {
-		return
-	}
-	origDefs, _ := orig["definitions"].(map[string]any)
-	if origDefs == nil {
-		origDefs = map[string]any{}
-		orig["definitions"] = origDefs
-	}
-	for name, sch := range patchDefs {
-		if existing, ok := origDefs[name].(map[string]any); ok {
-			if patchSch, ok2 := sch.(map[string]any); ok2 {
-				origDefs[name] = deepMergeMap(existing, patchSch)
-				continue
-			}
-		}
-		origDefs[name] = sch
-	}
-}
-
 func deepMergeMap(base, overlay map[string]any) map[string]any {
 	_, baseHasRef := base["$ref"]
 	_, overlayHasRef := overlay["$ref"]
@@ -460,14 +430,14 @@ func deepMergeMap(base, overlay map[string]any) map[string]any {
 	for k, v := range base {
 		out[k] = v
 	}
-	if bt, ok1 := base["type"].(string); ok1 {
-		if ot, ok2 := overlay["type"].(string); ok2 && bt != ot {
-			if _, hasFmt := overlay["format"]; !hasFmt {
-				delete(out, "format")
-			}
+	oldType, _ := base["type"].(string)
+	newType, _ := overlay["type"].(string)
+	for _, key := range obsoleteSchemaKeys(oldType, newType, base["properties"] != nil, base["items"] != nil) {
+		if _, supplied := overlay[key]; !supplied {
+			delete(out, key)
 		}
 	}
-	if _, hasProps := overlay["properties"]; hasProps {
+	if _, isList := base["required"].([]any); isList && overlay["properties"] != nil {
 		if _, hasReq := overlay["required"]; !hasReq {
 			delete(out, "required")
 		}

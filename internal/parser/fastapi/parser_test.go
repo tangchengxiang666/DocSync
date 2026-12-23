@@ -279,6 +279,18 @@ class ItemCreate(BaseModel):
     sku: str = Field(default=..., min_length=1)
     note: str = Field(default="")
     opt: Optional[str] = Field(...)
+    qty: int = Field(gt=0)
+    empty: int = Field()
+    note2: str | None = Field(description="optional value")
+    plain: Optional[int]
+    with_default: Optional[int] = None
+    positional: int = Field(0, ge=0)
+    factory: list[str] = Field(default_factory = list)
+    nested: str = Field(description="default=0, xyz", examples=["a", "b"])
+    multi: int = Field(
+        gt=0,
+        default=4,
+    )
 
 router = APIRouter()
 
@@ -299,7 +311,19 @@ def create_item(req: ItemCreate):
 		t.Fatalf("expected name, price, sku required, got name=%v price=%v sku=%v",
 			props["name"].Required, props["price"].Required, props["sku"].Required)
 	}
-	if props["note"].Required || props["opt"].Required {
-		t.Fatalf("expected note and opt optional, got note=%v opt=%v", props["note"].Required, props["opt"].Required)
+	for _, name := range []string{"qty", "empty", "nested", "opt", "note2", "plain"} {
+		if props[name] == nil || !props[name].Required {
+			t.Errorf("expected %s to be required", name)
+		}
+	}
+	for _, name := range []string{"note", "with_default", "positional", "factory", "multi"} {
+		if props[name] == nil || props[name].Required {
+			t.Errorf("expected %s to be optional", name)
+		}
+	}
+	for _, name := range []string{"opt", "note2", "plain", "with_default"} {
+		if props[name] == nil || !props[name].Nullable {
+			t.Errorf("expected %s to be nullable", name)
+		}
 	}
 }

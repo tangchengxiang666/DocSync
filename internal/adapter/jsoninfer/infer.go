@@ -120,7 +120,7 @@ func fromValue(v any) *ir.Schema {
 		}
 		return s
 	case map[string]any:
-		s := &ir.Schema{Type: "object", Properties: map[string]*ir.Schema{}}
+		s := &ir.Schema{Type: "object", Properties: map[string]*ir.Schema{}, RequiredFieldsUnknown: true}
 		for k, val := range x {
 			s.Properties[k] = fromValue(val)
 		}
@@ -223,7 +223,8 @@ func toExampleValue(s *ir.Schema) any {
 	case "integer":
 		return 0
 	case "number":
-		return 0.0
+		// A whole value such as 0.0 would round-trip through JSON as an integer.
+		return 0.5
 	case "array":
 		if s.Items != nil {
 			return []any{toExampleValue(s.Items)}

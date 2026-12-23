@@ -22,14 +22,13 @@ type pyField struct {
 	alias    string
 	typ      string
 	required bool
-	optional bool
 }
 
 type pyClass struct {
-	name    string
-	bases   []string
-	fields  []pyField
-	file    string
+	name   string
+	bases  []string
+	fields []pyField
+	file   string
 }
 
 type routerInfo struct {
@@ -132,7 +131,9 @@ func isModel(bases []string) bool {
 
 func parseFields(body string) []pyField {
 	var fields []pyField
-	for _, line := range strings.Split(body, "\n") {
+	for body != "" {
+		line, restOfBody, _ := strings.Cut(body, "\n")
+		body = restOfBody
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -142,22 +143,22 @@ func parseFields(body string) []pyField {
 			continue
 		}
 		name := strings.TrimSpace(parts[0])
-		rest := strings.TrimSpace(parts[1])
-		pf := pyField{name: name, required: true}
-		if i := strings.Index(rest, "="); i >= 0 {
-			rhs := strings.TrimSpace(rest[i+1:])
-			pf.required = isPydanticFieldRequired(rhs)
-			rest = strings.TrimSpace(rest[:i])
-		}
-		typ := rest
-		if strings.Contains(typ, "Optional[") || strings.Contains(typ, "| None") {
-			pf.optional = true
-			pf.required = false
-		}
-		pf.typ = strings.TrimSpace(strings.Split(typ, "#")[0])
-		if strings.Contains(line, `Field(`) {
-			if a := extractKw(line, "alias"); a != "" {
-				pf.alias = a
+		typ, rhs, assigned := strings.Cut(parts[1], "=")
+		rhs = strings.TrimSpace(rhs)
+		pf := pyField{name: name, typ: strings.TrimSpace(strings.SplitN(typ, "#", 2)[0]), required: !assigned || rhs == "..."}
+		if loc := fieldCall.FindStringIndex(rhs); loc != nil {
+			open := loc[1] - 1
+			args, _ := readBalanced(rhs, open)
+			if !strings.HasSuffix(args, ")") && body != "" {
+				joined := rhs + "\n" + body
+				if multi, end := readBalanced(joined, open); strings.HasSuffix(multi, ")") {
+					args = multi
+					_, body, _ = strings.Cut(joined[end:], "\n")
+				}
+			}
+			if len(args) >= 2 && strings.HasSuffix(args, ")") {
+				pf.required = isPydanticFieldRequired(args[1 : len(args)-1])
+				pf.alias = extractKw(args, "alias")
 			}
 		}
 		fields = append(fields, pf)
@@ -198,11 +199,11 @@ func parseRoutes(src, file string) []routeInfo {
 			continue
 		}
 		r := routeInfo{
-			method: strings.ToUpper(m[2]),
-			path:   m[3],
+			method:    strings.ToUpper(m[2]),
+			path:      m[3],
 			routerVar: m[1],
-			file:   file,
-			line:   i + 1,
+			file:      file,
+			line:      i + 1,
 		}
 		if j := strings.Index(line, "response_model="); j >= 0 {
 			r.responseModel = strings.Trim(strings.Split(strings.Split(line[j:], "=")[1], ",")[0], " )")
@@ -255,11 +256,11 @@ func buildEndpoints(idx map[string]*pyClass, routers map[string]routerInfo, pref
 		}
 		seen[key] = true
 		ep := ir.Endpoint{
-			Method: r.method,
-			Path:   ir.NormalizeHTTPPath(full),
+			Method:     r.method,
+			Path:       ir.NormalizeHTTPPath(full),
 			SourceFile: r.file,
-			Line: r.line,
-			Responses: map[string]*ir.Schema{"200": {Type: "object"}},
+			Line:       r.line,
+			Responses:  map[string]*ir.Schema{"200": {Type: "object"}},
 		}
 		if r.responseModel != "" {
 			if sch := modelSchema(idx, strings.TrimSpace(r.responseModel), map[string]bool{}, 0); sch != nil {
@@ -409,7 +410,8 @@ func modelSchema(idx map[string]*pyClass, name string, visited map[string]bool, 
 		if prop == nil {
 			prop = primitive(f.typ)
 		}
-		prop.Required = f.required && !f.optional
+		// Pydantic v2 treats nullability and the presence of a default independently.
+		prop.Required = f.required
 		sch.Properties[key] = prop
 	}
 	return sch
@@ -615,14 +617,27 @@ func routeUsesDirtyModels(r routeInfo, idx map[string]*pyClass, dset map[string]
 	return false
 }
 
-var (
-	reFieldEllipsisPos = regexp.MustCompile(`Field\s*\(\s*\.\.\.\s*(?:,|\))`)
-	reFieldEllipsisKw  = regexp.MustCompile(`Field\s*\([^)]*\bdefault\s*=\s*\.\.\.\s*(?:,|\))`)
-)
+var fieldCall = regexp.MustCompile(`^(?:pydantic\.)?Field\s*\(`)
 
-func isPydanticFieldRequired(rhs string) bool {
-	if !strings.Contains(rhs, "Field(") {
-		return false
+func isPydanticFieldRequired(args string) bool {
+	for i, arg := range splitParamsAware(args) {
+		key, value, keyword := strings.Cut(arg, "=")
+		switch strings.TrimSpace(key) {
+		case "default_factory":
+			if keyword && strings.TrimSpace(value) != "None" {
+				return false
+			}
+		case "default":
+			if keyword && strings.TrimSpace(value) != "..." {
+				return false
+			}
+		default:
+			if i == 0 && arg != "..." && (!keyword || !validKeyword.MatchString(strings.TrimSpace(key))) {
+				return false
+			}
+		}
 	}
-	return reFieldEllipsisPos.MatchString(rhs) || reFieldEllipsisKw.MatchString(rhs)
+	return true
 }
+
+var validKeyword = regexp.MustCompile(`^[A-Za-z_]\w*$`)

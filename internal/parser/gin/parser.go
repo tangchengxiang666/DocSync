@@ -92,12 +92,12 @@ type fileIndex struct {
 }
 
 type pkgIndex struct {
-	types    map[string]*typeInfo
-	funcs    map[string]*ast.FuncDecl
-	methods  map[string]*ast.FuncDecl // recv.Type.method
-	imports  map[string]string
-	path     string
-	pkgKey   string
+	types   map[string]*typeInfo
+	funcs   map[string]*ast.FuncDecl
+	methods map[string]*ast.FuncDecl // recv.Type.method
+	imports map[string]string
+	path    string
+	pkgKey  string
 }
 
 func (p *Parser) scan(srcDir string) (*fileIndex, []rawRoute, error) {
@@ -327,11 +327,11 @@ func (p *Parser) materialize(idx *fileIndex, routes []rawRoute) []ir.Endpoint {
 		}
 		seen[key] = true
 		ep := ir.Endpoint{
-			Method: strings.ToUpper(r.method),
-			Path:   ir.NormalizeHTTPPath(r.path),
+			Method:     strings.ToUpper(r.method),
+			Path:       ir.NormalizeHTTPPath(r.path),
 			SourceFile: r.file,
-			Line: r.line,
-			Responses: map[string]*ir.Schema{"200": {Type: "object"}},
+			Line:       r.line,
+			Responses:  map[string]*ir.Schema{"200": {Type: "object"}},
 		}
 		if r.fnLit != nil {
 			extractHandlerContract(idx, &ast.FuncDecl{Body: r.fnLit.Body}, &ep)
@@ -1135,18 +1135,12 @@ func ensurePathParamsFromTemplate(ep *ir.Endpoint) {
 			seen[p.Name] = true
 		}
 	}
-	for _, seg := range strings.Split(ep.Path, "/") {
-		if len(seg) > 2 && seg[0] == '{' && seg[len(seg)-1] == '}' {
-			name := seg[1 : len(seg)-1]
-			if name != "" && !seen[name] {
-				seen[name] = true
-				ep.Parameters = append(ep.Parameters, ir.Parameter{
-					Name:     name,
-					In:       "path",
-					Required: true,
-					Schema:   &ir.Schema{Type: "string"},
-				})
-			}
+	for _, name := range ir.PathParamNames(ep.Path) {
+		if !seen[name] {
+			seen[name] = true
+			ep.Parameters = append(ep.Parameters, ir.Parameter{
+				Name: name, In: "path", Required: true, Schema: &ir.Schema{Type: "string"},
+			})
 		}
 	}
 }

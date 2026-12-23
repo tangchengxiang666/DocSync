@@ -9,15 +9,17 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/tangchengxiang666/DocSync/internal/adapter"
-	"github.com/tangchengxiang666/DocSync/internal/adapter/openapi"
 	"github.com/tangchengxiang666/DocSync/internal/adapter/cache"
 	"github.com/tangchengxiang666/DocSync/internal/adapter/httputil"
 	"github.com/tangchengxiang666/DocSync/internal/adapter/jsoninfer"
+	"github.com/tangchengxiang666/DocSync/internal/adapter/openapi"
 	"github.com/tangchengxiang666/DocSync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/fileutil"
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
 
@@ -139,30 +141,34 @@ func (c *Client) Sync(ctx context.Context, patchOAS []byte, opts adapter.SyncOpt
 	if err != nil {
 		return nil, err
 	}
-	var root map[string]any
-	if err := json.Unmarshal(raw, &root); err != nil {
+	root, err := decodeCollection(raw)
+	if err != nil {
 		return nil, err
 	}
 	updated, count, err := mergePatchIntoCollection(root, patchOAS, opts.TargetFolderPath)
 	if err != nil {
 		return nil, err
 	}
-	if opts.DryRun {
-		return &adapter.SyncResult{Preview: true, Updated: count}, nil
-	}
-	out, err := json.MarshalIndent(updated, "", "  ")
-	if err != nil {
-		return nil, err
+	if opts.DryRun || count == 0 {
+		return &adapter.SyncResult{Preview: opts.DryRun, Updated: count}, nil
 	}
 	if nc.localPath != "" {
-		if err := atomicWrite(nc.localPath, out); err != nil {
+		out, err := updateLocalJSON(raw, updated)
+		if err != nil {
 			return nil, err
+		}
+		if !bytes.Equal(out, raw) {
+			if err := fileutil.Replace(nc.localPath, out); err != nil {
+				return nil, err
+			}
 		}
 		return &adapter.SyncResult{Updated: count}, nil
 	}
 	putURL := fmt.Sprintf("%s/collections/%s", nc.BaseURL, nc.remoteUID)
-	payload := map[string]any{"collection": json.RawMessage(out)}
-	body, _ := json.Marshal(payload)
+	body, err := json.Marshal(map[string]any{"collection": updated})
+	if err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, putURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -178,12 +184,12 @@ func (c *Client) Sync(ctx context.Context, patchOAS []byte, opts adapter.SyncOpt
 }
 
 func unwrapCollection(data []byte) ([]byte, error) {
-	var root map[string]any
+	var root map[string]json.RawMessage
 	if err := json.Unmarshal(data, &root); err != nil {
 		return nil, err
 	}
-	if coll, ok := root["collection"].(map[string]any); ok {
-		return json.Marshal(coll)
+	if coll, ok := root["collection"]; ok {
+		return coll, nil
 	}
 	return data, nil
 }
@@ -248,6 +254,14 @@ func itemRequest(it map[string]any) *ir.Endpoint {
 }
 
 func parsePostmanURL(reqM map[string]any) (path string, params []ir.Parameter) {
+	seenPath := map[string]bool{}
+	addPath := func(name string) {
+		if name != "" && !seenPath[name] {
+			seenPath[name] = true
+			// Neither a placeholder nor a variable example specifies the path parameter type.
+			params = append(params, ir.Parameter{Name: name, In: "path", Required: true, Schema: &ir.Schema{Type: "any"}})
+		}
+	}
 	urlField := reqM["url"]
 	switch u := urlField.(type) {
 	case string:
@@ -278,10 +292,11 @@ func parsePostmanURL(reqM map[string]any) (path string, params []ir.Parameter) {
 				continue
 			}
 			name, _ := v["key"].(string)
-			if name != "" {
-				params = append(params, ir.Parameter{Name: name, In: "path", Required: true, Schema: &ir.Schema{Type: "string"}})
-			}
+			addPath(name)
 		}
+	}
+	for _, name := range ir.PathParamNames(path) {
+		addPath(name)
 	}
 	for _, hm := range asMapSlice(reqM["header"]) {
 		if paramDisabled(hm) {
@@ -342,7 +357,7 @@ func parsePostmanBody(reqM map[string]any) (*ir.Schema, string) {
 }
 
 func parseSavedResponses(responses []any) map[string]*ir.Schema {
-	var schemas []*ir.Schema
+	byStatus := map[string]*ir.Schema{}
 	for _, ri := range responses {
 		rm, _ := ri.(map[string]any)
 		if rm == nil {
@@ -353,13 +368,21 @@ func parseSavedResponses(responses []any) map[string]*ir.Schema {
 			continue
 		}
 		if sch, err := jsoninfer.FromJSONExample([]byte(body)); err == nil && sch != nil {
-			schemas = append(schemas, sch)
+			status := responseStatus(rm)
+			byStatus[status] = jsoninfer.MergeSchemas(byStatus[status], sch)
 		}
 	}
-	if len(schemas) == 0 {
+	if len(byStatus) == 0 {
 		return nil
 	}
-	return map[string]*ir.Schema{"200": jsoninfer.MergeSchemas(schemas...)}
+	return byStatus
+}
+
+func responseStatus(response map[string]any) string {
+	if code := response["code"]; code != nil {
+		return fmt.Sprint(code)
+	}
+	return "200"
 }
 
 var reColonParam = regexp.MustCompile(`:([A-Za-z_][A-Za-z0-9_]*)`)
@@ -454,9 +477,10 @@ func mergePatchIntoCollection(root map[string]any, patch []byte, folderPath stri
 		items = []any{}
 	}
 	count := 0
-	for pth, pi := range paths {
+	for _, pth := range sortedKeys(paths) {
+		pi := paths[pth]
 		pItem, _ := pi.(map[string]any)
-		for method := range pItem {
+		for _, method := range sortedKeys(pItem) {
 			m := strings.ToUpper(method)
 			if !isHTTPMethod(m) {
 				continue
@@ -482,6 +506,15 @@ func mergePatchIntoCollection(root map[string]any, patch []byte, folderPath stri
 		}
 	}
 	return root, count, nil
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 func matchPatchEndpoint(contract *ir.Contract, method, tmpl string) *ir.Endpoint {
@@ -594,145 +627,109 @@ func buildPostmanItem(method, path string, ep *ir.Endpoint) map[string]any {
 func applyIREndpoint(req map[string]any, ep *ir.Endpoint, path string) {
 	mergeURLPreservingHost(req, path, ep)
 	if ep != nil {
-		mergeHeaderParams(req, ep)
+		addMissingParams(req, "header", ep, "header")
 	}
 	writeRequestBody(req, ep)
 }
 
 func mergeURLPreservingHost(req map[string]any, path string, ep *ir.Endpoint) {
-	normPath := ir.NormalizeHTTPPath(path)
-	pathArr := postmanPathSegments(normPath)
-	switch u := req["url"].(type) {
-	case map[string]any:
-		cp := map[string]any{}
-		for k, v := range u {
-			cp[k] = v
-		}
-		cp["path"] = pathArr
-		if ep != nil {
-			cp["query"] = mergeURLParamSlice(cp["query"], ep, "query")
-			cp["variable"] = mergeURLParamSlice(cp["variable"], ep, "path")
-		}
-		req["url"] = cp
-	case string:
-		prefix := postmanStringURLPrefix(u)
-		if ep != nil {
-			req["url"] = map[string]any{
-				"raw":      postmanJoinRawURL(prefix, normPath),
-				"path":     pathArr,
-				"query":    mergeURLParamSlice(nil, ep, "query"),
-				"variable": mergeURLParamSlice(nil, ep, "path"),
-			}
-		} else if prefix != "" {
-			req["url"] = postmanJoinRawURL(prefix, normPath)
-		} else {
-			req["url"] = normPath
-		}
-	default:
-		if ep != nil {
-			req["url"] = map[string]any{
-				"raw": normPath, "path": pathArr,
-				"query": mergeURLParamSlice(nil, ep, "query"), "variable": mergeURLParamSlice(nil, ep, "path"),
-			}
-		} else {
-			req["url"] = normPath
+	u, _ := req["url"].(map[string]any)
+	raw, _ := req["url"].(string)
+	if u == nil {
+		u = map[string]any{}
+	} else {
+		raw, _ = u["raw"].(string)
+	}
+	prefix, oldPath, suffix := splitRawURL(raw)
+	path = ir.NormalizeHTTPPath(path)
+	// Prefer the original Postman notation (including {{variables}}) when
+	// the template is unchanged. Newly introduced placeholders use :name.
+	if oldPath != "" && normalizePostmanPath(oldPath) == path {
+		path = oldPath
+	} else {
+		for _, name := range ir.PathParamNames(path) {
+			path = strings.ReplaceAll(path, "{"+name+"}", ":"+name)
 		}
 	}
+	if prefix != "" && path == "/" && oldPath == "" {
+		path = ""
+	}
+	if ep == nil && len(u) == 0 {
+		req["url"] = prefix + strings.TrimSuffix(path, "/") + suffix
+		return
+	}
+	if raw != "" || len(u) == 0 {
+		u["raw"] = prefix + path + suffix
+	}
+	segments := []any{}
+	for _, part := range strings.Split(strings.Trim(path, "/"), "/") {
+		if part != "" {
+			segments = append(segments, part)
+		}
+	}
+	u["path"] = segments
+	if ep != nil {
+		addMissingParams(u, "query", ep, "query")
+		addMissingParams(u, "variable", ep, "path")
+	}
+	req["url"] = u
 }
 
-func postmanPathSegments(normPath string) []any {
-	trimmed := strings.Trim(normPath, "/")
-	if trimmed == "" {
-		return nil
+// splitRawURL does not URL-encode Postman placeholders or discard queries/fragments.
+func splitRawURL(raw string) (prefix, path, suffix string) {
+	if i := strings.IndexAny(raw, "?#"); i >= 0 {
+		raw, suffix = raw[:i], raw[i:]
 	}
-	var pathArr []any
-	for _, s := range strings.Split(trimmed, "/") {
-		if s != "" {
-			pathArr = append(pathArr, s)
+	start := 0
+	if i := strings.Index(raw, "://"); i >= 0 {
+		start = i + 3
+	} else if !strings.HasPrefix(raw, "{{") {
+		return "", raw, suffix
+	}
+	if i := strings.IndexByte(raw[start:], '/'); i >= 0 {
+		return raw[:start+i], raw[start+i:], suffix
+	}
+	return raw, "", suffix
+}
+
+// Append missing rows in contract order. Keep existing values, disabled rows,
+// duplicates and user-defined metadata in their original order.
+func addMissingParams(obj map[string]any, key string, ep *ir.Endpoint, in string) {
+	rows, _ := obj[key].([]any)
+	seen := map[string]bool{}
+	for _, v := range rows {
+		row, _ := v.(map[string]any)
+		if name, _ := row["key"].(string); name != "" {
+			seen[ir.Parameter{In: in, Name: name}.Key()] = true
 		}
 	}
-	return pathArr
-}
-
-func postmanStringURLPrefix(raw string) string {
-	if idx := strings.Index(raw, "/"); idx >= 0 {
-		return raw[:idx]
-	}
-	return ""
-}
-
-func postmanJoinRawURL(prefix, normPath string) string {
-	if prefix == "" {
-		return normPath
-	}
-	if normPath == "" || normPath == "/" {
-		return prefix
-	}
-	if strings.HasPrefix(normPath, "/") {
-		return prefix + normPath
-	}
-	return prefix + "/" + normPath
-}
-
-func mergeURLParamSlice(existing any, ep *ir.Endpoint, in string) []any {
-	prev := map[string]map[string]any{}
-	for _, row := range asMapSlice(existing) {
-		if k, _ := row["key"].(string); k != "" {
-			prev[k] = row
-		}
-	}
-	var out []any
 	for _, p := range ep.Parameters {
-		if p.In != in {
-			continue
-		}
-		if row, ok := prev[p.Name]; ok {
-			out = append(out, row)
-			delete(prev, p.Name)
-			continue
-		}
-		out = append(out, map[string]any{"key": p.Name, "value": ""})
-	}
-	for _, row := range prev {
-		out = append(out, row)
-	}
-	return out
-}
-
-func mergeHeaderParams(req map[string]any, ep *ir.Endpoint) {
-	headers := asMapSlice(req["header"])
-	byKey := map[string]map[string]any{}
-	for _, h := range headers {
-		if k, _ := h["key"].(string); k != "" {
-			byKey[k] = h
+		if p.In == in && !seen[p.Key()] {
+			rows = append(rows, map[string]any{"key": p.Name, "value": ""})
+			seen[p.Key()] = true
 		}
 	}
-	var merged []any
-	for _, p := range ep.Parameters {
-		if p.In != "header" {
-			continue
-		}
-		if h, ok := byKey[p.Name]; ok {
-			merged = append(merged, h)
-			delete(byKey, p.Name)
-			continue
-		}
-		merged = append(merged, map[string]any{"key": p.Name, "value": ""})
+	if len(rows) > 0 {
+		obj[key] = rows
+	} else if obj[key] == nil {
+		delete(obj, key)
 	}
-	for _, h := range byKey {
-		merged = append(merged, h)
-	}
-	req["header"] = merged
 }
 
 func writeRequestBody(req map[string]any, ep *ir.Endpoint) {
 	if ep == nil || ep.RequestBody == nil {
 		return
 	}
+	if existing, ct := parsePostmanBody(req); existing != nil &&
+		(ct == ep.RequestContentType || (ct == "application/json" && ep.RequestContentType == "")) &&
+		diff.BodyMatches(ep.RequestBody, existing, true) {
+		return
+	}
 	switch ep.RequestContentType {
 	case "multipart/form-data":
-		var rows []any
-		for k, sch := range ep.RequestBody.Properties {
+		rows := []any{}
+		for _, k := range sortedKeys(ep.RequestBody.Properties) {
+			sch := ep.RequestBody.Properties[k]
 			t := "text"
 			if sch != nil && sch.Format == "binary" {
 				t = "file"
@@ -741,8 +738,8 @@ func writeRequestBody(req map[string]any, ep *ir.Endpoint) {
 		}
 		req["body"] = map[string]any{"mode": "formdata", "formdata": rows}
 	case "application/x-www-form-urlencoded":
-		var rows []any
-		for k := range ep.RequestBody.Properties {
+		rows := []any{}
+		for _, k := range sortedKeys(ep.RequestBody.Properties) {
 			rows = append(rows, map[string]any{"key": k, "value": ""})
 		}
 		req["body"] = map[string]any{"mode": "urlencoded", "urlencoded": rows}
@@ -751,7 +748,12 @@ func writeRequestBody(req map[string]any, ep *ir.Endpoint) {
 		if err != nil || len(b) == 0 {
 			return
 		}
-		req["body"] = map[string]any{"mode": "raw", "raw": string(b)}
+		body, _ := req["body"].(map[string]any)
+		if body == nil || body["mode"] != "raw" {
+			body = map[string]any{"mode": "raw"}
+		}
+		body["raw"] = string(b)
+		req["body"] = body
 	}
 }
 
@@ -759,13 +761,23 @@ func writeResponseExample(item map[string]any, ep *ir.Endpoint) {
 	if ep == nil || ep.Responses == nil || ep.Responses["200"] == nil {
 		return
 	}
+	responses, _ := item["response"].([]any)
+	if diff.BodyMatches(ep.Responses["200"], parseSavedResponses(responses)["200"], false) {
+		return
+	}
 	b, err := jsoninfer.ToJSONExample(ep.Responses["200"])
 	if err != nil || len(b) == 0 {
 		return
 	}
-	item["response"] = []any{map[string]any{
+	for _, entry := range responses {
+		if r, ok := entry.(map[string]any); ok && responseStatus(r) == "200" {
+			r["body"] = string(b)
+			return
+		}
+	}
+	item["response"] = append(responses, map[string]any{
 		"name": "200", "status": "OK", "code": 200, "body": string(b),
-	}}
+	})
 }
 
 func ensureFolderItems(root map[string]any, folderPath string) []any {
@@ -813,25 +825,6 @@ func isHTTPMethod(m string) bool {
 	default:
 		return false
 	}
-}
-
-func atomicWrite(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, "postman-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return os.Rename(tmpName, path)
 }
 
 var _ adapter.SyncAdapter = (*Client)(nil)
