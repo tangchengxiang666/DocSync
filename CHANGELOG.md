@@ -2,6 +2,22 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.6.0] - 2026-12-23
+
+### Added
+- **Source-to-Source Cross-Version Diff (`docsync diff`)**: compare API contracts directly between two source trees or Git refs (`--base <ref> --head <ref>`) with terminal, JSON, and Markdown outputs plus CI breaking-change exit codes
+- **Spec-Free OpenAPI Export (`docsync export`)**: generate a clean OpenAPI 3.0.3 JSON/YAML specification directly from source code without an existing doc baseline
+- **In-Place Spec Merge & Zombie Deprecation (`docsync patch`)**:
+  - `--apply` to merge generated minimal patches directly back into local OpenAPI JSON/YAML files without overwriting untouched endpoints
+  - `--deprecate-zombies` to mark zombie endpoints as `deprecated: true` instead of deleting them
+- **Changelog Generation & Notifications (`docsync changelog`)**: generate structured release changelogs from API drift and push notifications to DingTalk, Feishu, WeCom, Slack, or generic webhooks
+- **Expanded Framework Support (8 Frameworks)**: added static parsers for **Django** (Python) and **ASP.NET Core** (C#), alongside Spring Boot (Java/Kotlin), Gin, FastAPI, Flask, NestJS, and Express
+- **Unified Ignore & Single-File Filtering**: added unified `--ignore-file` (`.docsyncignore`) support across commands and single-side `--file` filtering
+
+### Fixed
+- Validate OpenAPI/Swagger version identifiers explicitly when loading specifications
+- Return proper exit code and clear diagnostics when `patch --endpoints` matches no drifted endpoints or `--file` points to a directory
+
 ## [v0.5.1] - 2026-12-16
 
 ### Added & Fixed
