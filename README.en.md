@@ -94,6 +94,29 @@ docsync patch --src ./src/main/java --apifox-project 7319597 --sync-apifox
 
 ---
 
+## MCP tools
+
+Run `docsync mcp` over stdio from the project root, or set your MCP client's `command` to `docsync` and `args` to `["mcp"]`. Use absolute paths if the client starts elsewhere.
+
+The existing `check_api_drift`, `generate_openapi_patch`, `sync_api_docs` and `sync_to_apifox` remain available. The following six tools return results without editing projects, syncing platforms or sending webhooks.
+
+| Tool | Purpose | Example `arguments` |
+|---|---|---|
+| `inspect_project` | Detect the parser and local documents, diagnose configuration and suggest YAML | `{"src":"./examples/spring-boot-demo"}` |
+| `list_api_endpoints` | Search source routes by keyword and HTTP method, with pagination and source locations | `{"src":"./examples/spring-boot-demo/src/main/java","keyword":"report","method":"POST","page":1,"page_size":20}` |
+| `get_api_detail` | Inspect parameters, request and response schemas, and examples for one route | `{"src":"./examples/spring-boot-demo/src/main/java","method":"POST","path":"/social/report/page"}` |
+| `export_openapi` | Generate OpenAPI 3.0.3 from source alone, with JSON as the default | `{"src":"./examples/spring-boot-demo/src/main/java","format":"yaml","endpoints":["POST /social/report/page"],"field_descriptions":{"requestBody.pageNo":"Page number"}}` |
+| `diff_api_contracts` | Compare Git revisions or directories, with JSON by default and breaking changes in `breakingCount` | `{"src":"./examples/spring-boot-demo/src/main/java","base":"main","head":"HEAD","three_dot":true}` |
+| `generate_api_changelog` | Group changes for frontend teams in Markdown (default) or JSON | `{"src":"./examples/spring-boot-demo/src/main/java","spec":"./examples/spring-boot-demo/openapi.yaml","ui_lang":"en"}` |
+
+- For `inspect_project`, optional `src` is the project root. Pass the returned `src` to the other tools. Inspection stays offline, lists only variable names in `missingEnv` and uses placeholders for remote URLs and IDs in `recommendedConfig`.
+- `list_api_endpoints` matches `keyword` as a case-insensitive substring of the route, summary, controller, handler, or file name. `page` starts at 1 and `page_size` defaults to 20 with a maximum of 100. Use `total` and `hasMore` to paginate. Anonymous handlers may omit `methodName`.
+- Pass the listed `method` and `path` to `get_api_detail`. Declared paths take precedence. Both `/social/report/{id}` and a concrete path such as `/social/report/42` are supported. Narrow ambiguous matches with `src` or `files`. The `responses` object is keyed by status code. DocSync derives `examples` from annotations and types without calling the endpoint.
+- For queries, export and comparisons, use `config` or let DocSync discover `.docsyncrc.yaml` or `.docsyncrc.yml`. Use `files` to limit parsing and `lang` to select the parser.
+- Both diff and changelog accept `base` with optional `head` (defaults to the working tree), or `base_dir` and `head_dir`. Both support `check_descriptions`, `ignore_file` and `ui_lang`. Diff also supports `text` and `markdown` formats.
+- Changelog can instead compare source with one document source (local `spec`, `spec_url`, Apifox, Postman, YApi or ApiPost). Use `git_diff_base` or `git_staged` to scope this mode. Keep document arguments separate from Git revision or directory comparisons.
+- With MCP `2025-06-18`, these six tools expose `outputSchema` and return `structuredContent` alongside text. Older clients receive the requested text format in `content`.
+
 ## Full Documentation
 
 All advanced options, CLI flags, and integration guides live on the **[DocSync Documentation Website](https://docsync.tangchengxiang.win:8443)**:

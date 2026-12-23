@@ -35,11 +35,11 @@ func TestMCPE2E(t *testing.T) {
 	stdin.WriteString(`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n")
 	writeReq("tools/list", 2, map[string]any{})
 	writeReq("tools/call", 3, map[string]any{
-		"name": "check_api_drift",
+		"name":      "check_api_drift",
 		"arguments": map[string]any{"src": src, "spec": spec},
 	})
 	writeReq("tools/call", 4, map[string]any{
-		"name": "generate_openapi_patch",
+		"name":      "generate_openapi_patch",
 		"arguments": map[string]any{"src": src, "spec": spec, "format": "json"},
 	})
 	var stdout bytes.Buffer
@@ -162,6 +162,12 @@ func TestListToolsAnnotations(t *testing.T) {
 		"generate_openapi_patch": true,
 		"sync_to_apifox":         false,
 		"sync_api_docs":          false,
+		"export_openapi":         true,
+		"diff_api_contracts":     true,
+		"generate_api_changelog": true,
+		"inspect_project":        true,
+		"list_api_endpoints":     true,
+		"get_api_detail":         true,
 	}
 	for _, tool := range resp.Result.Tools {
 		readOnly, ok := wantReadOnly[tool.Name]
@@ -179,7 +185,7 @@ func TestListToolsAnnotations(t *testing.T) {
 			"readOnlyHint":    readOnly,
 			"destructiveHint": !readOnly,
 			"idempotentHint":  readOnly,
-			"openWorldHint":   true,
+			"openWorldHint":   !readOnly || tool.Name == "check_api_drift" || tool.Name == "generate_openapi_patch" || tool.Name == "generate_api_changelog",
 		} {
 			if got := tool.Annotations[key]; got != want {
 				t.Errorf("%s.annotations.%s = %v, want %t", tool.Name, key, got, want)
@@ -223,7 +229,7 @@ func TestGeneratePatchReturnsValidJSON(t *testing.T) {
 	b, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 		"params": map[string]any{
-			"name": "generate_openapi_patch",
+			"name":      "generate_openapi_patch",
 			"arguments": map[string]any{"src": src, "spec": spec, "format": "json"},
 		},
 	})
@@ -356,7 +362,7 @@ func TestMCPConfigProvidesSrc(t *testing.T) {
 	b, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 		"params": map[string]any{
-			"name": "check_api_drift",
+			"name":      "check_api_drift",
 			"arguments": map[string]any{"config": cfg, "format": "json"},
 		},
 	})

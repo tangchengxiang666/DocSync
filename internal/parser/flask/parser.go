@@ -134,7 +134,7 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 				methods := extractFlaskMethods(deco, restArgs)
 				prefix := bpPrefixes[owner]
 				oasPath, pathParams := convertFlaskPath(ir.JoinPaths(prefix, rawPath))
-				bodyBlock, summary := extractDefBlock(lines, idx+1)
+				bodyBlock, summary, handler := extractDefBlock(lines, idx+1)
 
 				queryParams := extractQueryParams(bodyBlock)
 				bodyProps := extractBodyProps(bodyBlock)
@@ -145,6 +145,7 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 						Method:     method,
 						Path:       ir.NormalizeHTTPPath(oasPath),
 						Summary:    summary,
+						MethodName: handler,
 						Parameters: append(append([]ir.Parameter(nil), pathParams...), queryParams...),
 						Responses:  map[string]*ir.Schema{"200": respSchema},
 						SourceFile: f,
@@ -194,6 +195,7 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 						ep := ir.Endpoint{
 							Method:     method,
 							Path:       ir.NormalizeHTTPPath(oasPath),
+							Controller: viewClass, MethodName: strings.ToLower(method),
 							Summary:    blk.summary,
 							Parameters: append(append([]ir.Parameter(nil), pathParams...), queryParams...),
 							Responses:  map[string]*ir.Schema{"200": respSchema},
@@ -220,6 +222,7 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 					ep := ir.Endpoint{
 						Method:     method,
 						Path:       ir.NormalizeHTTPPath(oasPath),
+						MethodName: viewFunc,
 						Summary:    blk.summary,
 						Parameters: append(append([]ir.Parameter(nil), pathParams...), queryParams...),
 						Responses:  map[string]*ir.Schema{"200": respSchema},
@@ -290,16 +293,20 @@ func convertFlaskPath(raw string) (string, []ir.Parameter) {
 	return oas, params
 }
 
-func extractDefBlock(lines []string, startIdx int) (string, string) {
+func extractDefBlock(lines []string, startIdx int) (string, string, string) {
 	// Skip stacked decorators until def
 	i := startIdx
 	for i < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i]), "@") {
 		i++
 	}
 	if i >= len(lines) {
-		return "", ""
+		return "", "", ""
 	}
 	defLine := lines[i]
+	handler := ""
+	if match := reTopDef.FindStringSubmatch(strings.TrimPrefix(strings.TrimSpace(defLine), "async ")); match != nil {
+		handler = match[1]
+	}
 	baseIndent := len(defLine) - len(strings.TrimLeft(defLine, " \t"))
 	var b strings.Builder
 	summary := ""
@@ -324,7 +331,7 @@ func extractDefBlock(lines []string, startIdx int) (string, string) {
 		b.WriteString(lines[j])
 		b.WriteByte('\n')
 	}
-	return b.String(), summary
+	return b.String(), summary, handler
 }
 
 func extractQueryParams(block string) []ir.Parameter {
@@ -423,14 +430,14 @@ func scanFlaskSymbols(src string, funcBlocks map[string]flaskBlock, methodViews 
 		if curClass != "" {
 			if dm := reClassHTTPDef.FindStringSubmatch(line); dm != nil {
 				method := strings.ToUpper(dm[1])
-				body, summary := extractDefBlock(lines, i)
+				body, summary, _ := extractDefBlock(lines, i)
 				methodViews[curClass][method] = flaskBlock{body: body, summary: summary}
 			}
 			continue
 		}
 		if indent == 0 {
 			if fm := reTopDef.FindStringSubmatch(line); fm != nil {
-				body, summary := extractDefBlock(lines, i)
+				body, summary, _ := extractDefBlock(lines, i)
 				funcBlocks[fm[1]] = flaskBlock{body: body, summary: summary}
 			}
 		}
@@ -554,4 +561,3 @@ func extractExplicitMethodsArg(argStr string) []string {
 	}
 	return nil
 }
-

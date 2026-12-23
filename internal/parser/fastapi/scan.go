@@ -286,7 +286,8 @@ func parseRoutesAdvanced(src, file string) []routeInfo {
 		}
 		r := routeInfo{
 			method: method, routerVar: routerVar, file: file,
-			line: strings.Count(src[:start], "\n") + 1, funcLine: sigLine,
+			handler: strings.TrimSpace(strings.TrimPrefix(src[sigStart:popen], "def ")),
+			line:    strings.Count(src[:start], "\n") + 1, funcLine: sigLine,
 		}
 		if p := extractRoutePath(decoText); p != "" {
 			r.path = p

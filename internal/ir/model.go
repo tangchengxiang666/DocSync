@@ -10,15 +10,18 @@ type Contract struct {
 
 // Endpoint describes one HTTP operation.
 type Endpoint struct {
-	Method             string
-	Path               string
-	Summary            string
-	Parameters         []Parameter
-	RequestBody        *Schema
-	RequestContentType string // defaults to application/json when empty
-	Responses          map[string]*Schema
-	SourceFile         string
-	Line               int
+	Method              string
+	Path                string
+	Summary             string
+	Controller          string // declaring class or receiver when exposed by the parser
+	MethodName          string // named route handler, empty for anonymous functions
+	RequestBodyRequired *bool  // nil when the framework does not establish this
+	Parameters          []Parameter
+	RequestBody         *Schema
+	RequestContentType  string // defaults to application/json when empty
+	Responses           map[string]*Schema
+	SourceFile          string
+	Line                int
 }
 
 // Parameter is a path, query, or header parameter.

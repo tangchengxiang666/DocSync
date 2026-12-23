@@ -94,6 +94,29 @@ docsync patch --src ./src/main/java --apifox-project 7319597 --sync-apifox
 
 ---
 
+## MCP 工具
+
+在项目根目录启动 `docsync mcp`（stdio），或在 MCP 客户端中将 `command` 设为 `docsync`、`args` 设为 `["mcp"]`。客户端工作目录不在项目中时，请传绝对路径。
+
+已有的 `check_api_drift`、`generate_openapi_patch`、`sync_api_docs` 和 `sync_to_apifox` 保持兼容。下面 6 个工具只返回结果，不会修改项目、同步平台或发送 Webhook。
+
+| 工具 | 用途 | 示例 `arguments` |
+|---|---|---|
+| `inspect_project` | 识别项目、解析器和本地文档，检查配置并建议 YAML | `{"src":"./examples/spring-boot-demo"}` |
+| `list_api_endpoints` | 从源码按关键词和请求方法分页查找接口，返回控制器、处理方法及源码位置 | `{"src":"./examples/spring-boot-demo/src/main/java","keyword":"report","method":"POST","page":1,"page_size":20}` |
+| `get_api_detail` | 按请求方法和路径查看参数、请求体、响应结构及示例 | `{"src":"./examples/spring-boot-demo/src/main/java","method":"POST","path":"/social/report/page"}` |
+| `export_openapi` | 从源码生成 OpenAPI 3.0.3，默认返回 JSON | `{"src":"./examples/spring-boot-demo/src/main/java","format":"yaml","endpoints":["POST /social/report/page"],"field_descriptions":{"requestBody.pageNo":"页码"}}` |
+| `diff_api_contracts` | 比较两个 Git 版本或目录，默认返回 JSON，破坏性变更在 `breakingCount` 中 | `{"src":"./examples/spring-boot-demo/src/main/java","base":"main","head":"HEAD","three_dot":true}` |
+| `generate_api_changelog` | 按变更类型生成 Markdown 或 JSON，默认 Markdown | `{"src":"./examples/spring-boot-demo/src/main/java","spec":"./examples/spring-boot-demo/openapi.yaml","ui_lang":"zh"}` |
+
+- `inspect_project` 的 `src` 指项目根目录，可省略。结果中的 `src` 可直接传给其他工具。诊断不访问远程平台，`missingEnv` 只列变量名，`recommendedConfig` 里的远程地址和项目标识使用占位值。
+- `list_api_endpoints` 的 `keyword` 按路径、摘要、控制器名、处理方法名和文件名做不区分大小写的子串匹配。`page` 从 1 开始，`page_size` 默认为 20，最大为 100。通过 `total` 和 `hasMore` 判断是否需要翻页。未命名的处理函数可能没有 `methodName`。
+- 将列表中的 `method` 和 `path` 传给 `get_api_detail`。优先匹配声明路径，也可用 `/social/report/{id}` 或具体路径 `/social/report/42`。匹配不唯一时请用 `src` 或 `files` 缩小范围。`responses` 按状态码分组，`examples` 根据源码注解和类型生成，未向接口发送请求。
+- 查询、导出和对比可传 `config` 指定配置文件，也可自动发现 `.docsyncrc.yaml` 或 `.docsyncrc.yml`。用 `files` 数组限定源码文件，用 `lang` 指定解析器。
+- 版本对比和变更日志均支持 `base` + 可选 `head`（省略时比较工作区），或 `base_dir` + `head_dir`。可传 `check_descriptions`、`ignore_file` 和 `ui_lang`。版本对比另支持 `format: "text"` 或 `"markdown"`。
+- 变更日志也可将源码与一个文档源对比，支持 `spec`、`spec_url`、Apifox、Postman、YApi 和 ApiPost。此模式可选 `git_diff_base` 或 `git_staged` 限定范围。请勿将文档源与版本或目录对比参数混用。
+- 这 6 个工具在 MCP `2025-06-18` 下同时提供 `outputSchema`、`structuredContent` 和文本内容。旧版客户端仍可从 `content` 读取所选格式的文本。
+
 ## 完整文档（官网）
 
 高级用法、完整参数表与工程集成指南已整理至 **[DocSync 官网文档中心](https://docsync.tangchengxiang.win:8443)**：

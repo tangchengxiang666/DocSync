@@ -209,38 +209,107 @@ func cloneSchema(s *ir.Schema) *ir.Schema {
 
 // ToJSONExample generates a minimal JSON example from a schema.
 func ToJSONExample(s *ir.Schema) ([]byte, error) {
-	v := toExampleValue(s)
-	return json.MarshalIndent(v, "", "  ")
+	return json.MarshalIndent(toExampleValue(s, make(map[*ir.Schema]bool), false), "", "  ")
 }
 
-func toExampleValue(s *ir.Schema) any {
+// ExampleValue returns a JSON-compatible sample, preferring source examples
+// and enums. Postman serialization above retains its minimal example policy.
+func ExampleValue(s *ir.Schema) any {
+	return toExampleValue(s, make(map[*ir.Schema]bool), true)
+}
+
+// Preserve numeric and boolean types when examples come from string annotations.
+func annotatedExample(s *ir.Schema) (any, bool) {
+	hint := s.Example
+	if hint == "" && len(s.Enum) > 0 {
+		hint = s.Enum[0]
+	}
+	if hint == "" {
+		return nil, false
+	}
+	if s.Type == "string" || s.Type == "any" {
+		return hint, true
+	}
+	var v any
+	dec := json.NewDecoder(strings.NewReader(hint))
+	dec.UseNumber()
+	if !json.Valid([]byte(hint)) || dec.Decode(&v) != nil {
+		return nil, false
+	}
+	switch x := v.(type) {
+	case json.Number:
+		_, err := x.Int64()
+		return x, s.Type == "number" || (s.Type == "integer" && err == nil)
+	case bool:
+		return x, s.Type == "boolean"
+	case []any:
+		return x, s.Type == "array"
+	case map[string]any:
+		return x, s.Type == "object"
+	default:
+		return nil, false
+	}
+}
+
+func toExampleValue(s *ir.Schema, active map[*ir.Schema]bool, useHints bool) any {
 	if s == nil {
 		return map[string]any{}
+	}
+	if active[s] {
+		return nil
+	}
+	active[s] = true
+	defer delete(active, s)
+	if useHints {
+		if v, ok := annotatedExample(s); ok {
+			return v
+		}
 	}
 	switch s.Type {
 	case "boolean":
 		return false
-	case "integer":
-		return 0
-	case "number":
-		// A whole value such as 0.0 would round-trip through JSON as an integer.
-		return 0.5
+	case "integer", "number":
+		value := 0.0
+		if s.Type == "number" {
+			// A whole value would round-trip through JSON as an integer.
+			value = 0.5
+		}
+		if useHints && s.Minimum != nil {
+			value = max(value, *s.Minimum)
+		}
+		if useHints && s.Maximum != nil {
+			value = min(value, *s.Maximum)
+		}
+		return value
 	case "array":
 		if s.Items != nil {
-			return []any{toExampleValue(s.Items)}
+			return []any{toExampleValue(s.Items, active, useHints)}
 		}
 		return []any{}
 	case "object", "":
 		m := map[string]any{}
 		for k, p := range s.Properties {
-			m[k] = toExampleValue(p)
+			m[k] = toExampleValue(p, active, useHints)
 		}
 		return m
 	default:
-		if s.Example != "" {
+		if !useHints || s.Example != "" {
 			return s.Example
 		}
-		return ""
+		if s.Type == "any" {
+			return nil
+		}
+		switch s.Format {
+		case "date":
+			return "2026-01-01"
+		case "date-time":
+			return "2026-01-01T00:00:00Z"
+		case "uuid":
+			return "00000000-0000-4000-8000-000000000001"
+		case "binary":
+			return "<file>"
+		}
+		return "string"
 	}
 }
 

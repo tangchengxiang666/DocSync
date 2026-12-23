@@ -10,43 +10,22 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tangchengxiang666/DocSync/internal/i18n"
 	"github.com/tangchengxiang666/DocSync/internal/parser"
+	"github.com/tangchengxiang666/DocSync/internal/runner"
 )
 
 type initOptions struct {
-	workDir       string
-	src           string
-	lang          string
-	spec          string
-	specURL       string
+	workDir           string
+	src               string
+	lang              string
+	spec              string
+	specURL           string
 	apifoxProject     string
 	postmanCollection string
 	yapiURL           string
 	apipostProject    string
-	output        string
-	force         bool
-	uiLang        string
-}
-
-var candidateSrcDirs = []string{
-	"src/main/java",
-	"src",
-	"internal",
-	"app",
-	".",
-}
-
-var candidateSpecFiles = []string{
-	"openapi.yaml",
-	"openapi.yml",
-	"openapi.json",
-	"docs/openapi.yaml",
-	"docs/openapi.yml",
-	"docs/openapi.json",
-	"swagger.yaml",
-	"swagger.yml",
-	"swagger.json",
-	"api/openapi.yaml",
-	"api/openapi.json",
+	output            string
+	force             bool
+	uiLang            string
 }
 
 func newInit() *cobra.Command {
@@ -139,7 +118,7 @@ func runInit(opts initOptions, out io.Writer) error {
 	srcVal := strings.TrimSpace(opts.src)
 	detectedLang := ""
 	if srcVal == "" {
-		srcVal, detectedLang = detectProjectSource(workDir)
+		srcVal, detectedLang = runner.DetectProjectSource(workDir)
 	} else {
 		probeDir := srcVal
 		if !filepath.IsAbs(probeDir) {
@@ -168,9 +147,9 @@ func runInit(opts initOptions, out io.Writer) error {
 	yapiVal := strings.TrimSpace(opts.yapiURL)
 	apipostVal := strings.TrimSpace(opts.apipostProject)
 	if docCount == 0 {
-		if found := detectSpecFile(workDir); found != "" {
+		if found := runner.DetectSpecFile(workDir); found != "" {
 			specVal = found
-		} else if found := detectPostmanCollection(workDir); found != "" {
+		} else if found := runner.DetectPostmanCollection(workDir); found != "" {
 			postmanVal = found
 		}
 	}
@@ -217,49 +196,6 @@ func normalizeInitLang(lang string) (string, error) {
 	default:
 		return "", fmt.Errorf("unknown parser %q (supported: auto, spring-boot, gin, fastapi, flask, django, aspnet, nestjs, express)", lang)
 	}
-}
-
-func detectProjectSource(workDir string) (string, string) {
-	for _, rel := range candidateSrcDirs {
-		full := filepath.Join(workDir, filepath.FromSlash(rel))
-		info, err := os.Stat(full)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		if detected, err := parser.Detect(full); err == nil && detected != "" {
-			if rel == "." {
-				return ".", detected
-			}
-			return "./" + rel, detected
-		}
-	}
-	return "", ""
-}
-
-func detectSpecFile(workDir string) string {
-	for _, rel := range candidateSpecFiles {
-		full := filepath.Join(workDir, filepath.FromSlash(rel))
-		info, err := os.Stat(full)
-		if err == nil && !info.IsDir() {
-			return "./" + rel
-		}
-	}
-	return ""
-}
-
-func detectPostmanCollection(workDir string) string {
-	for _, root := range []string{".", "docs"} {
-		pattern := filepath.Join(workDir, root, "*.postman_collection.json")
-		matches, _ := filepath.Glob(pattern)
-		if len(matches) > 0 {
-			rel, err := filepath.Rel(workDir, matches[0])
-			if err != nil {
-				return matches[0]
-			}
-			return "./" + filepath.ToSlash(rel)
-		}
-	}
-	return ""
 }
 
 func renderInitConfig(lang, src, spec, specURL, apifoxProject, postmanCollection, yapiURL, apipostProject string) string {

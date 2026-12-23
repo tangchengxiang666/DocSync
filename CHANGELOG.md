@@ -2,6 +2,12 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- `list_api_endpoints` searches local routes by keyword and HTTP method with pagination. `get_api_detail` returns source locations, inline schemas and generated request and response examples. Both tools are read-only and operate offline.
+- Four read-only MCP tools for source-only OpenAPI export (`export_openapi`), Git and directory comparisons (`diff_api_contracts`), changelogs (`generate_api_changelog`) and offline configuration diagnostics (`inspect_project`). MCP 2025-06-18 clients receive structured results alongside text.
+
 ## [v0.6.0] - 2026-12-23
 
 ### Added

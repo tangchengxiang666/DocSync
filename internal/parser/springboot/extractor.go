@@ -8,7 +8,7 @@ import (
 
 var skipParamTypes = map[string]bool{
 	"HttpServletRequest": true, "HttpServletResponse": true,
-	"Principal": true,
+	"Principal":     true,
 	"BindingResult": true, "Model": true, "ModelMap": true,
 }
 
@@ -256,6 +256,7 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 			ep := ir.Endpoint{
 				Method: method, Path: path,
 				Summary:    methodSummary(m),
+				Controller: td.Name, MethodName: m.Name,
 				SourceFile: file, Line: m.Line,
 			}
 			var multipartProps map[string]*ir.Schema
@@ -273,8 +274,8 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 				if par := paramToIR(p, td.Package, resolver, imports, star); par != nil {
 					ep.Parameters = append(ep.Parameters, *par)
 				}
-				if body := bodySchema(p, td.Package, resolver, imports, star); body != nil {
-					ep.RequestBody = body
+				if body, required := bodySchema(p, td.Package, resolver, imports, star); body != nil {
+					ep.RequestBody, ep.RequestBodyRequired = body, &required
 				}
 			}
 			if len(multipartProps) > 0 && ep.RequestBody == nil {
@@ -401,13 +402,14 @@ func annHas(ann Annotation, key string) bool {
 	return ok
 }
 
-func bodySchema(p ParamDecl, pkg string, resolver *Resolver, imports map[string]string, star []string) *ir.Schema {
+func bodySchema(p ParamDecl, pkg string, resolver *Resolver, imports map[string]string, star []string) (*ir.Schema, bool) {
 	for _, ann := range p.Anns {
 		if ann.Name == "RequestBody" {
-			return resolver.JavaTypeToSchema(p.Type, pkg, imports, star, nil, 0)
+			required := !strings.EqualFold(trimQuotes(ann.Args["required"]), "false")
+			return resolver.JavaTypeToSchema(p.Type, pkg, imports, star, nil, 0), required
 		}
 	}
-	return nil
+	return nil, false
 }
 
 func multipartParamSchema(p ParamDecl, pkg string, resolver *Resolver, imports map[string]string, star []string) (string, *ir.Schema, bool) {

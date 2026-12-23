@@ -33,12 +33,33 @@ type PatchSummary struct {
 
 // Export builds a full OpenAPI 3.0.3 document from code without requiring a doc source.
 func Export(code *ir.Contract, opts Options) ([]byte, *PatchSummary, error) {
-	if code == nil {
-		code = &ir.Contract{}
+	doc, sum, err := ExportDocument(code, opts)
+	if err != nil {
+		return nil, nil, err
 	}
 	format := opts.Format
 	if format == "" {
 		format = "json"
+	}
+	var out []byte
+	switch format {
+	case "json":
+		out, err = json.MarshalIndent(doc, "", "  ")
+	case "yaml", "yml":
+		out, err = yaml.Marshal(doc)
+	default:
+		return nil, nil, fmt.Errorf("unknown format %q", format)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, sum, nil
+}
+
+// ExportDocument builds the OpenAPI object for clients that consume structured data.
+func ExportDocument(code *ir.Contract, opts Options) (map[string]any, *PatchSummary, error) {
+	if code == nil {
+		code = &ir.Contract{}
 	}
 	filter := exportEndpointFilter(opts.Endpoints)
 	var selected []ir.Endpoint
@@ -95,25 +116,12 @@ func Export(code *ir.Contract, opts Options) ([]byte, *PatchSummary, error) {
 			"schemas": componentsSchemas,
 		}
 	}
-	var out []byte
-	var err error
-	switch format {
-	case "json":
-		out, err = json.MarshalIndent(doc, "", "  ")
-	case "yaml", "yml":
-		out, err = yaml.Marshal(doc)
-	default:
-		return nil, nil, fmt.Errorf("unknown format %q", format)
-	}
-	if err != nil {
-		return nil, nil, err
-	}
 	sum := &PatchSummary{
 		Endpoints:           keys,
 		Count:               len(keys),
 		MissingDescriptions: sortedMapKeys(missingDescs),
 	}
-	return out, sum, nil
+	return doc, sum, nil
 }
 
 type exportFilter struct {
@@ -411,8 +419,18 @@ func endpointFilter(endpoints []string) map[string]bool {
 	return m
 }
 
+// InlineParameters describes path, query and header parameters without external references.
+func InlineParameters(params []ir.Parameter) []any {
+	return paramsToOAS(params, nil)
+}
+
+// InlineSchema expands nested DTOs in place for standalone endpoint descriptions.
+func InlineSchema(schema *ir.Schema) map[string]any {
+	return schemaToOAS(schema, nil, nil)
+}
+
 func paramsToOAS(params []ir.Parameter, components map[string]map[string]any) []any {
-	var out []any
+	out := make([]any, 0, len(params))
 	for _, p := range params {
 		pm := map[string]any{
 			"name":     p.Name,
@@ -466,6 +484,9 @@ func schemaToOAS(s *ir.Schema, visited map[*ir.Schema]bool, components map[strin
 	}
 
 	m := map[string]any{}
+	if components == nil && s.Name != "" {
+		m["x-schema-name"] = s.Name
+	}
 	if s.Type != "" {
 		m["type"] = s.Type
 	}

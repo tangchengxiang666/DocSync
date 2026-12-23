@@ -50,8 +50,9 @@ type toolCallParams struct {
 }
 
 type toolResult struct {
-	Content []contentBlock `json:"content"`
-	IsError bool           `json:"isError"`
+	Content           []contentBlock `json:"content"`
+	StructuredContent any            `json:"structuredContent,omitempty"`
+	IsError           bool           `json:"isError"`
 }
 
 type contentBlock struct {
