@@ -2,6 +2,14 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.7.1] - 2026-12-24
+
+### Fixed
+- **FastAPI** resolves cross-file `include_router(users.router, prefix=...)` calls, including module aliases and multiple mounts. Routers with the same variable name in different modules keep their own prefixes.
+- **Flask** composes nested Blueprint prefixes across files and honors registration-time `url_prefix` overrides for decorators and `add_url_rule`.
+- **Django REST Framework** maps plain `ViewSet` routes to implemented actions, recognizes common model mixins and literal `@action` routes, and retains the standard read-only and full model routes.
+- **NestJS** emits required OpenAPI path parameters from both controller and method templates even when the handler omits `@Param`.
+
 ## [v0.7.0] - 2026-12-23
 
 ### Added

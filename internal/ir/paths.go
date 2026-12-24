@@ -52,3 +52,21 @@ func JoinPaths(base, sub string) string {
 	}
 	return NormalizeHTTPPath(base + sub)
 }
+
+// EnsurePathParams fills missing path parameters without replacing explicit schemas.
+func (ep *Endpoint) EnsurePathParams() {
+	seen := map[string]bool{}
+	for _, p := range ep.Parameters {
+		if p.In == "path" {
+			seen[p.Name] = true
+		}
+	}
+	for _, name := range PathParamNames(ep.Path) {
+		if !seen[name] {
+			seen[name] = true
+			ep.Parameters = append(ep.Parameters, Parameter{
+				Name: name, In: "path", Required: true, Schema: &Schema{Type: "string"},
+			})
+		}
+	}
+}

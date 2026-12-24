@@ -23,7 +23,6 @@ var (
 	rePath             = regexp.MustCompile(`\b(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*([\w.]+)`)
 	reApiView          = regexp.MustCompile(`@api_view\s*\(\s*\[([^\]]+)\]`)
 	reClassView        = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*APIView`)
-	reClassVS          = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*(?:ModelViewSet|ViewSet|ReadOnlyModelViewSet)`)
 	reDefHTTPInClass   = regexp.MustCompile(`def\s+(get|post|put|patch|delete)\s*\(`)
 	reSerializer       = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*serializers\.(?:Serializer|ModelSerializer)`)
 	reSerField         = regexp.MustCompile(`^\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*serializers\.([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)`)
@@ -104,7 +103,7 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 	serializers := map[string]*ir.Schema{}
 	viewHTTP := map[string][]string{}
 	viewSerializer := map[string]string{}
-	viewReadOnly := map[string]bool{}
+	viewSets := map[string][]viewAction{}
 	changedViews := map[string]bool{}
 	changedSerializers := map[string]bool{}
 
@@ -125,6 +124,11 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 		for view, methods := range collectAPIViewMethods(text) {
 			viewHTTP[view] = methods
 		}
+		for name, vs := range collectViewSets(text) {
+			viewSets[name] = vs.actions
+			viewSerializer[name] = vs.serializer
+			changedViews[name] = dirty[f]
+		}
 		var pendingAPI []string
 		var inSer, inView string
 		for _, line := range strings.Split(text, "\n") {
@@ -143,11 +147,6 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 			if m := reClassView.FindStringSubmatch(trim); m != nil {
 				inView = m[1]
 				changedViews[inView] = dirty[f]
-			}
-			if m := reClassVS.FindStringSubmatch(trim); m != nil {
-				inView = m[1]
-				changedViews[inView] = dirty[f]
-				viewReadOnly[inView] = strings.Contains(trim, "ReadOnlyModelViewSet")
 			}
 			if m := reSerClass.FindStringSubmatch(trim); m != nil && inView != "" {
 				viewSerializer[inView] = m[1]
@@ -213,7 +212,7 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 			for _, prefix := range forView(view) {
 				for _, path := range paths {
 					raw := ir.JoinPaths(ir.JoinPaths(prefix, path), stripAnchors(m[2]))
-					addViewSet(&routes, raw, f, lineNumberAt(text, m[0]), view, viewSerializer[view], serializers, viewReadOnly[view])
+					addViewSet(&routes, raw, f, lineNumberAt(text, m[0]), view, serializers[viewSerializer[view]], viewSets[view])
 				}
 			}
 		}
@@ -242,23 +241,14 @@ func collectAPIViewMethods(text string) map[string][]string {
 	return out
 }
 
-func addViewSet(routes *[]ir.Endpoint, prefix, file string, line int, view, serName string, serializers map[string]*ir.Schema, readOnly bool) {
-	steps := []struct{ method, suffix, action string }{
-		{"GET", "", "list"}, {"GET", "{pk}", "retrieve"},
-		{"POST", "", "create"}, {"PUT", "{pk}", "update"},
-		{"PATCH", "{pk}", "partial_update"}, {"DELETE", "{pk}", "destroy"},
-	}
-	base := normPath(prefix)
-	for _, st := range steps {
-		if readOnly && st.method != "GET" {
-			continue
+func addViewSet(routes *[]ir.Endpoint, prefix, file string, line int, view string, serializer *ir.Schema, actions []viewAction) {
+	for _, st := range actions {
+		raw := ir.JoinPaths(prefix, st.suffix)
+		ep := ir.Endpoint{Method: st.method, Path: normPath(raw), SourceFile: file, Line: line, Controller: view, MethodName: st.action}
+		if methodAllowsBody(st.method) {
+			ep.RequestBody = cloneSch(serializer)
 		}
-		ep := ir.Endpoint{Method: st.method, Path: ir.JoinPaths(base, st.suffix), SourceFile: file, Line: line,
-			Controller: view, MethodName: st.action}
-		if methodAllowsBody(st.method) && serName != "" {
-			ep.RequestBody = cloneSch(serializers[serName])
-		}
-		attachDjangoPathParams(&ep, prefix)
+		attachDjangoPathParams(&ep, raw)
 		*routes = append(*routes, ep)
 	}
 }

@@ -12,10 +12,6 @@ type pyFile struct {
 	src  string
 }
 
-type routerKey struct {
-	file, name string
-}
-
 func collectPyFiles(srcDir string) ([]pyFile, error) {
 	var files []pyFile
 	err := filepath.Walk(srcDir, func(path string, info os.FileInfo, err error) error {
@@ -41,25 +37,6 @@ func collectPyFiles(srcDir string) ([]pyFile, error) {
 func pathnormFile(path string) string {
 	p, _ := filepath.Abs(path)
 	return strings.ReplaceAll(p, "\\", "/")
-}
-
-func twoPhaseScan(files []pyFile) (map[string]*pyClass, map[string]routerInfo, map[string]string, []routeInfo) {
-	raw := map[string]*pyClass{}
-	routersByKey := map[routerKey]routerInfo{}
-	var routes []routeInfo
-	for _, f := range files {
-		parseAllClasses(f.src, f.path, raw)
-		parseRoutersPerFile(f.src, f.path, routersByKey)
-		routes = append(routes, parseRoutesAdvanced(f.src, f.path)...)
-	}
-	idx := resolveModelClasses(raw)
-	prefixesByKey := resolveIncludePrefixes(files, routersByKey)
-	prefixes := mapRouterPrefixes(prefixesByKey)
-	routers := map[string]routerInfo{}
-	for k, ri := range routersByKey {
-		routers[k.name] = ri
-	}
-	return idx, routers, prefixes, routes
 }
 
 func parseAllClasses(src, file string, raw map[string]*pyClass) {
@@ -120,124 +97,6 @@ func isDirectModel(bases []string) bool {
 		}
 	}
 	return false
-}
-
-func parseRoutersPerFile(src, file string, routers map[routerKey]routerInfo) {
-	re := regexp.MustCompile(`(\w+)\s*=\s*APIRouter\s*\(([^)]*)\)`)
-	for _, m := range re.FindAllStringSubmatch(src, -1) {
-		prefix := extractRouterPrefix(m[2])
-		routers[routerKey{file: file, name: m[1]}] = routerInfo{name: m[1], prefix: prefix}
-	}
-}
-
-func extractRouterPrefix(args string) string {
-	if i := strings.Index(args, `prefix=`); i >= 0 {
-		rest := args[i+len(`prefix=`):]
-		for _, q := range []byte{'"', '\''} {
-			if len(rest) > 0 && rest[0] == q {
-				if j := strings.IndexByte(rest[1:], q); j >= 0 {
-					return rest[1 : j+1]
-				}
-			}
-		}
-	}
-	return ""
-}
-
-func resolveIncludePrefixes(files []pyFile, routers map[routerKey]routerInfo) map[routerKey]string {
-	out := map[routerKey]string{}
-	appNames := map[string]string{} // file -> app var, default "app"
-	for _, f := range files {
-		if strings.Contains(f.src, "FastAPI(") {
-			if m := regexp.MustCompile(`(\w+)\s*=\s*FastAPI\s*\(`).FindStringSubmatch(f.src); len(m) > 1 {
-				appNames[f.path] = m[1]
-			}
-		}
-		host := appNames[f.path]
-		if host == "" {
-			host = "app"
-		}
-		out[routerKey{f.path, host}] = ""
-	}
-	re := regexp.MustCompile(`(\w+)\.include_router\s*\(\s*(\w+)\s*(?:,\s*prefix\s*=\s*['"]([^'"]+)['"])?`)
-	for _, f := range files {
-		host := appNames[f.path]
-		if host == "" {
-			host = "app"
-		}
-		for _, m := range re.FindAllStringSubmatch(f.src, -1) {
-			h := m[1]
-			rvar := m[2]
-			extra := ""
-			if len(m) > 3 {
-				extra = m[3]
-			}
-			base := out[routerKey{f.path, h}]
-			rp := ""
-			for k, ri := range routers {
-				for _, n := range routerRefNames(f, rvar) {
-					if k.name == n && ri.prefix != "" {
-						rp = ri.prefix
-					}
-				}
-			}
-			combined := irJoin(irJoin(base, extra), rp)
-			names := routerRefNames(f, rvar)
-			out[routerKey{f.path, rvar}] = combined
-			for k := range routers {
-				for _, n := range names {
-					if k.name == n {
-						out[k] = combined
-					}
-				}
-			}
-		}
-	}
-	for k, ri := range routers {
-		if out[k] == "" {
-			out[k] = ri.prefix
-		}
-	}
-	return out
-}
-
-func routerRefNames(f pyFile, ref string) []string {
-	names := []string{ref}
-	if strings.Contains(f.src, "import router as "+ref) {
-		names = append(names, "router")
-	}
-	if strings.Contains(f.src, "from users import router as "+ref) {
-		names = append(names, "router")
-	}
-	re := regexp.MustCompile(`import\s+(\w+)\s+as\s+` + regexp.QuoteMeta(ref))
-	if m := re.FindStringSubmatch(f.src); len(m) > 1 {
-		names = append(names, m[1])
-	}
-	return names
-}
-
-func mapRouterPrefixes(m map[routerKey]string) map[string]string {
-	// legacy map for buildEndpoints: best-effort by router name only
-	out := map[string]string{"app": ""}
-	for k, v := range m {
-		if existing, ok := out[k.name]; !ok || len(v) > len(existing) {
-			out[k.name] = v
-		}
-	}
-	return out
-}
-
-func irJoin(a, b string) string {
-	if a == "" {
-		return b
-	}
-	if b == "" {
-		return a
-	}
-	if !strings.HasPrefix(b, "/") {
-		b = "/" + b
-	}
-	return strings.TrimSuffix(a, "/") + b
 }
 
 var decoStart = regexp.MustCompile(`@(\w+)\.(get|post|put|delete|patch)\s*\(`)

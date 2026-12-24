@@ -342,7 +342,7 @@ func (p *Parser) materialize(idx *fileIndex, routes []rawRoute) []ir.Endpoint {
 		} else if fn := findHandler(idx, r.handler); fn != nil && fn.Body != nil {
 			extractHandlerContract(idx, fn, &ep)
 		}
-		ensurePathParamsFromTemplate(&ep)
+		ep.EnsurePathParams()
 		sortParams(&ep)
 		eps = append(eps, ep)
 	}
@@ -1130,21 +1130,4 @@ func sortParams(ep *ir.Endpoint) {
 		}
 		return ep.Parameters[i].Name < ep.Parameters[j].Name
 	})
-}
-
-func ensurePathParamsFromTemplate(ep *ir.Endpoint) {
-	seen := map[string]bool{}
-	for _, p := range ep.Parameters {
-		if p.In == "path" {
-			seen[p.Name] = true
-		}
-	}
-	for _, name := range ir.PathParamNames(ep.Path) {
-		if !seen[name] {
-			seen[name] = true
-			ep.Parameters = append(ep.Parameters, ir.Parameter{
-				Name: name, In: "path", Required: true, Schema: &ir.Schema{Type: "string"},
-			})
-		}
-	}
 }

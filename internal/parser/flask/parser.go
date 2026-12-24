@@ -8,6 +8,9 @@ import (
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/parser/mounts"
+	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
+	"github.com/tangchengxiang666/DocSync/internal/parser/pymounts"
 )
 
 var skipDirs = map[string]bool{
@@ -15,9 +18,6 @@ var skipDirs = map[string]bool{
 }
 
 var (
-	reBlueprint     = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\s*=\s*Blueprint\s*\(([^)]*)\)`)
-	reURLPrefix     = regexp.MustCompile(`url_prefix\s*=\s*['"]([^'"]+)['"]`)
-	reRegBlueprint  = regexp.MustCompile(`register_blueprint\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)([^)]*)\)`)
 	reRouteDeco     = regexp.MustCompile(`^\s*@([A-Za-z_][A-Za-z0-9_]*)\.(route|get|post|put|delete|patch|head|options)\s*\(\s*['"]([^'"]*)['"]([^)]*)\)`)
 	reAddURLRule    = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\.add_url_rule\s*\(`)
 	reMethodViewCls = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*MethodView[^)]*\)\s*:`)
@@ -59,14 +59,7 @@ func (p *Parser) ParseChanged(srcDir string, changedFiles []string) (*ir.Contrac
 	if err != nil {
 		return nil, err
 	}
-	filter := map[string]bool{}
-	for _, cf := range changedFiles {
-		abs := cf
-		if !filepath.IsAbs(abs) {
-			abs = filepath.Join(srcDir, cf)
-		}
-		filter[filepath.Clean(abs)] = true
-	}
+	filter := pathnorm.MatchChangedFiles(srcDir, files, changedFiles)
 	return p.parseFiles(files, filter)
 }
 
@@ -93,7 +86,7 @@ func collectFiles(srcDir string) ([]string, error) {
 
 func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contract, error) {
 	contents := make(map[string]string, len(files))
-	bpPrefixes := map[string]string{}
+
 	funcBlocks := map[string]flaskBlock{}
 	methodViews := map[string]map[string]flaskBlock{}
 	asViewVars := map[string]string{}
@@ -105,23 +98,20 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 		}
 		s := string(b)
 		contents[f] = s
-		for _, m := range reBlueprint.FindAllStringSubmatch(s, -1) {
-			if pm := reURLPrefix.FindStringSubmatch(m[2]); pm != nil {
-				bpPrefixes[m[1]] = pm[1]
-			}
-		}
-		for _, m := range reRegBlueprint.FindAllStringSubmatch(s, -1) {
-			if pm := reURLPrefix.FindStringSubmatch(m[2]); pm != nil {
-				bpPrefixes[m[1]] = ir.JoinPaths(pm[1], bpPrefixes[m[1]])
-			}
-		}
 		scanFlaskSymbols(s, funcBlocks, methodViews, asViewVars)
 	}
 
+	graph := pymounts.Flask(files, contents)
 	var endpoints []ir.Endpoint
 	for _, f := range files {
-		if filter != nil && !filter[f] {
-			continue
+		emit := func(owner, rawPath string, ep ir.Endpoint) {
+			for _, prefix := range graph.Prefixes(mounts.Node{File: f, Name: owner}, filter) {
+				path, params := convertFlaskPath(ir.JoinPaths(prefix, rawPath))
+				mounted := ep
+				mounted.Path = ir.NormalizeHTTPPath(path)
+				mounted.Parameters = append(params, ep.Parameters...)
+				endpoints = append(endpoints, mounted)
+			}
 		}
 		lines := strings.Split(contents[f], "\n")
 		for idx, line := range lines {
@@ -132,8 +122,6 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 				restArgs := m[4]
 
 				methods := extractFlaskMethods(deco, restArgs)
-				prefix := bpPrefixes[owner]
-				oasPath, pathParams := convertFlaskPath(ir.JoinPaths(prefix, rawPath))
 				bodyBlock, summary, handler := extractDefBlock(lines, idx+1)
 
 				queryParams := extractQueryParams(bodyBlock)
@@ -143,10 +131,9 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 				for _, method := range methods {
 					ep := ir.Endpoint{
 						Method:     method,
-						Path:       ir.NormalizeHTTPPath(oasPath),
 						Summary:    summary,
 						MethodName: handler,
-						Parameters: append(append([]ir.Parameter(nil), pathParams...), queryParams...),
+						Parameters: queryParams,
 						Responses:  map[string]*ir.Schema{"200": respSchema},
 						SourceFile: f,
 						Line:       idx + 1,
@@ -154,7 +141,7 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 					if len(bodyProps) > 0 && (method == "POST" || method == "PUT" || method == "PATCH") {
 						ep.RequestBody = &ir.Schema{Type: "object", Properties: bodyProps}
 					}
-					endpoints = append(endpoints, ep)
+					emit(owner, rawPath, ep)
 				}
 				continue
 			}
@@ -170,8 +157,6 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 					continue
 				}
 				rawPath := pm[1]
-				prefix := bpPrefixes[owner]
-				oasPath, pathParams := convertFlaskPath(ir.JoinPaths(prefix, rawPath))
 
 				viewClass, viewFunc := resolveAddURLRuleTarget(argStr, asViewVars)
 				explicitMethods := extractExplicitMethodsArg(argStr)
@@ -194,10 +179,9 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 						respSchema := extractResponseSchema(blk.body)
 						ep := ir.Endpoint{
 							Method:     method,
-							Path:       ir.NormalizeHTTPPath(oasPath),
 							Controller: viewClass, MethodName: strings.ToLower(method),
 							Summary:    blk.summary,
-							Parameters: append(append([]ir.Parameter(nil), pathParams...), queryParams...),
+							Parameters: queryParams,
 							Responses:  map[string]*ir.Schema{"200": respSchema},
 							SourceFile: f,
 							Line:       idx + 1,
@@ -205,7 +189,7 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 						if len(bodyProps) > 0 && (method == "POST" || method == "PUT" || method == "PATCH") {
 							ep.RequestBody = &ir.Schema{Type: "object", Properties: bodyProps}
 						}
-						endpoints = append(endpoints, ep)
+						emit(owner, rawPath, ep)
 					}
 					continue
 				}
@@ -221,10 +205,9 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 				for _, method := range methods {
 					ep := ir.Endpoint{
 						Method:     method,
-						Path:       ir.NormalizeHTTPPath(oasPath),
 						MethodName: viewFunc,
 						Summary:    blk.summary,
-						Parameters: append(append([]ir.Parameter(nil), pathParams...), queryParams...),
+						Parameters: queryParams,
 						Responses:  map[string]*ir.Schema{"200": respSchema},
 						SourceFile: f,
 						Line:       idx + 1,
@@ -232,7 +215,7 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 					if len(bodyProps) > 0 && (method == "POST" || method == "PUT" || method == "PATCH") {
 						ep.RequestBody = &ir.Schema{Type: "object", Properties: bodyProps}
 					}
-					endpoints = append(endpoints, ep)
+					emit(owner, rawPath, ep)
 				}
 			}
 		}

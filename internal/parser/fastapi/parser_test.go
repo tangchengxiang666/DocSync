@@ -327,3 +327,54 @@ def create_item(req: ItemCreate):
 		}
 	}
 }
+
+func TestModuleRouterPrefixes(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "routers"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for name, src := range map[string]string{
+		"main.py": `from .routers import users as people, items
+from fastapi import FastAPI
+app = FastAPI()
+app.include_router(people.router, prefix="/api")
+app.include_router(items.router, tags=["catalog"], prefix = "/shop")
+`,
+		"other.py": `import routers.users
+app.include_router(routers.users.router, prefix="/legacy")`,
+		"routers/users.py": `router = APIRouter(prefix = "/v1/users")
+@router.get("/{user_id}")
+def get_user(user_id: int): pass`,
+		"routers/items.py": `router = APIRouter(prefix="/items")
+@router.get("/list")
+def items(): pass`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		file string
+		want []string
+	}{
+		{"", []string{"/api/v1/users/{user_id}", "/legacy/v1/users/{user_id}", "/shop/items/list"}},
+		{"main.py", []string{"/api/v1/users/{user_id}", "/shop/items/list"}},
+		{"routers/users.py", []string{"/api/v1/users/{user_id}", "/legacy/v1/users/{user_id}"}},
+	} {
+		c, err := New().Parse(dir)
+		if tc.file != "" {
+			c, err = New().ParseChanged(dir, []string{tc.file})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c.Endpoints) != len(tc.want) {
+			t.Fatalf("%s: got %+v, want %v", tc.file, c.Endpoints, tc.want)
+		}
+		for i, ep := range c.Endpoints {
+			if ep.Path != tc.want[i] {
+				t.Errorf("%s: got %s, want %s", tc.file, ep.Path, tc.want[i])
+			}
+		}
+	}
+}

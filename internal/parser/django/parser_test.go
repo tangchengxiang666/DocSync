@@ -346,3 +346,83 @@ func keys(eps []ir.Endpoint) []string {
 	}
 	return out
 }
+
+func TestRouterUsesImplementedViewSetActions(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "urls.py", `router = DefaultRouter()
+router.register("books", views.BookViewSet, basename="book")
+router.register("notes", views.NoteViewSet, basename="note")
+router.register("empty", views.EmptyViewSet, basename="empty")
+urlpatterns = [path("api/", include(router.urls))]`)
+	write(t, dir, "views.py", `class BookViewSet(viewsets.ViewSet):
+    def list(self, request): pass
+    def retrieve(self, request, pk=None): pass
+    @action(detail=True, methods=["post"])  # publish this book
+    def publish(self, request, pk=None): pass
+    @decorators.action(
+        detail=False, url_path="recent-items",
+    )
+    def recent(self, request): pass
+
+class NoteViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin,
+                  viewsets.GenericViewSet):
+    def destroy(self, request, pk=None): pass
+
+class EmptyViewSet(viewsets.ViewSet):
+    def helper(self):
+        def create(): pass
+
+def update(request): pass`)
+	for _, changed := range []string{"", "views.py"} {
+		c, err := New().Parse(dir)
+		if changed != "" {
+			c, err = New().ParseChanged(dir, []string{changed})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]bool{"GET /api/books": true, "GET /api/books/{pk}": true, "POST /api/books/{pk}/publish": true, "GET /api/books/recent-items": true, "POST /api/notes": true, "PUT /api/notes/{pk}": true, "PATCH /api/notes/{pk}": true, "DELETE /api/notes/{pk}": true}
+		for _, ep := range c.Endpoints {
+			if !want[epKey(ep)] {
+				t.Errorf("unexpected %s", epKey(ep))
+			}
+			if ep.MethodName == "publish" && (len(ep.Parameters) != 1 || ep.Parameters[0].Name != "pk" || !ep.Parameters[0].Required) {
+				t.Errorf("bad detail params: %+v", ep)
+			}
+			delete(want, epKey(ep))
+		}
+		if len(want) != 0 {
+			t.Errorf("missing %v", want)
+		}
+	}
+}
+
+func TestRouterStandardActionCounts(t *testing.T) {
+	for _, tc := range []struct {
+		base  string
+		count int
+	}{
+		{"ViewSet", 2}, {"ReadOnlyModelViewSet", 2}, {"ModelViewSet", 6},
+	} {
+		t.Run(tc.base, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, dir, "urls.py", `class BookViewSet(viewsets.`+tc.base+`):
+    def list(self,request): pass
+    def retrieve(self,request,pk=None): pass
+router.register("books",BookViewSet,basename="book")
+urlpatterns=[path("api/",include(router.urls))]`)
+			c, err := New().Parse(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(c.Endpoints) != tc.count {
+				t.Fatalf("got %v, want %d actions", keys(c.Endpoints), tc.count)
+			}
+			for _, ep := range c.Endpoints {
+				if tc.count == 2 && ep.Method != "GET" {
+					t.Errorf("unexpected %s", epKey(ep))
+				}
+			}
+		})
+	}
+}

@@ -27,13 +27,13 @@ type Server struct {
 }
 
 func NewServer() *Server {
-	return NewServerWithVersion("0.7.0")
+	return NewServerWithVersion("")
 }
 
 func NewServerWithVersion(ver string) *Server {
 	v := strings.TrimSpace(strings.TrimPrefix(ver, "v"))
 	if v == "" || v == "dev" {
-		v = "0.7.0"
+		v = "0.7.1"
 	}
 	return &Server{log: os.Stderr, version: v}
 }

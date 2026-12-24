@@ -156,3 +156,62 @@ bp.add_url_rule("/members/<int:uid>", view_func=user_view, methods=["GET"])
 	}
 }
 
+func TestNestedBlueprintPrefixes(t *testing.T) {
+	dir := t.TempDir()
+	for name, src := range map[string]string{
+		"app.py": `from api import api
+app.register_blueprint(api)
+app.register_blueprint(api, name="other", url_prefix="/root")`,
+		"api.py": `from .views import v1 as child
+api = Blueprint("api", __name__, url_prefix="/api")
+api.register_blueprint(child)`,
+		"views.py": `v1 = Blueprint("v1", __name__, url_prefix="/v1")
+@v1.get("/users/<int:uid>")
+def user(uid): pass
+v1.add_url_rule("/health", view_func=health)`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, changed := range []string{"", "app.py", "api.py", "views.py"} {
+		c, err := New().Parse(dir)
+		if changed != "" {
+			c, err = New().ParseChanged(dir, []string{changed})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"/api/v1/health", "/api/v1/users/{uid}", "/root/v1/health", "/root/v1/users/{uid}"}
+		if len(c.Endpoints) != len(want) {
+			t.Fatalf("%q: got %+v, want %v", changed, c.Endpoints, want)
+		}
+		for i, ep := range c.Endpoints {
+			if ep.Path != want[i] {
+				t.Errorf("got %s, want %s", ep.Path, want[i])
+			}
+			if i%2 == 1 && (len(ep.Parameters) != 1 || ep.Parameters[0].Schema.Type != "integer") {
+				t.Fatalf("lost typed parameter: %+v", ep)
+			}
+		}
+	}
+}
+
+func TestNestedBlueprintOverride(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "app.py"), []byte(`parent = Blueprint("parent", __name__, url_prefix="/api")
+child = Blueprint("child", __name__, url_prefix="/v1")
+@child.get("/users")
+def users(): pass
+parent.register_blueprint(child, url_prefix="/v2")
+app.register_blueprint(parent, url_prefix="/root")`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Endpoints) != 1 || c.Endpoints[0].Path != "/root/v2/users" {
+		t.Fatalf("got %+v", c.Endpoints)
+	}
+}
