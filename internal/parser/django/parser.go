@@ -17,7 +17,7 @@ var skipDirs = map[string]bool{
 }
 
 var (
-	reRouterReg        = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)\.register\s*\(\s*r?['"]([^'"]+)['"]\s*,\s*(?:[\w.]+\.)?([A-Za-z_][A-Za-z0-9_]*)`)
+	reRouterReg        = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)\.register\s*\(\s*r?['"]([^'"]+)['"]\s*,\s*([A-Za-z_][\w.]*)`)
 	reIncludePath      = regexp.MustCompile(`(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*include\s*\(\s*(?:\(\s*)?['"]([^'"]+)['"]`)
 	reIncludeRouter    = regexp.MustCompile(`(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*include\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\.urls\s*\)`)
 	rePath             = regexp.MustCompile(`\b(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*([\w.]+)`)
@@ -103,7 +103,6 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 	serializers := map[string]*ir.Schema{}
 	viewHTTP := map[string][]string{}
 	viewSerializer := map[string]string{}
-	viewSets := map[string][]viewAction{}
 	changedViews := map[string]bool{}
 	changedSerializers := map[string]bool{}
 
@@ -123,11 +122,6 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 		}
 		for view, methods := range collectAPIViewMethods(text) {
 			viewHTTP[view] = methods
-		}
-		for name, vs := range collectViewSets(text) {
-			viewSets[name] = vs.actions
-			viewSerializer[name] = vs.serializer
-			changedViews[name] = dirty[f]
 		}
 		var pendingAPI []string
 		var inSer, inView string
@@ -162,6 +156,7 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 		}
 	}
 
+	views := indexViews(files, contents)
 	var routes []ir.Endpoint
 	for _, f := range files {
 		text := contents[f]
@@ -201,7 +196,7 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 			routerPaths[m[2]] = append(routerPaths[m[2]], stripAnchors(m[1]))
 		}
 		for _, m := range reRouterReg.FindAllStringSubmatch(text, -1) {
-			router, view := m[1], m[3]
+			router, ref := m[1], m[3]
 			paths := routerPaths[router]
 			if len(paths) == 0 {
 				if router != "router" {
@@ -209,10 +204,16 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 				}
 				paths = []string{""} // urlpatterns += router.urls
 			}
-			for _, prefix := range forView(view) {
+			vs := views.routes(f, ref, dirty)
+			view := ref[strings.LastIndexByte(ref, '.')+1:]
+			mounted := prefixes
+			if vs.changed || changedSerializers[vs.serializer] {
+				mounted = graph.Prefixes(root, nil)
+			}
+			for _, prefix := range mounted {
 				for _, path := range paths {
 					raw := ir.JoinPaths(ir.JoinPaths(prefix, path), stripAnchors(m[2]))
-					addViewSet(&routes, raw, f, lineNumberAt(text, m[0]), view, serializers[viewSerializer[view]], viewSets[view])
+					addViewSet(&routes, raw, f, lineNumberAt(text, m[0]), view, serializers[vs.serializer], vs.actions)
 				}
 			}
 		}

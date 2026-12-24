@@ -167,3 +167,66 @@ export class TenantController {
 		}
 	}
 }
+
+func TestComplexRouteTemplates(t *testing.T) {
+	dir := t.TempDir()
+	src := `@Controller({path: 'files'})
+export class Files {
+  @Get(':id?')
+  maybe() {}
+  @Get('num/:id(\\d+)')
+  num() {}
+  @Get('docs/{*path}')
+  docs() {}
+  @Get('static/*rest')
+  assets() {}
+  @Get('teams/:team([a-z]+)-:id(\\d{2})')
+  team() {}
+}`
+	if err := os.WriteFile(filepath.Join(dir, "files.ts"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{"/files": nil, "/files/{id}": {"id"}, "/files/num/{id}": {"id"}, "/files/docs": nil, "/files/docs/{path}": {"path"}, "/files/static/{rest}": {"rest"}, "/files/teams/{team}-{id}": {"team", "id"}}
+	for _, ep := range c.Endpoints {
+		params, ok := want[ep.Path]
+		if !ok || len(ep.Parameters) != len(params) {
+			t.Errorf("bad route %+v", ep)
+			continue
+		}
+		for i, p := range ep.Parameters {
+			if p.Name != params[i] || !p.Required || p.In != "path" {
+				t.Errorf("invalid parameter %+v", p)
+			}
+		}
+		if ep.Path == "/files/num/{id}" && ep.Parameters[0].Schema.Pattern != `\d+` {
+			t.Errorf("lost constraint: %+v", ep.Parameters[0].Schema)
+		}
+		delete(want, ep.Path)
+	}
+	if len(want) > 0 {
+		t.Errorf("missing %v", want)
+	}
+}
+
+func TestExplicitRouteWinsOverOptionalVariant(t *testing.T) {
+	src := `@Controller('teams/:team(\\d+)')
+export class Files {
+    @Get(':file?')
+    getFile() {}
+    @Get()
+    list() {}
+}`
+	eps := buildEndpoints(nil, parseController(src, "files.ts"))
+	if len(eps) != 2 || eps[0].MethodName != "list" || eps[1].MethodName != "getFile" {
+		t.Fatalf("unexpected handlers: %+v", eps)
+	}
+	for _, ep := range eps {
+		if len(ep.Parameters) == 0 || ep.Parameters[0].Name != "team" || ep.Parameters[0].Schema.Pattern != `\d+` {
+			t.Fatalf("missing controller constraint: %+v", ep)
+		}
+	}
+}

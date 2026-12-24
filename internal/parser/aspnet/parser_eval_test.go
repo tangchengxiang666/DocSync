@@ -32,17 +32,17 @@ public class CreateOrderDto {
 		t.Fatal(err)
 	}
 	models := map[string]*ir.Schema{}
-	parseModels(dtos, models)
+	queries := queryModels{}
+	parseModels(dtos, models, queries)
 	if models["CreateOrderDto"] == nil || len(models["CreateOrderDto"].Properties) == 0 {
 		t.Fatalf("CreateOrderDto=%+v", models["CreateOrderDto"])
 	}
 	for i, line := range strings.Split(controller, "\n") {
 		if strings.Contains(line, "HttpPut") {
 			t.Log("sig=", joinMethodSignature(strings.Split(controller, "\n"), i))
-			t.Log("body=", reFromBody.FindStringSubmatch(joinMethodSignature(strings.Split(controller, "\n"), i)))
 		}
 	}
-	routes := parseControllerFile(filepath.Join(dir, "OrdersController.cs"), controller, models)
+	routes := parseControllerFile(filepath.Join(dir, "OrdersController.cs"), controller, models, queries)
 	if len(routes) != 1 || routes[0].RequestBody == nil {
 		t.Fatalf("direct routes=%+v", routes)
 	}

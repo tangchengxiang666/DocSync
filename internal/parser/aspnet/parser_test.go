@@ -179,3 +179,69 @@ func mustWrite(t *testing.T, dir, name, body string) {
 func epKey(ep ir.Endpoint) string {
 	return strings.ToUpper(ep.Method) + " " + ir.NormalizeHTTPPath(ep.Path)
 }
+
+func TestComplexQueryBinding(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, dir, "Query.cs", `public sealed class SearchQuery {
+    [FromQuery(Name="q")]
+    public string? Term { get; set; }
+    [Required] public int Page { get; init; }
+    private int Secret { get; set; }
+    public string ReadOnly { get; }
+    [BindNever] public int Ignored { get; set; }
+    public string PrivateSet { get; private set; }
+}
+public record Filter(string Text, int? Limit);`)
+	mustWrite(t, dir, "SearchController.cs", `[ApiController]
+[Route("api/search")]
+public class SearchController : ControllerBase {
+    [HttpGet("query")]
+    public IActionResult Search([FromQuery] SearchQuery query) => Ok();
+    [HttpGet("record")]
+    public IActionResult Record([FromQuery(Name="filter")] Filter query) => Ok();
+    [HttpGet("bare")]
+    public IActionResult Bare(Filter query) => Ok();
+    [HttpGet("properties")]
+    public IActionResult Properties(
+        SearchQuery query,
+        [FromServices] Filter service) => Ok();
+    [HttpGet("simple")]
+    public IActionResult Simple([FromQuery] string q, [FromQuery] int page) => Ok();
+}`)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Endpoints) != 5 {
+		t.Fatal(c.Endpoints)
+	}
+	for _, ep := range c.Endpoints {
+		got := map[string]string{}
+		for _, p := range ep.Parameters {
+			got[p.Name] = p.Schema.Type
+			if p.In != "query" || (p.Name == "Page" && !p.Required) {
+				t.Errorf("incorrect param %+v", p)
+			}
+		}
+		switch ep.MethodName {
+		case "Search", "Properties":
+			if len(got) != 2 || got["q"] != "string" || got["Page"] != "integer" {
+				t.Errorf("query %v", got)
+			}
+		case "Record":
+			if len(got) != 2 || got["filter.Text"] != "string" || got["filter.Limit"] != "integer" {
+				t.Errorf("record %v", got)
+			}
+		case "Bare":
+			if len(got) != 0 || ep.RequestBody == nil || ep.RequestBody.Properties["Text"] == nil {
+				t.Errorf("unexpected implicit binding %+v", ep)
+			}
+		case "Simple":
+			if len(got) != 2 || got["q"] != "string" || got["page"] != "integer" {
+				t.Errorf("simple %v", got)
+			}
+		default:
+			t.Errorf("unknown action %s", ep.MethodName)
+		}
+	}
+}

@@ -125,7 +125,7 @@ func newReadTools() []map[string]any {
 			"inputSchema": diffInput,
 			"outputSchema": output(map[string]any{
 				"mode": str, "baseRef": str, "headRef": str, "checkedEndpoints": integer, "driftedEndpoints": integer,
-				"breakingCount": integer, "warningCount": integer, "zombieCount": integer, "endpoints": entries,
+				"breakingCount": integer, "warningCount": integer, "zombieCount": integer, "endpoints": map[string]any{"type": "array", "items": object},
 			}, "mode", "baseRef", "headRef", "checkedEndpoints", "driftedEndpoints", "breakingCount", "warningCount", "zombieCount", "endpoints"),
 			"annotations": map[string]any{
 				"title":           "Diff API Contracts",

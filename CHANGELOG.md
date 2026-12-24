@@ -2,6 +2,16 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.7.2] - 2026-12-24
+
+### Fixed
+- **Django REST Framework** follows custom ViewSet bases and mixins across modules, including inherited actions, overrides and `@action` routes. Detail routes use `lookup_url_kwarg`, then `lookup_field`, then `pk`.
+- **NestJS** normalizes optional parameters, constrained parameters and named wildcards. Optional segments produce both route variants, with required path parameters only where present. Regular expressions are preserved as schema patterns.
+- **Gin** exports `Any` for the eight HTTP operations supported by OpenAPI 3.0 and reads `Match` method lists containing string literals or `net/http` method constants, including on route groups.
+- **ASP.NET Core** expands explicit `[FromQuery]` DTOs and positional records into individual query parameters, respecting binding names and required attributes. Under `[ApiController]`, unannotated local complex DTOs default to the request body.
+- **MCP** reports unknown tools before validating their arguments and returns `endpoints: []` for empty `diff_api_contracts` results.
+- **YApi** preserves a single `[REDACTED]` marker when query tokens are masked repeatedly.
+
 ## [v0.7.1] - 2026-12-24
 
 ### Fixed

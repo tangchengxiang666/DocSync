@@ -34,3 +34,15 @@ func TestRedactSecretsQueryEscaped(t *testing.T) {
 		t.Fatalf("secret leaked: %s", msg)
 	}
 }
+
+func TestRedactionDoesNotDuplicateBrackets(t *testing.T) {
+	for _, value := range []string{"hello", "a%2Bb", "[REDACTED]", "prefix-hello-rest"} {
+		msg := "GET https://example.invalid/?token=" + value + "&api_key=hello)"
+		for i := 0; i < 2; i++ {
+			msg = RedactSecrets(msg, "hello", "a+b")
+			if msg != "GET https://example.invalid/?token=[REDACTED]&api_key=[REDACTED])" {
+				t.Errorf("unexpected result %q", msg)
+			}
+		}
+	}
+}

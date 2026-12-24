@@ -40,7 +40,7 @@ type methodRoute struct {
 	handler    string
 	method     string
 	path       string
-	ctrlPath   string
+	patterns   map[string]string
 	file       string
 	line       int
 	params     string
@@ -197,7 +197,7 @@ func parseController(src, file string) []methodRoute {
 	ctrlPaths := []string{""}
 	controller := ""
 	var routes []methodRoute
-	methodRe := regexp.MustCompile(`@(Get|Post|Put|Delete|Patch)\s*\(\s*['"]?([^'")]*?)['"]?\s*\)`)
+	methodRe := regexp.MustCompile(`@(Get|Post|Put|Delete|Patch)\s*\(`)
 	lines := strings.Split(scan, "\n")
 	rawLines := strings.Split(src, "\n")
 	for i, line := range lines {
@@ -213,6 +213,14 @@ func parseController(src, file string) []methodRoute {
 		if m == nil {
 			continue
 		}
+		arg, ok := balancedParenContent(line[strings.Index(line, m[0])+len(m[0])-1:])
+		if !ok {
+			continue
+		}
+		methodPaths := extractQuotedPaths(arg)
+		if len(methodPaths) == 0 {
+			methodPaths = []string{strings.TrimSpace(arg)}
+		}
 		params, ret, handler := collectMethodSig(rawLines, i)
 		okType := ""
 		for _, l := range lines[max(0, i-3):i] {
@@ -221,17 +229,18 @@ func parseController(src, file string) []methodRoute {
 			}
 		}
 		for _, cp := range ctrlPaths {
-			routes = append(routes, methodRoute{
-				method:     strings.ToUpper(m[1]),
-				path:       nestPathToOpenAPI(m[2]),
-				ctrlPath:   cp,
-				controller: controller, handler: handler,
-				file:       file,
-				line:       i + 1,
-				params:     params,
-				returnType: ret,
-				okType:     okType,
-			})
+			for _, mp := range methodPaths {
+				routes = append(routes, methodRoute{
+					method:     strings.ToUpper(m[1]),
+					path:       ir.JoinPaths(cp, mp),
+					controller: controller, handler: handler,
+					file:       file,
+					line:       i + 1,
+					params:     params,
+					returnType: ret,
+					okType:     okType,
+				})
+			}
 		}
 	}
 	return routes
@@ -331,7 +340,7 @@ func balancedParenContent(s string) (string, bool) {
 func extractQuotedPaths(raw string) []string {
 	var out []string
 	for _, m := range reCtrlQuoted.FindAllStringSubmatch(raw, -1) {
-		out = append(out, nestPathToOpenAPI(m[1]))
+		out = append(out, m[1])
 	}
 	return out
 }
@@ -396,11 +405,8 @@ func collectMethodSig(lines []string, decoLine int) (params, ret, handler string
 func buildEndpoints(idx map[string]*tsType, routes []methodRoute) []ir.Endpoint {
 	var eps []ir.Endpoint
 	seen := map[string]bool{}
-	for _, r := range routes {
-		full := ir.JoinPaths(r.ctrlPath, r.path)
-		if full == "" {
-			full = "/"
-		}
+	for _, r := range expandRouteTemplates(routes) {
+		full := r.path
 		key := r.method + " " + full
 		if seen[key] {
 			continue
@@ -452,6 +458,11 @@ func parseMethodParams(idx map[string]*tsType, r methodRoute, ep *ir.Endpoint) {
 	}
 	// A route parameter exists even when the handler never reads it with @Param.
 	ep.EnsurePathParams()
+	for _, p := range ep.Parameters {
+		if pattern := r.patterns[p.Name]; p.In == "path" && pattern != "" {
+			p.Schema.Pattern = pattern
+		}
+	}
 	if strings.Contains(line, "@Query()") {
 		if typ := paramType(line, "@Query()"); typ != "" {
 			if sch := typeSchema(idx, typ, map[string]bool{}, 0); sch != nil && sch.Properties != nil {
@@ -546,30 +557,6 @@ func primitive(t string) *ir.Schema {
 	default:
 		return &ir.Schema{Type: "object"}
 	}
-}
-
-func nestPathToOpenAPI(p string) string {
-	if p == "" {
-		return ""
-	}
-	var b strings.Builder
-	i := 0
-	for i < len(p) {
-		if p[i] == ':' {
-			j := i + 1
-			for j < len(p) && p[j] != '/' {
-				j++
-			}
-			b.WriteByte('{')
-			b.WriteString(p[i+1 : j])
-			b.WriteByte('}')
-			i = j
-			continue
-		}
-		b.WriteByte(p[i])
-		i++
-	}
-	return b.String()
 }
 
 func extractTypeBody(src, decl string) string {

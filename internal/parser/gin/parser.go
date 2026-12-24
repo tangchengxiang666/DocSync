@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -130,6 +131,7 @@ func (p *Parser) scan(srcDir string) (*fileIndex, []rawRoute, error) {
 			idx.packages[pkgName] = pi
 		}
 		collectTypes(pkgs, path, pi)
+		imports := importMap(pkgs)
 		for _, d := range pkgs.Decls {
 			fn, ok := d.(*ast.FuncDecl)
 			if !ok {
@@ -142,7 +144,7 @@ func (p *Parser) scan(srcDir string) (*fileIndex, []rawRoute, error) {
 				key := recv + "." + fn.Name.Name
 				pi.methods[key] = fn
 			}
-			routes = append(routes, extractRoutesFromFunc(fset, path, fn, idx, pi)...)
+			routes = append(routes, extractRoutesFromFunc(fset, path, fn, imports)...)
 		}
 		return nil
 	})
@@ -152,7 +154,7 @@ func (p *Parser) scan(srcDir string) (*fileIndex, []rawRoute, error) {
 	return idx, routes, nil
 }
 
-func extractRoutesFromFunc(fset *token.FileSet, path string, fn *ast.FuncDecl, idx *fileIndex, pi *pkgIndex) []rawRoute {
+func extractRoutesFromFunc(fset *token.FileSet, path string, fn *ast.FuncDecl, imports map[string]string) []rawRoute {
 	if fn.Body == nil {
 		return nil
 	}
@@ -183,11 +185,11 @@ func extractRoutesFromFunc(fset *token.FileSet, path string, fn *ast.FuncDecl, i
 				if i < len(node.Lhs) {
 					recordReceiverType(node.Lhs[i], rhs, recvMap)
 				}
-				processRouteCall(fset, path, node, i, rhs, routers, recvMap, pi, &routes)
+				processRouteCall(fset, path, node, i, rhs, routers, recvMap, imports, &routes)
 			}
 		case *ast.ExprStmt:
 			if call, ok := node.X.(*ast.CallExpr); ok {
-				processRouteCall(fset, path, nil, 0, call, routers, recvMap, pi, &routes)
+				processRouteCall(fset, path, nil, 0, call, routers, recvMap, imports, &routes)
 			}
 		}
 		return true
@@ -195,7 +197,7 @@ func extractRoutesFromFunc(fset *token.FileSet, path string, fn *ast.FuncDecl, i
 	return routes
 }
 
-func processRouteCall(fset *token.FileSet, path string, assign *ast.AssignStmt, rhsIdx int, rhs ast.Expr, routers map[string]routerVar, recvMap map[string]string, pi *pkgIndex, routes *[]rawRoute) {
+func processRouteCall(fset *token.FileSet, path string, assign *ast.AssignStmt, rhsIdx int, rhs ast.Expr, routers map[string]routerVar, recvMap map[string]string, imports map[string]string, routes *[]rawRoute) {
 	for _, call := range flattenCalls(rhs) {
 		if grp, lhs := parseGroupCall(call, routers); grp != nil {
 			if lhs == "" && assign != nil && rhsIdx < len(assign.Lhs) {
@@ -206,19 +208,19 @@ func processRouteCall(fset *token.FileSet, path string, assign *ast.AssignStmt, 
 			}
 			continue
 		}
-		if route, extraGroup := parseRouteOrChain(call, routers); route != nil {
-			pos := fset.Position(call.Pos())
-			route.file = path
-			route.line = pos.Line
-			if h := handlerName(call.Args[len(call.Args)-1]); h == "" {
-				if fl, ok := call.Args[len(call.Args)-1].(*ast.FuncLit); ok {
-					route.fnLit = fl
-				}
-			} else {
-				route.handler = resolveHandlerName(h, recvMap)
-			}
-			*routes = append(*routes, *route)
-			_ = extraGroup
+		methods, full := parseRouteCall(call, routers, imports)
+		if len(methods) == 0 {
+			continue
+		}
+		handler := call.Args[len(call.Args)-1]
+		route := rawRoute{file: path, line: fset.Position(call.Pos()).Line, path: full}
+		route.fnLit, _ = handler.(*ast.FuncLit)
+		if h := handlerName(handler); h != "" {
+			route.handler = resolveHandlerName(h, recvMap)
+		}
+		for _, method := range methods {
+			route.method = method
+			*routes = append(*routes, route)
 		}
 	}
 }
@@ -270,34 +272,53 @@ func routerForExpr(e ast.Expr, routers map[string]routerVar) (routerVar, bool) {
 	return routerVar{}, false
 }
 
-func parseRouteOrChain(call *ast.CallExpr, routers map[string]routerVar) (*rawRoute, *routerVar) {
+// Only the operations defined by OpenAPI 3.0 can be written to a Path Item.
+var openAPIMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD", "TRACE"}
+
+func parseRouteCall(call *ast.CallExpr, routers map[string]routerVar, imports map[string]string) ([]string, string) {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return nil, nil
-	}
-	method := strings.ToUpper(sel.Sel.Name)
-	if !httpMethod(method) && method != "HANDLE" {
-		return nil, nil
+	if !ok || len(call.Args) < 2 {
+		return nil, ""
 	}
 	rv, ok := routerForExpr(sel.X, routers)
 	if !ok {
-		return nil, nil
+		return nil, ""
 	}
-	minArgs := 2
-	if method == "HANDLE" {
-		minArgs = 3
+	method := strings.ToUpper(sel.Sel.Name)
+	var methods []string
+	pathArg := 0
+	switch method {
+	case "ANY":
+		methods = openAPIMethods
+	case "MATCH", "HANDLE":
+		if len(call.Args) < 3 {
+			return nil, ""
+		}
+		pathArg = 1
+		values := call.Args[:1]
+		if method == "MATCH" {
+			list, ok := call.Args[0].(*ast.CompositeLit)
+			if !ok {
+				return nil, ""
+			}
+			values = list.Elts
+		}
+		for _, v := range values {
+			m := strings.ToUpper(stringLit(v))
+			if field, ok := v.(*ast.SelectorExpr); ok && imports[exprName(field.X)] == "net/http" && strings.HasPrefix(field.Sel.Name, "Method") {
+				m = strings.ToUpper(strings.TrimPrefix(field.Sel.Name, "Method"))
+			}
+			if slices.Contains(openAPIMethods, m) {
+				methods = append(methods, m)
+			}
+		}
+	default:
+		if !slices.Contains(openAPIMethods, method) {
+			return nil, ""
+		}
+		methods = []string{method}
 	}
-	if len(call.Args) < minArgs {
-		return nil, nil
-	}
-	routePath := stringLit(call.Args[0])
-	if method == "HANDLE" {
-		method = strings.ToUpper(stringLit(call.Args[0]))
-		routePath = stringLit(call.Args[1])
-	}
-	h := handlerName(call.Args[len(call.Args)-1])
-	full := ginPathToOpenAPI(ir.JoinPaths(rv.prefix, routePath))
-	return &rawRoute{method: method, path: full, handler: h}, nil
+	return methods, ginPathToOpenAPI(ir.JoinPaths(rv.prefix, stringLit(call.Args[pathArg])))
 }
 
 func isGinEngineCtor(call *ast.CallExpr) bool {
@@ -784,15 +805,6 @@ func ginPathToOpenAPI(p string) string {
 		i++
 	}
 	return b.String()
-}
-
-func httpMethod(m string) bool {
-	switch m {
-	case "GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD":
-		return true
-	default:
-		return false
-	}
 }
 
 func stringLit(e ast.Expr) string {
