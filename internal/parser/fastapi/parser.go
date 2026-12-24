@@ -7,7 +7,9 @@ import (
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 	"github.com/tangchengxiang666/DocSync/internal/parser/affected"
+	"github.com/tangchengxiang666/DocSync/internal/parser/mounts"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
+	"github.com/tangchengxiang666/DocSync/internal/parser/pymounts"
 )
 
 const maxDepth = 64
@@ -31,11 +33,6 @@ type pyClass struct {
 	file   string
 }
 
-type routerInfo struct {
-	name   string
-	prefix string
-}
-
 type routeInfo struct {
 	handler       string
 	method        string
@@ -49,45 +46,57 @@ type routeInfo struct {
 }
 
 func (p *Parser) Parse(srcDir string) (*ir.Contract, error) {
-	idx, routers, prefixes, routes, err := p.scanDir(srcDir)
-	if err != nil {
-		return nil, err
-	}
-	return &ir.Contract{Endpoints: buildEndpoints(idx, routers, prefixes, routes)}, nil
+	return parse(srcDir, nil)
 }
 
 func (p *Parser) ParseChanged(srcDir string, changedFiles []string) (*ir.Contract, error) {
-	dset, err := pathnorm.DirtySet(srcDir, changedFiles, ".py")
-	if err != nil {
-		return nil, err
-	}
-	if len(dset) == 0 {
+	if len(changedFiles) == 0 {
 		return &ir.Contract{}, nil
 	}
-	idx, routers, prefixes, routes, err := p.scanDir(srcDir)
-	if err != nil {
-		return nil, err
-	}
-	var picked []routeInfo
-	for _, r := range routes {
-		if dset[pathnorm.FileKey(r.file)] || routeUsesDirtyModels(r, idx, dset) {
-			picked = append(picked, r)
-		}
-	}
-	return &ir.Contract{Endpoints: buildEndpoints(idx, routers, prefixes, picked)}, nil
+	return parse(srcDir, changedFiles)
 }
 
-func (p *Parser) scanDir(srcDir string) (map[string]*pyClass, map[string]routerInfo, map[string]string, []routeInfo, error) {
+func parse(srcDir string, changed []string) (*ir.Contract, error) {
 	srcDir, err := pathnorm.AbsNorm(srcDir)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, err
 	}
 	files, err := collectPyFiles(srcDir)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, err
 	}
-	idx, routers, prefixes, routes := twoPhaseScan(files)
-	return idx, routers, prefixes, routes, nil
+	raw := map[string]*pyClass{}
+	sources := make(map[string]string, len(files))
+	var paths []string
+	var routes []routeInfo
+	for _, f := range files {
+		paths = append(paths, f.path)
+		sources[f.path] = f.src
+		parseAllClasses(f.src, f.path, raw)
+		routes = append(routes, parseRoutesAdvanced(f.src, f.path)...)
+	}
+	var dirty map[string]bool
+	if changed != nil {
+		dirty = pathnorm.MatchChangedFiles(srcDir, paths, changed)
+		if len(dirty) == 0 {
+			return &ir.Contract{}, nil
+		}
+	}
+	idx := resolveModelClasses(raw)
+	graph := pymounts.FastAPI(paths, sources)
+	var mounted []routeInfo
+	for _, r := range routes {
+		filter := dirty
+		if dirty != nil && !dirty[r.file] && routeUsesDirtyModels(r, idx, dirty) {
+			filter = nil
+		}
+		for _, prefix := range graph.Prefixes(mounts.Node{File: r.file, Name: r.routerVar}, filter) {
+			route := r
+			route.path = ir.JoinPaths(prefix, r.path)
+			mounted = append(mounted, route)
+		}
+	}
+	return &ir.Contract{Endpoints: buildEndpoints(idx, mounted)}, nil
 }
 
 func skipPyDir(name string) bool {
@@ -167,28 +176,6 @@ func parseFields(body string) []pyField {
 	return fields
 }
 
-func parseRouters(src string, routers map[string]routerInfo) {
-	re := regexp.MustCompile(`(\w+)\s*=\s*APIRouter\s*\(\s*prefix\s*=\s*['"]([^'"]+)['"]`)
-	for _, m := range re.FindAllStringSubmatch(src, -1) {
-		routers[m[1]] = routerInfo{name: m[1], prefix: m[2]}
-	}
-}
-
-func parseIncludes(src string, appPrefix map[string]string, routers map[string]routerInfo) {
-	re := regexp.MustCompile(`(\w+)\.include_router\s*\(\s*(\w+)\s*(?:,\s*prefix\s*=\s*['"]([^'"]+)['"])?`)
-	for _, m := range re.FindAllStringSubmatch(src, -1) {
-		host := m[1]
-		rvar := m[2]
-		extra := ""
-		if len(m) > 3 {
-			extra = m[3]
-		}
-		base := appPrefix[host]
-		rp := routers[rvar].prefix
-		appPrefix[rvar] = ir.JoinPaths(ir.JoinPaths(base, extra), rp)
-	}
-}
-
 var routeDeco = regexp.MustCompile(`@(\w+)\.(get|post|put|delete|patch)\s*\(\s*['"]([^'"]+)['"]`)
 
 func parseRoutes(src, file string) []routeInfo {
@@ -241,19 +228,11 @@ func parseFuncParams(line string) []string {
 	return params
 }
 
-func buildEndpoints(idx map[string]*pyClass, routers map[string]routerInfo, prefixes map[string]string, routes []routeInfo) []ir.Endpoint {
-	if prefixes == nil {
-		prefixes = map[string]string{"app": ""}
-	}
-	for name, ri := range routers {
-		if prefixes[name] == "" {
-			prefixes[name] = ri.prefix
-		}
-	}
+func buildEndpoints(idx map[string]*pyClass, routes []routeInfo) []ir.Endpoint {
 	var eps []ir.Endpoint
 	seen := map[string]bool{}
 	for _, r := range routes {
-		full := ir.JoinPaths(prefixes[r.routerVar], r.path)
+		full := r.path
 		key := r.method + " " + full
 		if seen[key] {
 			continue
@@ -600,7 +579,7 @@ func routeUsesDirtyModels(r routeInfo, idx map[string]*pyClass, dset map[string]
 	}
 	seeds := map[string]bool{}
 	for n, pc := range idx {
-		if dset[pathnorm.FileKey(pc.file)] {
+		if dset[pc.file] {
 			seeds[n] = true
 		}
 	}

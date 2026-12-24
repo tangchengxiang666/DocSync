@@ -450,10 +450,8 @@ func parseMethodParams(idx map[string]*tsType, r methodRoute, ep *ir.Endpoint) {
 			}
 		}
 	}
-	paramRe := regexp.MustCompile(`@Param\s*\(\s*['"]([^'"]+)['"]`)
-	for _, m := range paramRe.FindAllStringSubmatch(line, -1) {
-		ep.Parameters = append(ep.Parameters, ir.Parameter{Name: m[1], In: "path", Required: true, Schema: &ir.Schema{Type: "string"}})
-	}
+	// A route parameter exists even when the handler never reads it with @Param.
+	ep.EnsurePathParams()
 	if strings.Contains(line, "@Query()") {
 		if typ := paramType(line, "@Query()"); typ != "" {
 			if sch := typeSchema(idx, typ, map[string]bool{}, 0); sch != nil && sch.Properties != nil {

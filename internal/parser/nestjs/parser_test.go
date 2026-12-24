@@ -124,3 +124,46 @@ export class OrdersController {
 		}
 	}
 }
+
+func TestPathParamsWithoutDecorators(t *testing.T) {
+	dir := t.TempDir()
+	src := `@Controller('cats')
+export class CatsController {
+  @Get(':id')
+  findOne() { return {}; }
+}
+@Controller({path: ':tenant/cats', version: '2'})
+export class TenantController {
+  @Get(':id')
+  get(@Param('id') id: string, @Query('tenant') tenant: string) {}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "cats.ts"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Endpoints) != 2 {
+		t.Fatalf("got %+v", c.Endpoints)
+	}
+	for _, ep := range c.Endpoints {
+		want := map[string]bool{"id": true}
+		if ep.Path == "/{tenant}/cats/{id}" {
+			want["tenant"] = true
+		}
+		for _, p := range ep.Parameters {
+			if p.In != "path" {
+				continue
+			}
+			if !want[p.Name] || !p.Required || p.Schema.Type != "string" {
+				t.Fatalf("unexpected path param %+v", p)
+			}
+			delete(want, p.Name)
+		}
+		if len(want) > 0 {
+			t.Errorf("%s missing params %v", ep.Path, want)
+		}
+	}
+}
