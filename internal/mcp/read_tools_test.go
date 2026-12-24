@@ -354,3 +354,19 @@ func TestReadToolsRejectInvalidInput(t *testing.T) {
 		}
 	}
 }
+
+func TestUnknownToolBeforeArgumentsAndEmptyDiffArray(t *testing.T) {
+	for _, args := range []string{`{}`, `{"src":"."}`, `{"config":"absent.yaml"}`} {
+		if _, err := NewServer().callTool("not_a_tool", json.RawMessage(args)); err == nil || !strings.Contains(err.Error(), "unknown tool") {
+			t.Errorf("%s: %v", args, err)
+		}
+	}
+	base, head := t.TempDir(), t.TempDir()
+	putController(t, base, "/same")
+	putController(t, head, "/same")
+	var rep diff.Report
+	data := successfulRead(t, "diff_api_contracts", map[string]any{"base_dir": base, "head_dir": head}, &rep)
+	if rep.Endpoints == nil || len(rep.Endpoints) != 0 || !strings.Contains(data, `"endpoints": []`) {
+		t.Fatalf("expected empty array in both representations: %s", data)
+	}
+}

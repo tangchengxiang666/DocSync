@@ -426,3 +426,88 @@ urlpatterns=[path("api/",include(router.urls))]`)
 		})
 	}
 }
+
+func TestInheritedRouterActionsAndLookup(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "base.py", `from rest_framework import viewsets, mixins
+class BaseVS(viewsets.ModelViewSet):
+    lookup_field = "slug"
+    @action(detail=True, methods=["post"])
+    def publish(self, request): pass
+    @action(detail=False)
+    def removed(self, request): pass
+class ListBase(mixins.ListModelMixin, viewsets.GenericViewSet): pass
+class Plain(viewsets.ViewSet):
+    def list(self, request): pass`)
+	write(t, dir, "views.py", `from .base import BaseVS as Parent, ListBase, Plain
+class Interim(Parent): pass
+class BookViewSet(Interim):
+    lookup_url_kwarg="book_code"
+    def removed(self, request): pass
+class NoteViewSet(ListBase):
+    lookup_field = "slug"
+    def retrieve(self, request): pass
+class Basic(Plain):
+    def retrieve(self, request): pass
+class Other(viewsets.ReadOnlyModelViewSet): pass
+class Cyclic(Loop): pass
+class Loop(Cyclic): pass`)
+	write(t, dir, "urls.py", `from . import views
+router.register("books", views.BookViewSet)
+router.register("notes", views.NoteViewSet)
+router.register("basic", views.Basic)
+router.register("other", views.Other)
+router.register("cycle", views.Cyclic)
+urlpatterns=[path("api/",include(router.urls))]`)
+	for _, full := range []bool{true, false} {
+		var c *ir.Contract
+		var err error
+		if full {
+			c, err = New().Parse(dir)
+		} else {
+			c, err = New().ParseChanged(dir, []string{"base.py"})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]bool{"GET /api/books": true, "POST /api/books": true, "GET /api/books/{book_code}": true, "PUT /api/books/{book_code}": true, "PATCH /api/books/{book_code}": true, "DELETE /api/books/{book_code}": true, "POST /api/books/{book_code}/publish": true, "GET /api/notes": true, "GET /api/notes/{slug}": true, "GET /api/basic": true, "GET /api/basic/{pk}": true}
+		if full {
+			want["GET /api/other"] = true
+			want["GET /api/other/{pk}"] = true
+		}
+		for _, ep := range c.Endpoints {
+			if !want[epKey(ep)] {
+				t.Errorf("unexpected route %s", epKey(ep))
+			}
+			if names := ir.PathParamNames(ep.Path); len(names) > 0 && (len(ep.Parameters) != 1 || ep.Parameters[0].Name != names[0] || !ep.Parameters[0].Required) {
+				t.Errorf("invalid lookup parameter %+v", ep)
+			}
+			delete(want, epKey(ep))
+		}
+		if len(want) > 0 {
+			t.Errorf("full=%v missing %v", full, want)
+		}
+	}
+}
+
+func TestViewSetSiblingOverrides(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "urls.py", `class Parent(viewsets.ReadOnlyModelViewSet):
+    lookup_field = 'slug'
+    @action(detail=True)
+    def log(self, request): pass
+class A(Parent):
+    lookup_field='isbn'
+    @action(detail=True, methods=['post'],url_path='history')
+    def log(self, request): pass
+class B(Parent): pass
+router.register("a", A)
+router.register("b", B)`)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(keys(c.Endpoints), "|"); got != "GET /a|GET /a/{isbn}|POST /a/{isbn}/history|GET /b|GET /b/{slug}|GET /b/{slug}/log" {
+		t.Fatal(got)
+	}
+}

@@ -96,7 +96,12 @@ func RedactSecrets(msg string, secrets ...string) string {
 			start := idx + len(prefix)
 			end := start
 			for end < len(out) && !isQueryValueTerminator(out[end]) {
-				end++
+				// An earlier replacement can insert a marker anywhere in the value.
+				if strings.HasPrefix(out[end:], redacted) {
+					end += len(redacted)
+				} else {
+					end++
+				}
 			}
 			out = out[:start] + redacted + out[end:]
 			searchFrom = start + len(redacted)

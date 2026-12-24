@@ -33,7 +33,7 @@ func NewServer() *Server {
 func NewServerWithVersion(ver string) *Server {
 	v := strings.TrimSpace(strings.TrimPrefix(ver, "v"))
 	if v == "" || v == "dev" {
-		v = "0.7.1"
+		v = "0.7.2"
 	}
 	return &Server{log: os.Stderr, version: v}
 }
@@ -368,7 +368,18 @@ type toolArgs struct {
 	TargetFolderPath  string            `json:"target_folder_path"`
 }
 
+var knownTools = func() map[string]bool {
+	names := map[string]bool{}
+	for _, def := range toolDefinitions() {
+		names[def["name"].(string)] = true
+	}
+	return names
+}()
+
 func (s *Server) callTool(name string, raw json.RawMessage) (*toolResult, error) {
+	if !knownTools[name] {
+		return nil, fmt.Errorf("unknown tool %q", name)
+	}
 	for _, tool := range readTools {
 		if tool["name"] == name {
 			return callReadTool(name, tool["inputSchema"].(map[string]any), raw)

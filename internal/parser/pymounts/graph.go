@@ -58,25 +58,8 @@ func (s syntax) build(files []string, sources map[string]string) mounts.Graph {
 		if len(registrations) == 0 {
 			continue
 		}
-		imports := parseImports(sources[file])
-		resolve := func(ref string) mounts.Node {
-			head, rest, dotted := strings.Cut(ref, ".")
-			if target, ok := imports[head]; ok {
-				ref = target
-				if dotted {
-					ref += "." + rest
-				}
-			}
-			i := strings.LastIndexByte(ref, '.')
-			if i < 0 {
-				return mounts.Node{File: file, Name: ref}
-			}
-			module, name := ref[:i], ref[i+1:]
-			if strings.Trim(module, ".") == "" {
-				module += "."
-			}
-			return resolveModule(file, module, byName[name])
-		}
+		imports := ParseImports(sources[file])
+		resolve := func(ref string) mounts.Node { return imports.Resolve(file, ref, byName) }
 		for _, m := range registrations {
 			child := resolve(m[2])
 			if child.File == "" {
@@ -112,8 +95,11 @@ func (s syntax) build(files []string, sources map[string]string) mounts.Graph {
 	return graph
 }
 
-func parseImports(src string) map[string]string {
-	out := map[string]string{}
+// Imports maps local Python identifiers to their imported names.
+type Imports map[string]string
+
+func ParseImports(src string) Imports {
+	out := Imports{}
 	for _, m := range importLine.FindAllStringSubmatch(src, -1) {
 		module := m[1]
 		if module != "" && !strings.HasSuffix(module, ".") {
@@ -135,6 +121,32 @@ func parseImports(src string) map[string]string {
 		}
 	}
 	return out
+}
+
+// Expand substitutes the module or alias at the start of a dotted reference.
+func (imports Imports) Expand(ref string) string {
+	head, rest, dotted := strings.Cut(ref, ".")
+	if target, ok := imports[head]; ok {
+		ref = target
+		if dotted {
+			ref += "." + rest
+		}
+	}
+	return ref
+}
+
+// Resolve keeps declarations scoped to their module, including relative imports.
+func (imports Imports) Resolve(file, ref string, byName map[string][]mounts.Node) mounts.Node {
+	ref = imports.Expand(ref)
+	i := strings.LastIndexByte(ref, '.')
+	if i < 0 {
+		return mounts.Node{File: file, Name: ref}
+	}
+	module, name := ref[:i], ref[i+1:]
+	if strings.Trim(module, ".") == "" {
+		module += "."
+	}
+	return resolveModule(file, module, byName[name])
 }
 
 // Resolve relative imports from the importing package. Absolute imports can

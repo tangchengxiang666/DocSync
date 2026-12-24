@@ -90,6 +90,9 @@ func callReadTool(name string, schema map[string]any, raw json.RawMessage) (*too
 	if name == "generate_api_changelog" {
 		return apiChangelog(report, args.Format, uiLang)
 	}
+	if report.Endpoints == nil {
+		report.Endpoints = []diff.EndpointDrift{}
+	}
 	var buf strings.Builder
 	switch args.Format {
 	case "markdown":

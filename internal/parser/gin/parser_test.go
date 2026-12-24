@@ -292,3 +292,41 @@ func setup(r *gin.Engine) {
 		t.Fatalf("expected all three path params, got %+v", c.Endpoints[0])
 	}
 }
+
+func TestAnyMatchMethodsAndGroups(t *testing.T) {
+	dir := t.TempDir()
+	writeApp(t, dir, `package main
+import ("github.com/gin-gonic/gin"; h "net/http")
+func ping(c *gin.Context) {}
+func register(r *gin.Engine) {
+    r.Any("/ping",ping)
+    api:=r.Group("/api")
+    api.Any("/files/:id",ping)
+    api.Match([]string{"GET",h.MethodPost,"GET"}, "/multi/:id", func(c *gin.Context){ c.Query("q") })
+    r.Match([]string{"PUT","PATCH"}, "/update", ping)
+    r.Handle(h.MethodDelete,"/gone",ping)
+    r.GET("/ok",ping)
+}`)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"GET /api/multi/{id}": true, "POST /api/multi/{id}": true, "PUT /update": true, "PATCH /update": true, "DELETE /gone": true, "GET /ok": true}
+	for _, method := range strings.Fields("GET POST PUT PATCH DELETE HEAD OPTIONS TRACE") {
+		want[method+" /ping"] = true
+		want[method+" /api/files/{id}"] = true
+	}
+	for _, ep := range c.Endpoints {
+		key := ep.Method + " " + ep.Path
+		if !want[key] {
+			t.Errorf("unexpected %s", key)
+		}
+		if ep.Path == "/api/multi/{id}" && len(ep.Parameters) != 2 {
+			t.Errorf("lost handler or path %v", ep.Parameters)
+		}
+		delete(want, key)
+	}
+	if len(want) > 0 {
+		t.Errorf("missing routes %v", want)
+	}
+}
