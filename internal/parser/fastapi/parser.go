@@ -228,11 +228,14 @@ func parseFuncParams(line string) []string {
 	return params
 }
 
+// Starlette converters affect matching, not the OpenAPI parameter name.
+var pathConverter = regexp.MustCompile(`\{([a-zA-Z_]\w*):\w+\}`)
+
 func buildEndpoints(idx map[string]*pyClass, routes []routeInfo) []ir.Endpoint {
 	var eps []ir.Endpoint
 	seen := map[string]bool{}
 	for _, r := range routes {
-		full := r.path
+		full := pathConverter.ReplaceAllString(r.path, "{$1}")
 		key := r.method + " " + full
 		if seen[key] {
 			continue
@@ -254,6 +257,7 @@ func buildEndpoints(idx map[string]*pyClass, routes []routeInfo) []ir.Endpoint {
 		for _, ps := range r.params {
 			addParamFromSig(idx, ps, full, &ep)
 		}
+		ep.EnsurePathParams()
 		eps = append(eps, ep)
 	}
 	sort.Slice(eps, func(i, j int) bool {
@@ -273,13 +277,13 @@ func addParamFromSig(idx map[string]*pyClass, sig, routePath string, ep *ir.Endp
 	typ := ""
 	if parts := strings.SplitN(sig, ":", 2); len(parts) == 2 {
 		name = strings.TrimSpace(parts[0])
-		typ = strings.TrimSpace(strings.Split(parts[1], "=")[0])
+		typ = annotationType(parts[1])
 	}
 	if alias := extractKw(sig, "alias"); alias != "" {
 		name = alias
 	}
 	for _, skip := range []string{"Request", "Response", "BackgroundTasks", "WebSocket", "Session"} {
-		if strings.Contains(typ, skip) {
+		if strings.Contains(typ, skip) && !isPydanticModel(idx, typ) {
 			return
 		}
 	}
@@ -302,13 +306,7 @@ func addParamFromSig(idx map[string]*pyClass, sig, routePath string, ep *ir.Endp
 		ep.Parameters = append(ep.Parameters, ir.Parameter{Name: name, In: "query", Required: req, Schema: paramSchema(typ)})
 		return
 	}
-	if strings.Contains(sig, "Body(") {
-		if sch := modelSchema(idx, typ, map[string]bool{}, 0); sch != nil {
-			ep.RequestBody = sch
-		}
-		return
-	}
-	if isPydanticModel(idx, typ) {
+	if strings.Contains(sig, "Body(") || isPydanticModel(idx, typ) {
 		if sch := modelSchema(idx, typ, map[string]bool{}, 0); sch != nil {
 			ep.RequestBody = sch
 		}
@@ -548,8 +546,32 @@ func isPydanticModel(idx map[string]*pyClass, typ string) bool {
 	return ok
 }
 
+// Keep the full signature for FastAPI metadata, but resolve schemas and
+// incremental dependencies from Annotated's first argument. Metadata may
+// itself contain keyword arguments, nested types and quoted commas.
+func annotationType(raw string) string {
+	t := strings.TrimSpace(raw)
+	for {
+		head, rest, ok := strings.Cut(t, "[")
+		if !ok || (head != "Annotated" && head != "typing.Annotated" && head != "typing_extensions.Annotated") {
+			break
+		}
+		end := strings.LastIndexByte(rest, ']')
+		if end < 0 {
+			break
+		}
+		args := splitParamsAware(rest[:end])
+		if len(args) < 2 {
+			break
+		}
+		t = args[0]
+	}
+	typ, _, _ := strings.Cut(t, "=")
+	return strings.TrimSpace(typ)
+}
+
 func baseModelName(t string) string {
-	t = strings.TrimSpace(strings.Split(t, "=")[0])
+	t = annotationType(t)
 	for {
 		switch {
 		case strings.HasPrefix(t, "Optional["):

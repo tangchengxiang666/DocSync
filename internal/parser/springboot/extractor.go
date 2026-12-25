@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 )
 
 var skipParamTypes = map[string]bool{
@@ -252,7 +253,7 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 	var eps []ir.Endpoint
 	for _, method := range methods {
 		for _, sp := range subPaths {
-			path := ir.JoinPaths(base, sp)
+			path, patterns := normalizePathConstraints(ir.JoinPaths(base, sp))
 			ep := ir.Endpoint{
 				Method: method, Path: path,
 				Summary:    methodSummary(m),
@@ -277,6 +278,9 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 				if body, required := bodySchema(p, td.Package, resolver, imports, star); body != nil {
 					ep.RequestBody, ep.RequestBodyRequired = body, &required
 				}
+			}
+			if len(patterns) > 0 {
+				pathnorm.BindPathParams(&ep, patterns)
 			}
 			if len(multipartProps) > 0 && ep.RequestBody == nil {
 				ep.RequestContentType = "multipart/form-data"

@@ -320,3 +320,103 @@ app.use('/api', router);
 		t.Fatalf("expected 0 drifts when app.all/router.all matches doc concrete methods, got %+v", rep.Endpoints)
 	}
 }
+
+func TestMiddlewareAndMultipleRouterMounts(t *testing.T) {
+	dir := t.TempDir()
+	for file, src := range map[string]string{
+		"app.js": `import usersRouter from './users';
+const auth = (req,res,next) => next();
+app.use('/api/users', auth, usersRouter);
+app.use('/v1', log('a,b', hidden), r1, /* middleware */ auth, r2);
+app.use('/v2', (req,res,next) => { next(); }, [r1, r2]);
+r1.get('/about', about);
+r2.route('/ping').get(ping);
+hidden.get('/health', health);`,
+		"users.js": `router.get('/', all);
+router.get('/:id', one);
+export default router;`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(src), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, changed := range []string{"", "app.js", "users.js"} {
+		var c *ir.Contract
+		var err error
+		if changed == "" {
+			c, err = New().Parse(dir)
+		} else {
+			c, err = New().ParseChanged(dir, []string{changed})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]bool{"/api/users": true, "/api/users/{id}": true}
+		if changed != "users.js" {
+			for _, p := range []string{"/health", "/v1/about", "/v1/ping", "/v2/about", "/v2/ping"} {
+				want[p] = true
+			}
+		}
+		for _, ep := range c.Endpoints {
+			if !want[ep.Path] {
+				t.Errorf("%q unexpected %s", changed, ep.Path)
+			}
+			delete(want, ep.Path)
+		}
+		if len(want) != 0 {
+			t.Errorf("%q missing %v", changed, want)
+		}
+	}
+}
+
+func TestExpressComplexTemplates(t *testing.T) {
+	dir := t.TempDir()
+	src := `app.get('/users/:id?', optional);
+app.get('/users', listUsers);
+app.route('/orders/:id(\\d{2,5})').get(getOrder).delete(deleteOrder);
+app.get('/files/*filepath', file);
+app.get('/docs/{*path}', docs);
+app.get('/people{/:id}', people);
+app.get('/assets/:file{.:ext}', assets);
+app.use('/teams/:team?', api);
+api.get('/items/:id', items);`
+	if err := os.WriteFile(filepath.Join(dir, "app.js"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"GET /people": "people", "GET /people/{id}": "people",
+		"GET /assets/{file}": "assets", "GET /assets/{file}.{ext}": "assets",
+		"GET /users": "listUsers", "GET /users/{id}": "optional",
+		"GET /orders/{id}": "getOrder", "DELETE /orders/{id}": "deleteOrder",
+		"GET /files/{filepath}": "file", "GET /docs": "docs", "GET /docs/{path}": "docs",
+		"GET /teams/{team}/items/{id}": "items", "GET /teams/items/{id}": "items",
+	}
+	for _, ep := range c.Endpoints {
+		key := ep.Method + " " + ep.Path
+		handler, ok := want[key]
+		if !ok || ep.MethodName != handler {
+			t.Errorf("bad endpoint %s %q, want %q", key, ep.MethodName, handler)
+		}
+		names := ir.PathParamNames(ep.Path)
+		if len(ep.Parameters) != len(names) {
+			t.Errorf("%s: %v", key, ep.Parameters)
+			continue
+		}
+		for i, p := range ep.Parameters {
+			if p.In != "path" || !p.Required || p.Name != names[i] {
+				t.Errorf("bad param %+v", p)
+			}
+			if ep.Path == "/orders/{id}" && p.Schema.Pattern != `\d{2,5}` {
+				t.Errorf("bad pattern %+v", p.Schema)
+			}
+		}
+		delete(want, key)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing %v", want)
+	}
+}

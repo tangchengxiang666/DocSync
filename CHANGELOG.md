@@ -2,6 +2,17 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.7.3] - 2026-12-25
+
+### Fixed
+- **FastAPI** strips Starlette converter suffixes such as `{file_path:path}` from OpenAPI paths and recognizes the corresponding required path parameters, including router prefixes.
+- **FastAPI** resolves `Annotated[Item, Body()]` and annotated lists to their underlying request schemas, including during incremental DTO scans.
+- **Express** follows multiple router arguments and arrays in `use(prefix, ...)` even when middleware precedes them.
+- **Express** shares NestJS path normalization for optional segments, regex parameters and named wildcards. Explicit routes take precedence over inferred shorter variants.
+- **Spring Boot** removes inline constraints from path parameter names and preserves regex patterns on string parameters.
+- **Django REST Framework** applies literal `http_method_names` lists and tuples to ViewSet actions, including inherited and custom actions.
+- **Documentation** corrects the v0.6.0 changelog entry for `patch --mark-zombies-deprecated`.
+
 ## [v0.7.2] - 2026-12-24
 
 ### Fixed
@@ -40,7 +51,7 @@ All notable changes to **DocSync** will be documented in this file.
 - **Spec-Free OpenAPI Export (`docsync export`)**: generate a clean OpenAPI 3.0.3 JSON/YAML specification directly from source code without an existing doc baseline
 - **In-Place Spec Merge & Zombie Deprecation (`docsync patch`)**:
   - `--apply` to merge generated minimal patches directly back into local OpenAPI JSON/YAML files without overwriting untouched endpoints
-  - `--deprecate-zombies` to mark zombie endpoints as `deprecated: true` instead of deleting them
+  - `--mark-zombies-deprecated` to mark zombie endpoints as `deprecated: true` instead of deleting them
 - **Changelog Generation & Notifications (`docsync changelog`)**: generate structured release changelogs from API drift and push notifications to DingTalk, Feishu, WeCom, Slack, or generic webhooks
 - **Expanded Framework Support (8 Frameworks)**: added static parsers for **Django** (Python) and **ASP.NET Core** (C#), alongside Spring Boot (Java/Kotlin), Gin, FastAPI, Flask, NestJS, and Express
 - **Unified Ignore & Single-File Filtering**: added unified `--ignore-file` (`.docsyncignore`) support across commands and single-side `--file` filtering

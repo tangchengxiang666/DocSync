@@ -317,3 +317,48 @@ public class OrderController {
 		t.Fatalf("expected FQN @RequestParam source required, got %+v", ep.Parameters)
 	}
 }
+
+func TestConstrainedPathVariables(t *testing.T) {
+	dir := t.TempDir()
+	src := `package demo;
+@RestController
+@RequestMapping("/api/{tenant:[a-z]+}")
+public class FilesController {
+    @GetMapping("/files/{name:.+}")
+    public String get(@PathVariable String tenant, @PathVariable String name) { return name; }
+    @GetMapping("/archive/{code:\\d{2,4}}.{ext:[a-z]+}")
+    public String archive(@PathVariable String code) { return code; }
+}`
+	if err := os.WriteFile(filepath.Join(dir, "FilesController.java"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]map[string]string{
+		"/api/{tenant}/files/{name}":         {"tenant": "[a-z]+", "name": ".+"},
+		"/api/{tenant}/archive/{code}.{ext}": {"tenant": "[a-z]+", "code": `\d{2,4}`, "ext": "[a-z]+"},
+	}
+	for _, ep := range c.Endpoints {
+		params, ok := want[ep.Path]
+		if !ok {
+			t.Errorf("unexpected %s", ep.Path)
+			continue
+		}
+		for _, p := range ep.Parameters {
+			pattern, ok := params[p.Name]
+			if !ok || p.In != "path" || !p.Required || p.Schema.Pattern != pattern {
+				t.Errorf("%s: %s pattern %q want %q", ep.Path, p.Name, p.Schema.Pattern, pattern)
+			}
+			delete(params, p.Name)
+		}
+		if len(params) > 0 {
+			t.Errorf("missing parameters %v", params)
+		}
+		delete(want, ep.Path)
+	}
+	if len(want) > 0 {
+		t.Errorf("missing %v", want)
+	}
+}
