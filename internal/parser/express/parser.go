@@ -20,7 +20,7 @@ var (
 	reNamedHandler = regexp.MustCompile(`(?:^|,)\s*(?:([a-zA-Z_$][\w$]*)\.)?([a-zA-Z_$][\w$]*)\s*$`)
 	reRouteCall    = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(get|post|put|delete|patch|head|options|all)\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]`)
 	reChainRoute   = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*route\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*\)`)
-	reUseMount     = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*use\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)`)
+	reUseMount     = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*use\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*,`)
 	reImportDef    = regexp.MustCompile(`import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+['"]([^'"]+)['"]`)
 	reRequireDef   = regexp.MustCompile(`(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)`)
 	reQueryDot     = regexp.MustCompile(`\breq\.query\.([A-Za-z_$][A-Za-z0-9_$]*)`)
@@ -28,7 +28,6 @@ var (
 	reBodyDot      = regexp.MustCompile(`\breq\.body\.([A-Za-z_$][A-Za-z0-9_$]*)`)
 	reBodyDestr    = regexp.MustCompile(`(?:const|let|var)\s*\{\s*([^}]+)\}\s*=\s*req\.body`)
 	reResJSONObj   = regexp.MustCompile(`\bres\.(?:status\([^)]*\)\.)?(?:json|send)\s*\(\s*\{([^}]+)\}\s*\)`)
-	reColonParam   = regexp.MustCompile(`:([A-Za-z_][A-Za-z0-9_]*)`)
 	reLineComment  = regexp.MustCompile(`^\s*//\s*(.+)$`)
 )
 
@@ -115,22 +114,22 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 			}
 		}
 		// Identify local receivers before connecting edges, regardless of declaration order.
-		uses := reUseMount.FindAllStringSubmatch(content, -1)
+		uses := routerMounts(content)
 		for _, m := range uses {
-			if _, imported := imports[m[3]]; !imported {
-				local[mounts.Node{File: f, Name: m[3]}] = true
+			if _, imported := imports[m.child]; !imported {
+				local[mounts.Node{File: f, Name: m.child}] = true
 			}
 		}
 		for _, m := range uses {
-			child := mounts.Node{File: f, Name: m[3]}
-			if rel, imported := imports[m[3]]; imported {
+			child := mounts.Node{File: f, Name: m.child}
+			if rel, imported := imports[m.child]; imported {
 				resolved := resolveImportPath(filepath.Dir(f), rel, fileContents)
 				if resolved == "" {
 					continue
 				}
 				child = mounts.Node{File: resolved}
 			}
-			graph.Add(receiver(f, m[1]), child, m[2])
+			graph.Add(receiver(f, m.receiver), child, m.prefix)
 		}
 	}
 
@@ -168,6 +167,7 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 		}
 		endpoints = append(endpoints, extractChainedRoutes(f, content, lines, prefixes)...)
 	}
+	endpoints = expandTemplates(endpoints)
 	sort.Slice(endpoints, func(i, j int) bool {
 		if endpoints[i].Path != endpoints[j].Path {
 			return endpoints[i].Path < endpoints[j].Path
@@ -195,8 +195,35 @@ func resolveImportPath(dir, rel string, known map[string]string) string {
 	return ""
 }
 
-func convertExpressPath(p string) string {
-	return reColonParam.ReplaceAllString(p, "{$1}")
+// Expand after collecting direct and chained routes so explicit handlers
+// always take precedence over optional segments omitted from another route.
+func expandTemplates(routes []ir.Endpoint) []ir.Endpoint {
+	var optional []ir.Endpoint
+	seen := make(map[string]bool)
+	for i, route := range routes {
+		paths, patterns := pathnorm.JSTemplates(route.Path)
+		for j, path := range paths {
+			ep := route
+			ep.Path = path
+			ep.Parameters = nil
+			pathnorm.BindPathParams(&ep, patterns)
+			ep.Parameters = append(ep.Parameters, route.Parameters...)
+			if j == 0 {
+				routes[i] = ep
+				seen[ep.Method+" "+path] = true
+			} else {
+				optional = append(optional, ep)
+			}
+		}
+	}
+	for _, ep := range optional {
+		key := ep.Method + " " + ep.Path
+		if !seen[key] {
+			routes = append(routes, ep)
+			seen[key] = true
+		}
+	}
+	return routes
 }
 
 func extractPrecedingComment(lines []string, idx int) string {
@@ -288,25 +315,12 @@ func isJSIdent(s string) bool {
 
 func buildExpressEndpoint(file, method, rawPath, bodyBlock string, lines []string, lineIdx int) ir.Endpoint {
 	ep := ir.Endpoint{
-		Method: method, Path: convertExpressPath(rawPath),
+		Method: method, Path: rawPath,
 		Summary:    extractPrecedingComment(lines, lineIdx),
 		SourceFile: file, Line: lineIdx + 1,
 	}
 	if match := reNamedHandler.FindStringSubmatch(bodyBlock); match != nil {
 		ep.Controller, ep.MethodName = match[1], match[2]
-	}
-	seenPath := map[string]bool{}
-	for _, name := range ir.PathParamNames(ep.Path) {
-		if seenPath[name] {
-			continue
-		}
-		seenPath[name] = true
-		ep.Parameters = append(ep.Parameters, ir.Parameter{
-			Name:     name,
-			In:       "path",
-			Required: true,
-			Schema:   &ir.Schema{Type: "string"},
-		})
 	}
 	seenQ := map[string]bool{}
 	for _, qName := range extractReqFields(bodyBlock, reQueryDot, reQueryDestr) {
@@ -404,10 +418,40 @@ func skipJSWhitespaceAndComments(s string, pos int) int {
 	return pos
 }
 
+type routerMount struct{ receiver, prefix, child string }
+
+func routerMounts(src string) []routerMount {
+	var out []routerMount
+	for _, m := range reUseMount.FindAllStringSubmatchIndex(src, -1) {
+		parent, prefix := src[m[2]:m[3]], src[m[4]:m[5]]
+		// Scan the arguments after the literal mount prefix. Ignore inline
+		// middleware, including identifiers inside nested calls and callbacks.
+		var collect func(string)
+		collect = func(arg string) {
+			arg = strings.TrimSpace(arg[skipJSWhitespaceAndComments(arg, 0):])
+			if strings.HasPrefix(arg, "[") && strings.HasSuffix(arg, "]") {
+				scanJSList(arg, 1, collect)
+			} else if isJSIdent(arg) {
+				out = append(out, routerMount{parent, prefix, arg})
+			}
+		}
+		start := len(out)
+		if scanJSList(src, m[1], collect) < 0 {
+			out = out[:start]
+		}
+	}
+	return out
+}
+
 func findMatchingParen(s string, openPos int) int {
+	return scanJSList(s, openPos+1, nil)
+}
+
+// scanJSList starts inside a call or array and visits top-level arguments.
+func scanJSList(s string, start int, visit func(string)) int {
 	depth := 0
 	var quote byte
-	for i := openPos; i < len(s); i++ {
+	for i := start; i < len(s); i++ {
 		ch := s[i]
 		if quote != 0 {
 			if ch == '\\' && i+1 < len(s) {
@@ -426,12 +470,20 @@ func findMatchingParen(s string, openPos int) int {
 		switch ch {
 		case '\'', '"', '`':
 			quote = ch
-		case '(':
+		case '(', '[', '{':
 			depth++
-		case ')':
-			depth--
+		case ')', ']', '}':
 			if depth == 0 {
+				if visit != nil {
+					visit(s[start:i])
+				}
 				return i
+			}
+			depth--
+		case ',':
+			if depth == 0 && visit != nil {
+				visit(s[start:i])
+				start = i + 1
 			}
 		}
 	}

@@ -378,3 +378,74 @@ def items(): pass`,
 		}
 	}
 }
+
+func TestConvertedPathAndAnnotatedBody(t *testing.T) {
+	dir := t.TempDir()
+	for file, src := range map[string]string{
+		"models.py": `from pydantic import BaseModel
+class Item(BaseModel):
+    name: str
+class BatchRequest(BaseModel):
+    name: str`,
+		"main.py": `import typing
+from typing import Annotated
+from models import Item, BatchRequest
+from fastapi import Body, FastAPI, APIRouter
+app = FastAPI()
+router = APIRouter()
+app.include_router(router, prefix="/teams/{team:int}")
+@router.get("/files/{file_path:path}")
+def get_file(team: int, file_path: str): pass
+@app.post("/items")
+def create_item(item: Annotated[Item, Body()]): pass
+@app.post("/batch")
+def batch(items: typing.Annotated[list[BatchRequest], Body(description="a,b")], count: int = 1): pass
+@app.get("/blob/{key:custom}")
+def blob(): pass`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(src), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, changed := range []bool{false, true} {
+		c, err := New().Parse(dir)
+		want := 4
+		if changed {
+			c, err = New().ParseChanged(dir, []string{"models.py"})
+			want = 2
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c.Endpoints) != want {
+			t.Fatalf("changed=%v: %+v", changed, c.Endpoints)
+		}
+		for _, ep := range c.Endpoints {
+			switch ep.Path {
+			case "/teams/{team}/files/{file_path}":
+				if len(ep.Parameters) != 2 || ep.Parameters[0].Schema.Type != "integer" || ep.Parameters[0].Name != "team" || ep.Parameters[1].Name != "file_path" {
+					t.Fatalf("bad parameters %+v", ep.Parameters)
+				}
+				for _, p := range ep.Parameters {
+					if p.In != "path" || !p.Required {
+						t.Errorf("bad path parameter %+v", p)
+					}
+				}
+			case "/blob/{key}":
+				if len(ep.Parameters) != 1 || ep.Parameters[0].Name != "key" || ep.Parameters[0].In != "path" || !ep.Parameters[0].Required {
+					t.Errorf("missing parameter %+v", ep)
+				}
+			case "/items":
+				if ep.RequestBody == nil || ep.RequestBody.Properties["name"] == nil || len(ep.Parameters) != 0 {
+					t.Errorf("missing body %+v", ep)
+				}
+			case "/batch":
+				if ep.RequestBody == nil || ep.RequestBody.Items == nil || ep.RequestBody.Items.Properties["name"] == nil || len(ep.Parameters) != 1 || ep.Parameters[0].Name != "count" {
+					t.Errorf("bad batch %+v", ep)
+				}
+			default:
+				t.Errorf("unexpected path %s", ep.Path)
+			}
+		}
+	}
+}

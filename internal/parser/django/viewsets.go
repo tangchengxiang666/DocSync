@@ -25,6 +25,8 @@ type viewIndex struct {
 
 var (
 	viewSetClass    = regexp.MustCompile(`(?m)^class[ \t]+(\w+)[ \t]*(?:\(([^)]*)\))?[ \t]*:`)
+	viewAllowed     = regexp.MustCompile(`^http_method_names\s*(?::[^=]+)?=\s*(.*)$`)
+	literalMethod   = regexp.MustCompile(`^(?:"[a-zA-Z]+"|'[a-zA-Z]+')$`)
 	viewLookup      = regexp.MustCompile(`^(lookup_field|lookup_url_kwarg)\s*=\s*(?:['"](\w+)['"]|None\b)`)
 	viewMethod      = regexp.MustCompile(`^(?:async\s+)?def\s+(\w+)\s*\(`)
 	actionDecorator = regexp.MustCompile(`^@(?:\w+\.)*action\s*\(`)
@@ -85,17 +87,12 @@ func readViewClass(body string) viewClass {
 		if depth != indent {
 			continue
 		}
+		if m := viewAllowed.FindStringSubmatch(trim); m != nil {
+			cls.attributes["http_method_names"], body = viewDeclaration(m[1], body, indent)
+			continue
+		}
 		if actionDecorator.MatchString(trim) {
-			pending, _, _ = strings.Cut(trim, "#")
-			for body != "" && !strings.HasSuffix(strings.TrimSpace(pending), ")") {
-				next, rest, _ := strings.Cut(body, "\n")
-				if strings.TrimSpace(next) != "" && len(next)-len(strings.TrimLeft(next, " \t")) < indent {
-					break
-				}
-				body = rest
-				next, _, _ = strings.Cut(next, "#")
-				pending += " " + strings.TrimSpace(next)
-			}
+			pending, body = viewDeclaration(trim, body, indent)
 			continue
 		}
 		if strings.HasPrefix(trim, "@") {
@@ -117,6 +114,35 @@ func readViewClass(body string) viewClass {
 		pending = ""
 	}
 	return cls
+}
+
+// Join a multi-line decorator or method allowlist without reading into
+// the next class. A dynamic expression is left for the caller to ignore.
+func viewDeclaration(line, body string, indent int) (string, string) {
+	line, _, _ = strings.Cut(line, "#")
+	line = strings.TrimSpace(line)
+	var end string
+	switch {
+	case strings.HasPrefix(line, "["):
+		end = "]"
+	case strings.HasPrefix(line, "("), strings.HasPrefix(line, "@"):
+		end = ")"
+	default:
+		return line, body
+	}
+	for body != "" && !strings.HasSuffix(line, end) {
+		if !strings.HasPrefix(line, "@") && strings.Contains(line, end) {
+			break
+		}
+		next, rest, _ := strings.Cut(body, "\n")
+		if strings.TrimSpace(next) != "" && len(next)-len(strings.TrimLeft(next, " \t")) < indent {
+			break
+		}
+		body = rest
+		next, _, _ = strings.Cut(next, "#")
+		line += " " + strings.TrimSpace(next)
+	}
+	return line, body
 }
 
 var mixinMethods = map[string][]string{
@@ -203,10 +229,39 @@ func (idx viewIndex) routes(file, ref string, dirty map[string]bool) viewSet {
 	for _, name := range names {
 		vs.actions = append(vs.actions, methods[name]...)
 	}
-	for i, a := range vs.actions {
-		vs.actions[i].suffix = strings.Replace(a.suffix, "{pk}", "{"+lookup+"}", 1)
+	allowed := allowedMethods(attrs["http_method_names"])
+	filtered := vs.actions[:0]
+	for _, a := range vs.actions {
+		if allowed != nil && !allowed[a.method] {
+			continue
+		}
+		a.suffix = strings.Replace(a.suffix, "{pk}", "{"+lookup+"}", 1)
+		filtered = append(filtered, a)
 	}
+	vs.actions = filtered
 	return vs
+}
+
+// DRF checks http_method_names during dispatch, after the router registers
+// actions. Only narrow the result for fully literal lists and tuples.
+func allowedMethods(value string) map[string]bool {
+	list := strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]")
+	tuple := strings.HasPrefix(value, "(") && strings.HasSuffix(value, ")")
+	if !list && !tuple {
+		return nil
+	}
+	methods := map[string]bool{}
+	for _, part := range strings.Split(value[1:len(value)-1], ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if !literalMethod.MatchString(part) {
+			return nil
+		}
+		methods[strings.ToUpper(part[1:len(part)-1])] = true
+	}
+	return methods
 }
 
 func extraActions(name, decorator string) []viewAction {

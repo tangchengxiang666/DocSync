@@ -511,3 +511,51 @@ router.register("b", B)`)
 		t.Fatal(got)
 	}
 }
+
+func TestRouterHTTPMethodNames(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "views.py", `class Base(viewsets.ModelViewSet):
+    http_method_names = [
+        "get",
+        "post", # writes
+    ]
+    @action(detail=True, methods=["get","post","put"])
+    def publish(self,request): pass
+class Books(Base): pass
+class OnlyDelete(Base):
+    http_method_names = ("delete",)
+class Empty(Base):
+    http_method_names = []
+class Dynamic(viewsets.ReadOnlyModelViewSet):
+    http_method_names = CONFIGURED_METHODS
+class Mixed(viewsets.ModelViewSet):
+    http_method_names = ["get", EXTRA_METHOD]
+`)
+	write(t, dir, "urls.py", `from . import views
+router.register("books",views.Books)
+router.register("del",views.OnlyDelete)
+router.register("none",views.Empty)
+router.register("dynamic",views.Dynamic)
+router.register("mixed",views.Mixed)`)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		"GET /books": true, "POST /books": true, "GET /books/{pk}": true,
+		"GET /books/{pk}/publish": true, "POST /books/{pk}/publish": true,
+		"DELETE /del/{pk}": true, "GET /dynamic": true, "GET /dynamic/{pk}": true,
+	}
+	for _, key := range []string{"GET /mixed", "POST /mixed", "GET /mixed/{pk}", "PUT /mixed/{pk}", "PATCH /mixed/{pk}", "DELETE /mixed/{pk}"} {
+		want[key] = true
+	}
+	for _, ep := range c.Endpoints {
+		if !want[epKey(ep)] {
+			t.Errorf("unexpected %s", epKey(ep))
+		}
+		delete(want, epKey(ep))
+	}
+	if len(want) > 0 {
+		t.Errorf("missing %v", want)
+	}
+}
