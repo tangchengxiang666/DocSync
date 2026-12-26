@@ -23,9 +23,11 @@ func JSTemplates(raw string) ([]string, map[string]string) {
 		}
 		literal, token := raw[:pos[0]], raw[pos[0]:pos[1]]
 		raw = raw[pos[1]:]
-		optional := token[0] == '{'
+		// /docs/{*path} can match /docs/ but not /docs. Only a separator
+		// inside the group, as in /docs{/*path}, makes the parent routable.
+		optional := token[0] == '{' && token[1] != '*'
 		separator := ""
-		if optional && token[1] != '*' {
+		if optional {
 			// Express 5 groups the separator with the optional parameter,
 			// for example /users{/:id} or /files/:file{.:ext}.
 			separator, token = token[1:2], token[2:len(token)-1]

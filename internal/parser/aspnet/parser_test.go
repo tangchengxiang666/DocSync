@@ -245,3 +245,60 @@ public class SearchController : ControllerBase {
 		}
 	}
 }
+
+func TestComplexRouteTemplates(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, dir, "FController.cs", `[ApiController]
+[Route("api/[controller]")]
+public class FController : ControllerBase {
+    [HttpGet("opt/{id:int?}")]
+    public IActionResult Optional([FromRoute] int? id, [FromQuery] string q) => Ok();
+    [HttpGet("one/{*rest}")]
+    public IActionResult One() => Ok();
+    [HttpGet("files/{**path}")]
+    public IActionResult Files() => Ok();
+    [HttpGet("rx/{id:regex(^\\d{{3}}$)}")]
+    public IActionResult Rx(string id) => Ok();
+    [HttpGet(@"rx2/{id:regex(\d+)}")]
+    public IActionResult Rx2() => Ok();
+    [HttpGet("explicit/{id?}")]
+    public IActionResult Maybe(string id) => Ok();
+    [HttpGet("explicit")]
+    public IActionResult List() => Ok();
+}`)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"opt": "Optional", "opt/{id}": "Optional", "one/{rest}": "One", "files/{path}": "Files", "rx/{id}": "Rx", "rx2/{id}": "Rx2", "explicit/{id}": "Maybe", "explicit": "List"}
+	for _, ep := range c.Endpoints {
+		p := strings.TrimPrefix(ep.Path, "/api/F/")
+		if want[p] != ep.MethodName || ep.MethodName == "" {
+			t.Errorf("bad endpoint: %+v", ep)
+		}
+		delete(want, p)
+		pathParams, queryParams := 0, 0
+		for _, param := range ep.Parameters {
+			if param.In == "query" {
+				queryParams++
+				continue
+			}
+			pathParams++
+			if param.In != "path" || !param.Required || !strings.Contains(p, "{"+param.Name+"}") {
+				t.Errorf("bad param %s %+v", p, param)
+			}
+			if p == "opt/{id}" && param.Schema.Type != "integer" {
+				t.Error("lost type")
+			}
+			if p == "rx/{id}" && param.Schema.Pattern != `^\d{3}$` {
+				t.Errorf("lost regex: %+v", param.Schema)
+			}
+		}
+		if pathParams != len(ir.PathParamNames(ep.Path)) || strings.HasPrefix(p, "opt") != (queryParams == 1) {
+			t.Errorf("wrong parameters %s %+v", p, ep.Parameters)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("missing %v", want)
+	}
+}

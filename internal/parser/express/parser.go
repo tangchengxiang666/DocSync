@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
@@ -195,13 +196,40 @@ func resolveImportPath(dir, rel string, known map[string]string) string {
 	return ""
 }
 
+// Express 4 exposes anonymous wildcard segments by position. Give each
+// one a stable OpenAPI name without colliding with a declared parameter.
+func nameWildcards(path string) string {
+	if !strings.Contains(path, "/*") {
+		return path
+	}
+	parts := strings.Split(path, "/")
+	n := 0
+	for i, part := range parts {
+		if part != "*" {
+			continue
+		}
+		for {
+			n++
+			name := "splat"
+			if n > 1 {
+				name += strconv.Itoa(n)
+			}
+			if !strings.Contains(path, ":"+name) && !strings.Contains(path, "*"+name) {
+				parts[i] = "*" + name
+				break
+			}
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
 // Expand after collecting direct and chained routes so explicit handlers
 // always take precedence over optional segments omitted from another route.
 func expandTemplates(routes []ir.Endpoint) []ir.Endpoint {
 	var optional []ir.Endpoint
 	seen := make(map[string]bool)
 	for i, route := range routes {
-		paths, patterns := pathnorm.JSTemplates(route.Path)
+		paths, patterns := pathnorm.JSTemplates(nameWildcards(route.Path))
 		for j, path := range paths {
 			ep := route
 			ep.Path = path

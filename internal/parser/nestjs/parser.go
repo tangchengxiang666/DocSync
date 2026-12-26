@@ -135,7 +135,7 @@ func parseTypes(src, file string, idx map[string]*tsType) {
 	}
 }
 
-var tsFieldLine = regexp.MustCompile(`^(?:(?:public|private|protected|readonly)\s+)*([A-Za-z_]\w*\??)\s*:\s*([^=;]+)`)
+var tsFieldLine = regexp.MustCompile(`^(?:(?:public|private|protected|readonly)\s+)*([A-Za-z_]\w*[?!]?)\s*:\s*([^=;]+)`)
 
 func parseTSFields(body string) []tsField {
 	var out []tsField
@@ -165,7 +165,7 @@ func parseTSFields(body string) []tsField {
 			typ = strings.TrimSpace(typ[:i])
 		}
 		opt := strings.Contains(namePart, "?")
-		name := strings.TrimSuffix(namePart, "?")
+		name := strings.TrimRight(namePart, "?!")
 		f := tsField{name: name, typ: typ, optional: opt, required: !opt}
 		deco := strings.Join(pending, " ")
 		pending = nil

@@ -449,3 +449,91 @@ def blob(): pass`,
 		}
 	}
 }
+
+func TestFastAPIBodyShapesAndQueryModels(t *testing.T) {
+	dir := t.TempDir()
+	models := `from pydantic import BaseModel, Field
+class Item(BaseModel):
+    name: str
+    price: float
+class Filter(BaseModel):
+    q: str
+    page: int = 1
+    tag: str = Field(alias="label")`
+	src := `from typing import Annotated
+from fastapi import FastAPI, Body, Query, Depends
+from models import Item, Filter
+app = FastAPI()
+@app.post("/plain")
+def plain(item: Item = Body(embed=False)): pass
+@app.post("/embed")
+def embed(item: Annotated[Item, Body(embed=True)]): pass
+@app.post("/legacy")
+def legacy(item: Item = Body(..., embed = True)): pass
+@app.post("/optional")
+def optional(item: Annotated[Item | None, Body(alias="payload", embed=True)] = None): pass
+@app.post("/multi")
+def multi(item: Item, user: Item, count: int = Body(1), q: str = "a", db = Depends(get_db)): pass
+@app.get("/query")
+def query(f: Annotated[Filter, Query()]): pass
+@app.get("/old")
+def old(f: Filter = Query()): pass`
+	for name, data := range map[string]string{"models.py": models, "app.py": src} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, incremental := range []bool{false, true} {
+		c, err := New().Parse(dir)
+		if incremental {
+			c, err = New().ParseChanged(dir, []string{"models.py"})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c.Endpoints) != 7 {
+			t.Fatalf("incremental=%v: %+v", incremental, c.Endpoints)
+		}
+		for _, ep := range c.Endpoints {
+			body := ep.RequestBody
+			if ep.Method == "GET" {
+				if body != nil || len(ep.Parameters) != 3 {
+					t.Errorf("%s unexpected query binding %+v", ep.Path, ep)
+					continue
+				}
+				want := map[string]bool{"q": true, "label": true, "page": false}
+				for _, p := range ep.Parameters {
+					required, ok := want[p.Name]
+					if !ok || p.In != "query" || required != p.Required || (p.Name == "page" && p.Schema.Type != "integer") {
+						t.Errorf("unexpected query parameter %+v", p)
+					}
+					delete(want, p.Name)
+				}
+				continue
+			}
+			if body == nil || ep.RequestBodyRequired == nil || *ep.RequestBodyRequired != (ep.Path != "/optional") {
+				t.Errorf("%s incorrect body binding %+v", ep.Path, ep)
+				continue
+			}
+			props := body.Properties
+			switch ep.Path {
+			case "/plain":
+				if props["name"] == nil || props["price"] == nil {
+					t.Errorf("unexpected wrapper: %v", props)
+				}
+			case "/legacy", "/embed":
+				if len(props) != 1 || props["item"] == nil || !props["item"].Required || props["item"].Properties["price"] == nil {
+					t.Errorf("bad embedded request %v", props)
+				}
+			case "/optional":
+				if len(props) != 1 || props["payload"] == nil || props["payload"].Required {
+					t.Errorf("bad optional body %v", props)
+				}
+			case "/multi":
+				if len(props) != 3 || props["item"] == nil || props["user"] == nil || !props["item"].Required || !props["user"].Required || props["count"] == nil || props["count"].Required || props["count"].Type != "integer" || len(ep.Parameters) != 1 || ep.Parameters[0].Name != "q" {
+					t.Errorf("bad multiple body fields %v", props)
+				}
+			}
+		}
+	}
+}
