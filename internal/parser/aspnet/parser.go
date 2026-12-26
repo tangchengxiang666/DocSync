@@ -31,8 +31,8 @@ var skipDirs = map[string]bool{
 var (
 	reActionName    = regexp.MustCompile(`\bpublic\s+[^(){};=\[\]]+?\s+([A-Za-z_]\w*)\s*\(`)
 	reApiController = regexp.MustCompile(`\[ApiController\]`)
-	reClassRoute    = regexp.MustCompile(`\[Route\s*\(\s*"([^"]+)"\s*\)\]`)
-	reHttpVerb      = regexp.MustCompile(`\[(HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch)(?:\("([^"]*)"\))?\]`)
+	reClassRoute    = regexp.MustCompile(`\[Route\s*\(\s*@?"([^"]+)"\s*\)\]`)
+	reHttpVerb      = regexp.MustCompile(`\[(HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch)(?:\(\s*@?"([^"]*)"\s*\))?\]`)
 	reClassDecl     = regexp.MustCompile(`(?:public|internal)\s+(?:(?:static|abstract|partial|sealed)\s+)*class\s+([A-Za-z_][A-Za-z0-9_]*)`)
 	reRecordDecl    = regexp.MustCompile(`(?:public|internal)\s+(?:(?:partial|sealed|abstract)\s+)*record\s+(?:class\s+)?([A-Za-z_][A-Za-z0-9_]*)`)
 	reActionResult  = regexp.MustCompile(`ActionResult\s*<\s*([A-Za-z_][A-Za-z0-9_?<>\[\]]+)\s*>`)
@@ -40,8 +40,6 @@ var (
 	reValueTask     = regexp.MustCompile(`ValueTask\s*<\s*([A-Za-z_][A-Za-z0-9_?<>\[\]]+)\s*>`)
 	reProp          = regexp.MustCompile(`(?:\[Required\]\s*)?(?:public\s+)?([A-Za-z_][A-Za-z0-9_?<>\[\]]+)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{\s*get`)
 	reListType      = regexp.MustCompile(`(?:List|IEnumerable)<\s*([A-Za-z_][A-Za-z0-9_]+)\s*>`)
-	rePathTemplate  = regexp.MustCompile(`\{([^:}]+)(?::([^}]+))?\}`)
-	rePathParamNorm = regexp.MustCompile(`\{([^:}]+):[^}]+\}`)
 	reJsonPropName  = regexp.MustCompile(`\[(?:JsonPropertyName|JsonProperty)\s*\(\s*"([^"]+)"\s*\)\]`)
 )
 
@@ -174,7 +172,7 @@ func parseControllerFile(file, text string, models map[string]*ir.Schema, querie
 	classRoute := ""
 	controller := ""
 	apiController, pendingAPI := false, false
-	var routes []ir.Endpoint
+	var routes, optional []ir.Endpoint
 	for i, line := range lines {
 		ln := i + 1
 		trim := strings.TrimSpace(line)
@@ -190,12 +188,9 @@ func parseControllerFile(file, text string, models map[string]*ir.Schema, querie
 		}
 		if m := reHttpVerb.FindStringSubmatch(trim); m != nil {
 			method := strings.ToUpper(strings.TrimPrefix(m[1], "Http"))
-			sub := m[2]
-			path := buildPath(classRoute, strings.TrimSuffix(controller, "Controller"), sub)
-			ep := ir.Endpoint{Method: method, Path: path, Controller: controller, SourceFile: file, Line: ln}
-			for _, p := range templatePathParams(sub) {
-				ep.Parameters = append(ep.Parameters, p)
-			}
+			prefix := strings.ReplaceAll(classRoute, "[controller]", strings.TrimSuffix(controller, "Controller"))
+			template := parseRouteTemplate(ir.JoinPaths(prefix, m[2]))
+			ep := ir.Endpoint{Method: method, Path: template.paths[0], Parameters: template.params, Controller: controller, SourceFile: file, Line: ln}
 			sigLine := joinMethodSignature(lines, i)
 			if m := reActionName.FindStringSubmatchIndex(sigLine); m != nil {
 				ep.MethodName = sigLine[m[2]:m[3]]
@@ -206,10 +201,15 @@ func parseControllerFile(file, text string, models map[string]*ir.Schema, querie
 			if resp := responseSchema(sigLine, models); resp != nil {
 				ep.Responses = map[string]*ir.Schema{"200": resp}
 			}
+			pathnorm.BindPathParams(&ep, template.patterns)
 			routes = append(routes, ep)
+			for _, path := range template.paths[1:] {
+				optional = append(optional, withoutMissingParams(ep, path))
+			}
 		}
 	}
-	return routes
+	// Dedupe keeps the first handler, so explicit routes precede variants.
+	return append(routes, optional...)
 }
 
 func responseSchema(sig string, models map[string]*ir.Schema) *ir.Schema {
@@ -231,30 +231,10 @@ func typeToSchema(name string, models map[string]*ir.Schema) *ir.Schema {
 	return csTypeSchema(name)
 }
 
-func templatePathParams(tmpl string) []ir.Parameter {
-	var out []ir.Parameter
-	for _, m := range rePathTemplate.FindAllStringSubmatch(tmpl, -1) {
-		typ := "string"
-		switch strings.ToLower(strings.TrimSpace(m[2])) {
-		case "int", "long", "short", "byte", "uint", "ulong":
-			typ = "integer"
-		case "float", "double", "decimal":
-			typ = "number"
-		case "bool":
-			typ = "boolean"
-		}
-		out = append(out, ir.Parameter{
-			Name: m[1], In: "path", Required: true, Schema: &ir.Schema{Type: typ},
-		})
-	}
-	return out
-}
-
 func mergePathParam(params []ir.Parameter, name string, sch *ir.Schema) []ir.Parameter {
 	for i := range params {
 		if params[i].In == "path" && strings.EqualFold(params[i].Name, name) {
 			params[i].Schema = sch
-			params[i].Name = name
 			return params
 		}
 	}
@@ -280,21 +260,6 @@ func joinMethodSignature(lines []string, attrIdx int) string {
 		}
 	}
 	return b.String()
-}
-
-func buildPath(classRoute, controller, methodTemplate string) string {
-	cr := classRoute
-	cr = strings.ReplaceAll(cr, "[controller]", controller)
-	cr = strings.TrimSuffix(cr, "/")
-	mt := methodTemplate
-	mt = rePathParamNorm.ReplaceAllString(mt, "{$1}")
-	if mt == "" {
-		return "/" + strings.Trim(cr, "/")
-	}
-	if strings.HasPrefix(mt, "/") {
-		return "/" + strings.Trim(strings.Trim(cr, "/")+"/"+strings.Trim(mt, "/"), "/")
-	}
-	return "/" + strings.Trim(cr+"/"+mt, "/")
 }
 
 func csTypeSchema(raw string) *ir.Schema {

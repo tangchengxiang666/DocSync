@@ -362,7 +362,7 @@ func writeEndpointOperation(paths map[string]any, ep ir.Endpoint, componentsSche
 			ct = "application/json"
 		}
 		op["requestBody"] = map[string]any{
-			"required": true,
+			"required": ep.RequestBodyRequired == nil || *ep.RequestBodyRequired,
 			"content": map[string]any{
 				ct: map[string]any{"schema": schemaToOAS(ep.RequestBody, nil, componentsSchemas)},
 			},

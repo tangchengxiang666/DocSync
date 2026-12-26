@@ -1,0 +1,81 @@
+package aspnet
+
+import (
+	"strings"
+
+	"github.com/tangchengxiang666/DocSync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
+)
+
+type routeTemplate struct {
+	paths    []string
+	params   []ir.Parameter
+	patterns map[string]string
+}
+
+// Parse the name and constraints together so a regex quantifier like {{3}}
+// cannot terminate the placeholder early or leak into the exported path.
+func parseRouteTemplate(raw string) routeTemplate {
+	const maxVariants = 64
+	t := routeTemplate{paths: []string{""}}
+	for {
+		literal, rest, ok := strings.Cut(raw, "{")
+		if !ok {
+			break
+		}
+		end := pathnorm.ConstraintEnd(rest, '{', '}')
+		if end < 0 {
+			break
+		}
+		token := rest[:end]
+		raw = rest[end+1:]
+		optional := strings.HasSuffix(token, "?")
+		token = strings.TrimSuffix(token, "?")
+		name, constraint, _ := strings.Cut(token, ":")
+		name = strings.TrimLeft(name, "*")
+		schema := &ir.Schema{Type: "string"}
+		switch strings.ToLower(strings.TrimSpace(constraint)) {
+		case "int", "long", "short", "byte", "uint", "ulong":
+			schema.Type = "integer"
+		case "float", "double", "decimal":
+			schema.Type = "number"
+		case "bool":
+			schema.Type = "boolean"
+		default:
+			if strings.HasPrefix(constraint, "regex(") && strings.HasSuffix(constraint, ")") {
+				if t.patterns == nil {
+					t.patterns = map[string]string{}
+				}
+				t.patterns[name] = regexEscapes.Replace(constraint[len("regex(") : len(constraint)-1])
+			}
+		}
+		t.params = append(t.params, ir.Parameter{Name: name, In: "path", Required: true, Schema: schema})
+		n := len(t.paths)
+		for i, base := range t.paths {
+			prefix := base + literal
+			t.paths[i] = prefix + "{" + name + "}"
+			if optional && n < maxVariants {
+				t.paths = append(t.paths, strings.TrimSuffix(strings.TrimSuffix(prefix, "."), "/"))
+			}
+		}
+	}
+	for i, path := range t.paths {
+		t.paths[i] = ir.NormalizeHTTPPath(path + raw)
+	}
+	return t
+}
+
+var regexEscapes = strings.NewReplacer(`\\`, `\`, "{{", "{", "}}", "}", "[[", "[", "]]", "]")
+
+// An omitted segment must not leave a required [FromRoute] parameter behind.
+func withoutMissingParams(ep ir.Endpoint, path string) ir.Endpoint {
+	params := ep.Parameters
+	ep.Path = path
+	ep.Parameters = nil
+	for _, p := range params {
+		if p.In != "path" || strings.Contains(path, "{"+p.Name+"}") {
+			ep.Parameters = append(ep.Parameters, p)
+		}
+	}
+	return ep
+}

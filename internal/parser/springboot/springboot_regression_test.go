@@ -362,3 +362,28 @@ public class FilesController {
 		t.Errorf("missing %v", want)
 	}
 }
+
+func TestCatchAllPathVariable(t *testing.T) {
+	dir := t.TempDir()
+	src := `@RestController
+@RequestMapping("/api")
+public class FileController {
+    @GetMapping("/files/{*path}")
+    public String get(@PathVariable("path") String path) { return path; }
+    @GetMapping("/download/{*rest}")
+    public String download() { return ""; }
+}`
+	if err := os.WriteFile(filepath.Join(dir, "FileController.java"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil || len(c.Endpoints) != 2 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	want := map[string]string{"/api/files/{path}": "path", "/api/download/{rest}": "rest"}
+	for _, ep := range c.Endpoints {
+		if len(ep.Parameters) != 1 || ep.Parameters[0].Name != want[ep.Path] || !ep.Parameters[0].Required || ep.Parameters[0].In != "path" {
+			t.Errorf("bad endpoint %+v", ep)
+		}
+	}
+}

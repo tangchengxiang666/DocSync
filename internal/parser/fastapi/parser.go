@@ -168,7 +168,7 @@ func parseFields(body string) []pyField {
 			}
 			if len(args) >= 2 && strings.HasSuffix(args, ")") {
 				pf.required = isPydanticFieldRequired(args[1 : len(args)-1])
-				pf.alias = extractKw(args, "alias")
+				pf.alias = keywordValue(args[1:len(args)-1], "alias")
 			}
 		}
 		fields = append(fields, pf)
@@ -254,9 +254,7 @@ func buildEndpoints(idx map[string]*pyClass, routes []routeInfo) []ir.Endpoint {
 				ep.Responses["200"] = sch
 			}
 		}
-		for _, ps := range r.params {
-			addParamFromSig(idx, ps, full, &ep)
-		}
+		bindParameters(idx, r.params, &ep)
 		ep.EnsurePathParams()
 		eps = append(eps, ep)
 	}
@@ -267,57 +265,6 @@ func buildEndpoints(idx map[string]*pyClass, routes []routeInfo) []ir.Endpoint {
 		return eps[i].Method < eps[j].Method
 	})
 	return eps
-}
-
-func addParamFromSig(idx map[string]*pyClass, sig, routePath string, ep *ir.Endpoint) {
-	if strings.Contains(sig, "Depends(") {
-		return
-	}
-	name := sig
-	typ := ""
-	if parts := strings.SplitN(sig, ":", 2); len(parts) == 2 {
-		name = strings.TrimSpace(parts[0])
-		typ = annotationType(parts[1])
-	}
-	if alias := extractKw(sig, "alias"); alias != "" {
-		name = alias
-	}
-	for _, skip := range []string{"Request", "Response", "BackgroundTasks", "WebSocket", "Session"} {
-		if strings.Contains(typ, skip) && !isPydanticModel(idx, typ) {
-			return
-		}
-	}
-	paramSchema := func(t string) *ir.Schema {
-		if sch := modelSchema(idx, t, map[string]bool{}, 0); sch != nil {
-			return sch
-		}
-		return primitive(t)
-	}
-	if strings.Contains(sig, "Header(") {
-		ep.Parameters = append(ep.Parameters, ir.Parameter{Name: name, In: "header", Schema: paramSchema(typ)})
-		return
-	}
-	if strings.Contains(sig, "Path(") {
-		ep.Parameters = append(ep.Parameters, ir.Parameter{Name: name, In: "path", Required: true, Schema: paramSchema(typ)})
-		return
-	}
-	if strings.Contains(sig, "Query(") {
-		req := !strings.Contains(sig, "=") && !strings.Contains(typ, "Optional") && !strings.Contains(typ, "| None")
-		ep.Parameters = append(ep.Parameters, ir.Parameter{Name: name, In: "query", Required: req, Schema: paramSchema(typ)})
-		return
-	}
-	if strings.Contains(sig, "Body(") || isPydanticModel(idx, typ) {
-		if sch := modelSchema(idx, typ, map[string]bool{}, 0); sch != nil {
-			ep.RequestBody = sch
-		}
-		return
-	}
-	if strings.Contains(routePath, "{"+name+"}") {
-		ep.Parameters = append(ep.Parameters, ir.Parameter{Name: name, In: "path", Required: true, Schema: paramSchema(typ)})
-		return
-	}
-	req := !strings.Contains(sig, "=") && !strings.Contains(typ, "Optional")
-	ep.Parameters = append(ep.Parameters, ir.Parameter{Name: name, In: "query", Required: req, Schema: paramSchema(typ)})
 }
 
 func modelSchema(idx map[string]*pyClass, name string, visited map[string]bool, depth int) *ir.Schema {
@@ -519,26 +466,6 @@ func indentOf(line string) int {
 		}
 	}
 	return n
-}
-
-func extractKw(line, key string) string {
-	i := strings.Index(line, key+"=")
-	if i < 0 {
-		return ""
-	}
-	rest := line[i+len(key)+1:]
-	for _, q := range []byte{'"', '\''} {
-		if len(rest) > 0 && rest[0] == q {
-			if j := strings.IndexByte(rest[1:], q); j >= 0 {
-				return rest[1 : j+1]
-			}
-		}
-	}
-	fields := strings.Fields(rest)
-	if len(fields) == 0 {
-		return ""
-	}
-	return fields[0]
 }
 
 func isPydanticModel(idx map[string]*pyClass, typ string) bool {

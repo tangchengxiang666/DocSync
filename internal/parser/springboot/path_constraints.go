@@ -7,7 +7,10 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 )
 
-var constraintStart = regexp.MustCompile(`\{([\w.-]+):`)
+var (
+	constraintStart  = regexp.MustCompile(`\{([\w.-]+):`)
+	catchAllVariable = regexp.MustCompile(`\{\*([\w.-]+)\}$`)
+)
 
 // Spring's {name:regex} is one URI variable, even if its expression contains
 // a repetition such as {2,4}, an escaped brace or a character class.

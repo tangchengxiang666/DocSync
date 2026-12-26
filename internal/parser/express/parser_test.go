@@ -376,6 +376,9 @@ app.get('/users', listUsers);
 app.route('/orders/:id(\\d{2,5})').get(getOrder).delete(deleteOrder);
 app.get('/files/*filepath', file);
 app.get('/docs/{*path}', docs);
+app.get('/star/*', star);
+app.get('/mix/:splat/*', mixed);
+app.get('/group{/*rest}', group);
 app.get('/people{/:id}', people);
 app.get('/assets/:file{.:ext}', assets);
 app.use('/teams/:team?', api);
@@ -392,7 +395,9 @@ api.get('/items/:id', items);`
 		"GET /assets/{file}": "assets", "GET /assets/{file}.{ext}": "assets",
 		"GET /users": "listUsers", "GET /users/{id}": "optional",
 		"GET /orders/{id}": "getOrder", "DELETE /orders/{id}": "deleteOrder",
-		"GET /files/{filepath}": "file", "GET /docs": "docs", "GET /docs/{path}": "docs",
+		"GET /files/{filepath}": "file", "GET /docs/{path}": "docs",
+		"GET /mix/{splat}/{splat2}": "mixed",
+		"GET /star/{splat}":         "star", "GET /group": "group", "GET /group/{rest}": "group",
 		"GET /teams/{team}/items/{id}": "items", "GET /teams/items/{id}": "items",
 	}
 	for _, ep := range c.Endpoints {

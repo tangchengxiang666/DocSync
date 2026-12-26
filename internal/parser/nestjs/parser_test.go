@@ -190,7 +190,7 @@ export class Files {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][]string{"/files": nil, "/files/{id}": {"id"}, "/files/num/{id}": {"id"}, "/files/docs": nil, "/files/docs/{path}": {"path"}, "/files/static/{rest}": {"rest"}, "/files/teams/{team}-{id}": {"team", "id"}}
+	want := map[string][]string{"/files": nil, "/files/{id}": {"id"}, "/files/num/{id}": {"id"}, "/files/docs/{path}": {"path"}, "/files/static/{rest}": {"rest"}, "/files/teams/{team}-{id}": {"team", "id"}}
 	for _, ep := range c.Endpoints {
 		params, ok := want[ep.Path]
 		if !ok || len(ep.Parameters) != len(params) {
@@ -227,6 +227,36 @@ export class Files {
 	for _, ep := range eps {
 		if len(ep.Parameters) == 0 || ep.Parameters[0].Name != "team" || ep.Parameters[0].Schema.Pattern != `\d+` {
 			t.Fatalf("missing controller constraint: %+v", ep)
+		}
+	}
+}
+
+func TestDefiniteAssignmentDTO(t *testing.T) {
+	dir := t.TempDir()
+	src := `export class CreateCatDto {
+    @ApiProperty()
+    name!: string;
+    @IsOptional()
+    public readonly nickname!: string;
+    age?: number;
+    title!: string;
+}
+@Controller('cats')
+export class CatsController {
+    @Post()
+    create(@Body() dto: CreateCatDto) {}
+}`
+	if err := os.WriteFile(filepath.Join(dir, "cats.ts"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil || len(c.Endpoints) != 1 || c.Endpoints[0].RequestBody == nil {
+		t.Fatalf("no body %+v %v", c, err)
+	}
+	props := c.Endpoints[0].RequestBody.Properties
+	for name, required := range map[string]bool{"name": true, "title": true, "nickname": false, "age": false} {
+		if props[name] == nil || props[name].Required != required {
+			t.Errorf("wrong field %s: %+v", name, props[name])
 		}
 	}
 }

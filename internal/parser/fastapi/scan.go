@@ -263,8 +263,20 @@ func extractReturnType(sig string) string {
 
 func splitParamsAware(inner string) []string {
 	var params []string
+	for inner != "" {
+		part, rest, _ := cutTopLevel(inner, ',')
+		part = strings.TrimSpace(part)
+		if part != "" && !strings.HasPrefix(part, "*") {
+			params = append(params, part)
+		}
+		inner = rest
+	}
+	return params
+}
+
+// cutTopLevel ignores separators in nested types, metadata calls and strings.
+func cutTopLevel(inner string, separator byte) (string, string, bool) {
 	depth, quote := 0, byte(0)
-	start := 0
 	for i := 0; i < len(inner); i++ {
 		ch := inner[i]
 		if quote != 0 {
@@ -283,19 +295,9 @@ func splitParamsAware(inner string) []string {
 			depth++
 		} else if ch == ')' || ch == ']' || ch == '}' {
 			depth--
-		} else if ch == ',' && depth == 0 {
-			params = append(params, strings.TrimSpace(inner[start:i]))
-			start = i + 1
+		} else if ch == separator && depth == 0 {
+			return inner[:i], inner[i+1:], true
 		}
 	}
-	if start < len(inner) {
-		params = append(params, strings.TrimSpace(inner[start:]))
-	}
-	var out []string
-	for _, p := range params {
-		if p != "" && !strings.HasPrefix(p, "*") {
-			out = append(out, p)
-		}
-	}
-	return out
+	return inner, "", false
 }

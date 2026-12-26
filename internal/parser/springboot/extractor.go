@@ -279,7 +279,10 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 					ep.RequestBody, ep.RequestBodyRequired = body, &required
 				}
 			}
-			if len(patterns) > 0 {
+			if strings.Contains(ep.Path, "{*") {
+				ep.Path = catchAllVariable.ReplaceAllString(ep.Path, "{$1}")
+			}
+			if len(patterns) > 0 || path != ep.Path {
 				pathnorm.BindPathParams(&ep, patterns)
 			}
 			if len(multipartProps) > 0 && ep.RequestBody == nil {

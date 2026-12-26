@@ -2,6 +2,17 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.7.4] - 2026-12-26
+
+### Fixed
+- **FastAPI** wraps `Body(embed=True)` inputs by parameter name or alias for both `Annotated` and default-value declarations.
+- **FastAPI** combines multiple body parameters into one object and preserves field and request body requiredness, including optional bodies in generated patches.
+- **FastAPI** expands Pydantic `Query()` models into separate parameters with their field names, aliases and defaults.
+- **ASP.NET Core** expands optional route segments, normalizes single and double catch-all parameters and preserves regex constraints containing escaped braces such as `{{3}}`.
+- **Spring Boot** maps `{*path}` to the OpenAPI parameter `{path}`.
+- **Express and NestJS** no longer invent a parent endpoint for `/docs/{*path}`. Express 4 anonymous `/*` segments receive collision-safe names starting at `splat`.
+- **NestJS** includes DTO fields with TypeScript definite assignment assertions such as `name!: string`.
+
 ## [v0.7.3] - 2026-12-25
 
 ### Fixed

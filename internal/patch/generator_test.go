@@ -239,3 +239,19 @@ func TestExportAllAndFilter(t *testing.T) {
 		t.Fatalf("filter count=%d", sum2.Count)
 	}
 }
+
+func TestExportBodyRequiredFlag(t *testing.T) {
+	for _, v := range []bool{true, false} {
+		code := sampleCode()
+		code.Endpoints[0].RequestBodyRequired = &v
+		doc, _, err := ExportDocument(code, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := doc["paths"].(map[string]any)["/social/report/page"].(map[string]any)
+		body := item["post"].(map[string]any)["requestBody"].(map[string]any)
+		if body["required"] != v {
+			t.Errorf("expected required %v, got %v", v, body["required"])
+		}
+	}
+}
