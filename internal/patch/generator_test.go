@@ -255,3 +255,30 @@ func TestExportBodyRequiredFlag(t *testing.T) {
 		}
 	}
 }
+
+func TestExportWildcardAndBodylessResponse(t *testing.T) {
+	code := &ir.Contract{Endpoints: []ir.Endpoint{
+		{Path: "/foo", Method: "ALL", Summary: "wildcard", Responses: map[string]*ir.Schema{"204": nil}},
+		{Path: "/foo", Method: "GET", Summary: "specific"},
+	}}
+	for _, filter := range [][]string{nil, {"PATCH /foo"}, {"ALL /foo"}} {
+		doc, sum, err := ExportDocument(code, Options{Endpoints: filter})
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := doc["paths"].(map[string]any)["/foo"].(map[string]any)
+		n := 8
+		if len(filter) > 0 && filter[0] == "PATCH /foo" {
+			n = 1
+		}
+		if len(item) != n || sum.Count != n || n == 8 && (item["trace"] == nil || item["get"].(map[string]any)["summary"] != "specific") {
+			t.Errorf("bad selection %v: %+v", filter, item)
+		}
+		if patch, ok := item["patch"].(map[string]any); ok {
+			responses := patch["responses"].(map[string]any)
+			if len(responses) != 1 || responses["204"] == nil || responses["204"].(map[string]any)["content"] != nil {
+				t.Errorf("responses: %v", responses)
+			}
+		}
+	}
+}

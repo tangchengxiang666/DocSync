@@ -2,8 +2,10 @@ package django
 
 import (
 	"regexp"
+	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 )
 
 // Keep the input and output shapes separate, including their component
@@ -25,8 +27,38 @@ var (
 	writeOnlyField = regexp.MustCompile(`(?:^|,)\s*write_only\s*=\s*True\b`)
 )
 
+var childField = regexp.MustCompile(`(?:^|,)\s*child\s*=\s*(?:\w+\.)*(\w*Field)\s*\(`)
+
+// Return only the outer arguments for metadata such as read_only. A child
+// field's options describe array elements, not the list itself.
+func fieldSchema(kind, args string, depth int) (*ir.Schema, string) {
+	s := &ir.Schema{Type: "string"}
+	switch {
+	case kind == "ListField":
+		s.Type = "array"
+		s.Items = &ir.Schema{Type: "any"}
+		if m := childField.FindStringSubmatchIndex(args); m != nil && depth < 32 {
+			tail := args[m[1]:]
+			if end := pathnorm.ConstraintEnd(tail, '(', ')'); end >= 0 {
+				s.Items, _ = fieldSchema(args[m[2]:m[3]], tail[:end], depth+1)
+				args = args[:m[0]] + tail[end+1:]
+			}
+		}
+	case strings.Contains(kind, "Integer"):
+		s.Type = "integer"
+	case strings.Contains(kind, "Boolean"):
+		s.Type = "boolean"
+	case strings.Contains(kind, "Decimal"), strings.Contains(kind, "Float"):
+		s.Type = "number"
+	}
+	compact := strings.ReplaceAll(args, " ", "")
+	s.Required = strings.Contains(compact, "required=True")
+	s.Nullable = strings.Contains(compact, "allow_null=True")
+	return s, args
+}
+
 func (s *serializer) add(name, kind, args string) {
-	f := fieldSchema(kind, args)
+	f, args := fieldSchema(kind, args, 0)
 	readOnly := readOnlyField.MatchString(args) || kind == "ReadOnlyField" || kind == "SerializerMethodField"
 	writeOnly := writeOnlyField.MatchString(args)
 	s.directional = s.directional || readOnly || writeOnly

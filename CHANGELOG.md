@@ -2,6 +2,17 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.7.6] - 2026-12-26
+
+### Fixed
+- **Flask** preserves quoted arguments in URL converters and filters `MethodView` handlers by the declared methods, respecting registration overrides.
+- **Django REST Framework** exports `ListField` as an array with a schema inferred from its child field. **Django** expands optional literal `re_path` segments into concrete route variants.
+- **Spring MVC** unwraps optional request parameters, exports `@CookieValue`, binds implicit POST model attributes as form data and includes ordinary request parameters in explicitly declared multipart bodies.
+- **NestJS** combines DTOs derived with `IntersectionType`, including nested mapped types and incremental scans of either base.
+- **FastAPI** follows statically referenced `Depends` functions across modules and preserves explicit route status codes, including responses without a body.
+- **ASP.NET Core** exports `[FromForm]` and file uploads as form or multipart request bodies, honors `[FromHeader]` aliases and preserves array element types in query parameters.
+- **Express** exports `app.all` and `router.all` as the eight OpenAPI operations. Explicit method handlers take precedence and drift patches remain scoped to documented methods.
+
 ## [v0.7.5] - 2026-12-26
 
 ### Fixed

@@ -606,3 +606,46 @@ def hdr(x_token: Annotated[str, Header()], sid: Annotated[str | None, Cookie()],
 		}
 	}
 }
+
+func TestDependencyParametersAndResponseStatus(t *testing.T) {
+	dir := t.TempDir()
+	for name, src := range map[string]string{
+		"deps.py": `def token(x_dep: Annotated[str, Header()], again = Depends(common)): pass
+async def common(dq: int = Query(...), auth: str = Depends(token)): pass`,
+		"app.py": `from .deps import common as lookup
+class Created(BaseModel):
+    id: int
+@app.post("/new", status_code=201, response_model = Created)
+def create(info: Annotated[str, Depends(lookup)], also=Depends(lookup)): pass
+@app.delete("/gone", dependencies=[Depends(lookup)], status_code=status.HTTP_204_NO_CONTENT)
+def remove(): pass
+@app.get("/other")
+def other(): pass`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := New().ParseChanged(dir, []string{filepath.Join(dir, "deps.py")})
+	if err != nil || len(c.Endpoints) != 2 {
+		t.Fatalf("%v %+v", err, c)
+	}
+	for _, ep := range c.Endpoints {
+		keys := map[string]bool{}
+		for _, p := range ep.Parameters {
+			keys[p.Key()] = p.Required
+		}
+		if len(ep.Parameters) != 2 || !keys["query.dq"] || !keys["header.x-dep"] {
+			t.Errorf("params: %+v", ep.Parameters)
+		}
+		code := map[string]string{"/new": "201", "/gone": "204"}[ep.Path]
+		if code == "201" {
+			if model := ep.Responses[code]; model == nil || model.Properties["id"] == nil {
+				t.Errorf("missing response model: %+v", model)
+			}
+		}
+		if schema, ok := ep.Responses[code]; len(ep.Responses) != 1 || !ok || code == "204" && schema != nil {
+			t.Errorf("responses: %+v", ep.Responses)
+		}
+	}
+}

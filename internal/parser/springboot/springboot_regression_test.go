@@ -453,3 +453,57 @@ class SearchQuery {
 		}
 	}
 }
+
+func TestOptionalCookieAndFormBinding(t *testing.T) {
+	dir := t.TempDir()
+	src := `package trial;
+import java.util.Optional;
+@RestController
+public class Trial {
+ @GetMapping("/opt")
+ public String opt(@RequestParam Optional<String> q, @RequestParam Optional<Integer> page, @CookieValue("sid") String id, @CookieValue(name="user", defaultValue="guest") String who) {return "";}
+ @PostMapping("/form")
+ public String form(CreateReq req) {return "";}
+ @PostMapping(value="/upload",consumes="multipart/form-data")
+ public String upload(@RequestParam MultipartFile file, @RequestParam("title") String label, @RequestParam Optional<Integer> count, @RequestHeader String token) {return "";}
+ @PostMapping("/query")
+ public void query(@RequestParam String title) {}
+}
+class CreateReq {
+ private String name;
+ private Integer age;
+}`
+	if err := os.WriteFile(filepath.Join(dir, "Trial.java"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil || len(c.Endpoints) != 4 {
+		t.Fatalf("%v %+v", err, c)
+	}
+	for _, ep := range c.Endpoints {
+		ps := ep.Parameters
+		switch ep.Path {
+		case "/opt":
+			if len(ps) != 4 || ps[0].Schema.Type != "string" || ps[0].Required || ps[1].Schema.Type != "integer" || ps[1].Required || ps[2].Key() != "cookie.sid" || !ps[2].Required || ps[3].Key() != "cookie.user" || ps[3].Required {
+				t.Errorf("params %+v", ps)
+			}
+		case "/form":
+			if ep.RequestContentType != "application/x-www-form-urlencoded" || ep.RequestBody == nil || ep.RequestBody.Properties["age"] == nil {
+				t.Errorf("form %+v", ep)
+			}
+		case "/upload":
+			if ep.RequestContentType != "multipart/form-data" || ep.RequestBody == nil || len(ps) != 1 || ps[0].In != "header" {
+				t.Errorf("multipart %+v", ep)
+				continue
+			}
+			props := ep.RequestBody.Properties
+			if props["file"] == nil || props["file"].Format != "binary" || props["title"] == nil || !props["title"].Required || props["count"] == nil || props["count"].Required || props["count"].Type != "integer" {
+				t.Errorf("fields %+v", props)
+			}
+		case "/query":
+			if len(ps) != 1 || ps[0].Key() != "query.title" || ep.RequestBody != nil {
+				t.Error("query parameter moved")
+			}
+		}
+	}
+}

@@ -56,6 +56,10 @@ func Export(code *ir.Contract, opts Options) ([]byte, *PatchSummary, error) {
 	return out, sum, nil
 }
 
+// ALL is a matcher in the IR, not an OpenAPI operation. Expand it only at
+// the document boundary so drift checks can still match a single method.
+var openAPIMethods = []string{"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE"}
+
 // ExportDocument builds the OpenAPI object for clients that consume structured data.
 func ExportDocument(code *ir.Contract, opts Options) (map[string]any, *PatchSummary, error) {
 	if code == nil {
@@ -64,16 +68,29 @@ func ExportDocument(code *ir.Contract, opts Options) (map[string]any, *PatchSumm
 	filter := exportEndpointFilter(opts.Endpoints)
 	var selected []ir.Endpoint
 	seen := map[string]bool{}
-	for _, ep := range code.Endpoints {
+	add := func(ep ir.Endpoint, includeAll bool) {
 		key := endpointKey(ep.Method, ep.Path)
-		if filter != nil && !filter.exact[key] && !filter.matchTemplate(ep.Method, ep.Path) {
-			continue
-		}
-		if seen[key] {
-			continue
+		if seen[key] || filter != nil && !includeAll && !filter.exact[key] && !filter.matchTemplate(ep.Method, ep.Path) {
+			return
 		}
 		seen[key] = true
 		selected = append(selected, ep)
+	}
+	// Prefer handlers for a specific method regardless of source order.
+	for _, ep := range code.Endpoints {
+		if !strings.EqualFold(ep.Method, "ALL") {
+			add(ep, filter.matchTemplate("ALL", ep.Path))
+		}
+	}
+	for _, ep := range code.Endpoints {
+		if !strings.EqualFold(ep.Method, "ALL") {
+			continue
+		}
+		all := filter.matchTemplate("ALL", ep.Path)
+		for _, m := range openAPIMethods {
+			ep.Method = m
+			add(ep, all)
+		}
 	}
 	sort.Slice(selected, func(i, j int) bool {
 		if selected[i].Path != selected[j].Path {
@@ -371,6 +388,7 @@ func writeEndpointOperation(paths map[string]any, ep ir.Endpoint, componentsSche
 	resp := map[string]any{}
 	for code, sch := range ep.Responses {
 		if sch == nil {
+			resp[code] = map[string]any{"description": "OK"}
 			continue
 		}
 		resp[code] = map[string]any{
@@ -385,7 +403,8 @@ func writeEndpointOperation(paths map[string]any, ep ir.Endpoint, componentsSche
 	}
 	op["responses"] = resp
 	if strings.EqualFold(ep.Method, "ALL") {
-		for _, m := range []string{"get", "post"} {
+		for _, method := range openAPIMethods {
+			m := strings.ToLower(method)
 			if _, exists := pathItem[m]; !exists {
 				pathItem[m] = op
 			}

@@ -224,3 +224,44 @@ func TestParameterizedConverters(t *testing.T) {
 		}
 	}
 }
+
+func TestQuotedConvertersAndViewMethods(t *testing.T) {
+	dir := t.TempDir()
+	src := `@app.get(
+    "/q/<any('a', 'b'):x>"
+)
+def q(x): pass
+@app.route("/dq/<any(\"a\", \"b\"):y>",methods=["PATCH"])
+def dq(y): pass
+class MV(MethodView):
+    methods = ["GET", "POST", "PUT"]
+    def get(self): pass
+    def post(self): pass
+    def delete(self): pass
+app.add_url_rule("/mv",view_func=MV.as_view("mv"))
+app.add_url_rule('/override',view_func=MV.as_view("other"),methods=['DELETE'])
+app.add_url_rule("/also/<any('a', 'b'):x>",view_func=q)
+`
+	if err := os.WriteFile(filepath.Join(dir, "app.py"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"GET /q/{x}": 1, "PATCH /dq/{y}": 1, "GET /also/{x}": 1, "GET /mv": 0, "POST /mv": 0, "DELETE /override": 0}
+	for _, ep := range c.Endpoints {
+		key := ep.Method + " " + ep.Path
+		if ep.Path == "/q/{x}" && ep.MethodName != "q" {
+			t.Errorf("lost handler: %+v", ep)
+		}
+		n, ok := want[key]
+		if !ok || len(ep.Parameters) != n || n > 0 && (!ep.Parameters[0].Required || ep.Parameters[0].In != "path") {
+			t.Errorf("unexpected %+v", ep)
+		}
+		delete(want, key)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing %v", want)
+	}
+}

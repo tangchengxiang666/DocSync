@@ -18,7 +18,7 @@ var skipDirs = map[string]bool{
 }
 
 var (
-	reRouteDeco     = regexp.MustCompile(`^\s*@([A-Za-z_][A-Za-z0-9_]*)\.(route|get|post|put|delete|patch|head|options)\s*\(\s*['"]([^'"]*)['"]([^)]*)\)`)
+	reRouteDeco     = regexp.MustCompile(`^\s*@([A-Za-z_][A-Za-z0-9_]*)\.(route|get|post|put|delete|patch|head|options)\s*\(`)
 	reAddURLRule    = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\.add_url_rule\s*\(`)
 	reMethodViewCls = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*MethodView[^)]*\)\s*:`)
 	reTopDef        = regexp.MustCompile(`^def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
@@ -26,8 +26,8 @@ var (
 	reAsViewAssign  = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_]*)\.as_view\s*\(`)
 	reAsViewInline  = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\.as_view\s*\(`)
 	reViewFuncKw    = regexp.MustCompile(`\bview_func\s*=\s*([A-Za-z_][A-Za-z0-9_.]*(?:\.as_view\s*\([^)]*\))?)`)
-	reFirstStrArg   = regexp.MustCompile(`^\s*['"]([^'"]*)['"]`)
-	reMethodsArg    = regexp.MustCompile(`methods\s*=\s*[\[\(]([^\]\)]+)[\]\)]`)
+	reFirstStrArg   = regexp.MustCompile(`^\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*(?:,|$)`)
+	reMethodsArg    = regexp.MustCompile(`\bmethods\s*=\s*[\[\({]([^\]\)}]*)[\]\)}]`)
 	reStringLit     = regexp.MustCompile(`['"]([A-Za-z]+)['"]`)
 	reFlaskParam    = regexp.MustCompile(`<(?:[A-Za-z_]\w*(?:\([^<>]*\))?:)?[A-Za-z_]\w*>`)
 	reArgsGet       = regexp.MustCompile(`request\.args(?:\.get\s*\(\s*['"]([^'"]+)['"]|\[\s*['"]([^'"]+)['"]\s*\])`)
@@ -88,7 +88,7 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 	contents := make(map[string]string, len(files))
 
 	funcBlocks := map[string]flaskBlock{}
-	methodViews := map[string]map[string]flaskBlock{}
+	methodViews := map[string]*methodView{}
 	asViewVars := map[string]string{}
 
 	for _, f := range files {
@@ -115,14 +115,18 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 		}
 		lines := strings.Split(contents[f], "\n")
 		for idx, line := range lines {
-			if m := reRouteDeco.FindStringSubmatch(line); m != nil {
-				owner := m[1]
-				deco := strings.ToLower(m[2])
-				rawPath := m[3]
-				restArgs := m[4]
-
+			if m := reRouteDeco.FindStringSubmatchIndex(line); m != nil {
+				owner, deco := line[m[2]:m[3]], line[m[4]:m[5]]
+				args, end, ok := collectBalancedCallArgs(lines, idx, m[1]-1)
+				if !ok {
+					continue
+				}
+				rawPath, restArgs, ok := routeLiteral(args)
+				if !ok {
+					continue
+				}
 				methods := extractFlaskMethods(deco, restArgs)
-				bodyBlock, summary, handler := extractDefBlock(lines, idx+1)
+				bodyBlock, summary, handler := extractDefBlock(lines, end+1)
 
 				queryParams := extractQueryParams(bodyBlock)
 				bodyProps := extractBodyProps(bodyBlock)
@@ -148,32 +152,37 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 
 			if am := reAddURLRule.FindStringSubmatchIndex(line); am != nil {
 				owner := line[am[2]:am[3]]
-				argStr, ok := collectBalancedCallArgs(lines, idx, am[1]-1)
+				argStr, _, ok := collectBalancedCallArgs(lines, idx, am[1]-1)
 				if !ok {
 					continue
 				}
-				pm := reFirstStrArg.FindStringSubmatch(argStr)
-				if pm == nil {
+				rawPath, rest, ok := routeLiteral(argStr)
+				if !ok {
 					continue
 				}
-				rawPath := pm[1]
-
 				viewClass, viewFunc := resolveAddURLRuleTarget(argStr, asViewVars)
-				explicitMethods := extractExplicitMethodsArg(argStr)
+				explicitMethods := extractExplicitMethodsArg(rest)
 
 				if viewClass != "" {
-					mvMethods := methodViews[viewClass]
-					var methodList []string
-					if len(explicitMethods) > 0 {
-						methodList = explicitMethods
-					} else {
-						for mName := range mvMethods {
+					mv := methodViews[viewClass]
+					if mv == nil {
+						continue
+					}
+					methodList := explicitMethods
+					if methodList == nil {
+						methodList = mv.methods
+					}
+					if methodList == nil {
+						for mName := range mv.handlers {
 							methodList = append(methodList, mName)
 						}
 						sort.Strings(methodList)
 					}
 					for _, method := range methodList {
-						blk := mvMethods[method]
+						blk, implemented := mv.handlers[method]
+						if !implemented {
+							continue
+						}
 						queryParams := extractQueryParams(blk.body)
 						bodyProps := extractBodyProps(blk.body)
 						respSchema := extractResponseSchema(blk.body)
@@ -230,18 +239,26 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 	return &ir.Contract{Endpoints: endpoints}, nil
 }
 
+var routeEscapes = strings.NewReplacer(`\"`, `"`, `\'`, `'`, `\\`, `\`)
+
+// Only an unescaped matching quote terminates the route. Converter
+// arguments can contain commas, parentheses and either kind of quote.
+func routeLiteral(args string) (string, string, bool) {
+	match := reFirstStrArg.FindStringSubmatch(args)
+	if match == nil {
+		return "", "", false
+	}
+	v := match[1]
+	path := routeEscapes.Replace(v[1 : len(v)-1])
+	return path, args[len(match[0]):], true
+}
+
 func extractFlaskMethods(deco, restArgs string) []string {
 	if deco != "route" {
 		return []string{strings.ToUpper(deco)}
 	}
-	if mm := reMethodsArg.FindStringSubmatch(restArgs); mm != nil {
-		var out []string
-		for _, sm := range reStringLit.FindAllStringSubmatch(mm[1], -1) {
-			out = append(out, strings.ToUpper(sm[1]))
-		}
-		if len(out) > 0 {
-			return out
-		}
+	if methods := extractExplicitMethodsArg(restArgs); len(methods) > 0 {
+		return methods
 	}
 	return []string{"GET"}
 }
@@ -385,10 +402,15 @@ type flaskBlock struct {
 	summary string
 }
 
-func scanFlaskSymbols(src string, funcBlocks map[string]flaskBlock, methodViews map[string]map[string]flaskBlock, asViewVars map[string]string) {
+type methodView struct {
+	handlers map[string]flaskBlock
+	methods  []string
+}
+
+func scanFlaskSymbols(src string, funcBlocks map[string]flaskBlock, methodViews map[string]*methodView, asViewVars map[string]string) {
 	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
 	curClass := ""
-	classIndent := -1
+	classIndent, memberIndent := -1, -1
 	for i, line := range lines {
 		if m := reAsViewAssign.FindStringSubmatch(line); m != nil {
 			asViewVars[m[1]] = m[2]
@@ -405,16 +427,28 @@ func scanFlaskSymbols(src string, funcBlocks map[string]flaskBlock, methodViews 
 		if cm := reMethodViewCls.FindStringSubmatch(trimmed); cm != nil {
 			curClass = cm[1]
 			classIndent = indent
-			if methodViews[curClass] == nil {
-				methodViews[curClass] = map[string]flaskBlock{}
-			}
+			memberIndent = -1
+			methodViews[curClass] = &methodView{handlers: map[string]flaskBlock{}}
 			continue
 		}
 		if curClass != "" {
+			if memberIndent < 0 {
+				memberIndent = indent
+			}
+			if indent != memberIndent {
+				continue
+			}
+			if key, _, ok := strings.Cut(trimmed, "="); ok && strings.TrimSpace(key) == "methods" {
+				decl := trimmed
+				for j := i + 1; j < len(lines) && j <= i+15 && !reMethodsArg.MatchString(decl); j++ {
+					decl += " " + strings.TrimSpace(lines[j])
+				}
+				methodViews[curClass].methods = extractExplicitMethodsArg(decl)
+			}
 			if dm := reClassHTTPDef.FindStringSubmatch(line); dm != nil {
 				method := strings.ToUpper(dm[1])
 				body, summary, _ := extractDefBlock(lines, i)
-				methodViews[curClass][method] = flaskBlock{body: body, summary: summary}
+				methodViews[curClass].handlers[method] = flaskBlock{body: body, summary: summary}
 			}
 			continue
 		}
@@ -427,7 +461,7 @@ func scanFlaskSymbols(src string, funcBlocks map[string]flaskBlock, methodViews 
 	}
 }
 
-func collectBalancedCallArgs(lines []string, startLine, openParenCol int) (string, bool) {
+func collectBalancedCallArgs(lines []string, startLine, openParenCol int) (string, int, bool) {
 	var buf strings.Builder
 	buf.WriteString(lines[startLine][openParenCol:])
 	for j := startLine; j < len(lines) && j <= startLine+15; j++ {
@@ -458,12 +492,12 @@ func collectBalancedCallArgs(lines []string, startLine, openParenCol int) (strin
 			case ')':
 				depth--
 				if depth == 0 {
-					return s[1:k], true
+					return s[1:k], j, true
 				}
 			}
 		}
 	}
-	return "", false
+	return "", startLine, false
 }
 
 func resolveAddURLRuleTarget(argStr string, asViewVars map[string]string) (viewClass, viewFunc string) {
@@ -536,7 +570,7 @@ func splitTopLevelArgs(s string) []string {
 
 func extractExplicitMethodsArg(argStr string) []string {
 	if mm := reMethodsArg.FindStringSubmatch(argStr); mm != nil {
-		var out []string
+		out := []string{}
 		for _, sm := range reStringLit.FindAllStringSubmatch(mm[1], -1) {
 			out = append(out, strings.ToUpper(sm[1]))
 		}

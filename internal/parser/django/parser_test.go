@@ -674,3 +674,57 @@ urlpatterns = [
 		t.Errorf("missing %v", want)
 	}
 }
+
+func TestListFieldsAndOptionalGroups(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "urls.py", `class Sample(serializers.Serializer):
+    tags=serializers.ListField(child=serializers.CharField(), required=True)
+    ids=serializers.ListField(
+        child=serializers.IntegerField(),
+        allow_null=True,
+    )
+    matrix=serializers.ListField(child=serializers.ListField(child=serializers.IntegerField()))
+    flags=serializers.ListField(child=BooleanField(), write_only=True)
+class Create(generics.CreateAPIView):
+    serializer_class=Sample
+@api_view(["GET"])
+def opt(request, key): pass
+urlpatterns=[
+    path("lists/",Create.as_view()),
+    re_path(r"^opt/(?:v1/)?x/$",opt),
+    re_path(r"^multi/(?:v1/)?(?:private/)?(?P<key>\d+)/$", opt)
+]`)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"/lists": true, "/opt/x": true, "/opt/v1/x": true, "/multi/{key}": true, "/multi/private/{key}": true, "/multi/v1/{key}": true, "/multi/v1/private/{key}": true}
+	for _, ep := range c.Endpoints {
+		if !want[ep.Path] {
+			t.Errorf("unexpected %s", ep.Path)
+		}
+		delete(want, ep.Path)
+		if ep.Path != "/lists" {
+			continue
+		}
+		if ep.RequestBody == nil {
+			t.Fatal("missing body")
+		}
+		ps := ep.RequestBody.Properties
+		for k, typ := range map[string]string{"tags": "string", "ids": "integer", "matrix": "array", "flags": "boolean"} {
+			v := ps[k]
+			if v == nil || v.Type != "array" || v.Items == nil || v.Items.Type != typ {
+				t.Errorf("bad %s: %+v", k, v)
+			}
+		}
+		if ps["tags"] == nil || !ps["tags"].Required || ps["ids"] == nil || !ps["ids"].Nullable {
+			t.Errorf("field metadata %v", ps)
+		}
+		if out := ep.Responses["201"]; out == nil || out.Properties["flags"] != nil {
+			t.Error("write_only leaked")
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("missing %v", want)
+	}
+}
