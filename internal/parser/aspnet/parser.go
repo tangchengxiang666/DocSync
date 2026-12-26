@@ -272,10 +272,17 @@ func csTypeSchema(raw string) *ir.Schema {
 	}
 	nullable := strings.HasSuffix(raw, "?")
 	raw = strings.TrimSuffix(raw, "?")
+	if elem, ok := strings.CutSuffix(raw, "[]"); ok {
+		return &ir.Schema{Type: "array", Items: csTypeSchema(elem), Nullable: nullable}
+	}
 	if m := reListType.FindStringSubmatch(raw); m != nil {
-		return &ir.Schema{Type: "array", Items: csTypeSchema(m[1])}
+		return &ir.Schema{Type: "array", Items: csTypeSchema(m[1]), Nullable: nullable}
 	}
 	switch raw {
+	case "IFormFile", "Microsoft.AspNetCore.Http.IFormFile":
+		return &ir.Schema{Type: "string", Format: "binary", Nullable: nullable}
+	case "IFormFileCollection", "Microsoft.AspNetCore.Http.IFormFileCollection":
+		return &ir.Schema{Type: "array", Items: csTypeSchema("IFormFile"), Nullable: nullable}
 	case "int", "long", "short", "byte", "uint", "ulong":
 		return &ir.Schema{Type: "integer"}
 	case "float", "double", "decimal":

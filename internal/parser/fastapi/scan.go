@@ -101,6 +101,8 @@ func isDirectModel(bases []string) bool {
 
 var decoStart = regexp.MustCompile(`@(\w+)\.(get|post|put|delete|patch)\s*\(`)
 
+var statusLiteral = regexp.MustCompile(`^(?:(?:\w+\.)*HTTP_)?([1-5][0-9]{2})(?:_[A-Z][A-Z0-9_]*)?$`)
+
 func parseRoutesAdvanced(src, file string) []routeInfo {
 	var out []routeInfo
 	src = strings.ReplaceAll(src, "\r\n", "\n")
@@ -148,11 +150,19 @@ func parseRoutesAdvanced(src, file string) []routeInfo {
 			handler: strings.TrimSpace(strings.TrimPrefix(src[sigStart:popen], "def ")),
 			line:    strings.Count(src[:start], "\n") + 1, funcLine: sigLine,
 		}
+		if len(decoText) >= 2 {
+			args := decoText[1 : len(decoText)-1]
+			r.responseModel = keywordValue(args, "response_model")
+			if m := statusLiteral.FindStringSubmatch(keywordValue(args, "status_code")); m != nil {
+				r.statusCode = m[1]
+			}
+			deps := keywordValue(args, "dependencies")
+			if strings.HasPrefix(deps, "[") && strings.HasSuffix(deps, "]") {
+				r.dependencies = splitParamsAware(deps[1 : len(deps)-1])
+			}
+		}
 		if p := extractRoutePath(decoText); p != "" {
 			r.path = p
-		}
-		if rm := extractDecoKw(decoText, "response_model"); rm != "" {
-			r.responseModel = rm
 		}
 		if r.responseModel == "" {
 			if rt := extractReturnType(sig); rt != "" {
@@ -231,22 +241,6 @@ func extractRoutePath(deco string) string {
 		return m[1]
 	}
 	return ""
-}
-
-func extractDecoKw(deco, key string) string {
-	i := strings.Index(deco, key+"=")
-	if i < 0 {
-		return ""
-	}
-	rest := strings.TrimSpace(deco[i+len(key)+1:])
-	rest = strings.TrimLeft(rest, "= ")
-	parts := strings.FieldsFunc(rest, func(r rune) bool {
-		return r == ',' || r == ')'
-	})
-	if len(parts) == 0 {
-		return ""
-	}
-	return strings.Trim(parts[0], " ")
 }
 
 func extractReturnType(sig string) string {

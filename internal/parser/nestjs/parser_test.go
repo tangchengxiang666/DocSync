@@ -347,3 +347,35 @@ export class BooksController {
 		}
 	}
 }
+
+func TestIntersectionDTO(t *testing.T) {
+	dir := t.TempDir()
+	for name, src := range map[string]string{
+		"extra.ts": `export class ExtraDto {
+   tags!: string[];
+   isbn: string;
+ }`,
+		"books.controller.ts": `export class BookDto {
+   title!: string;
+   pages: number;
+ }
+ export class Combined extends IntersectionType(BookDto, PartialType(ExtraDto)) {}
+ @Controller('books')
+ export class BooksController {
+   @Post()
+   save(@Body() data: Combined) {}
+ }`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := New().ParseChanged(dir, []string{filepath.Join(dir, "extra.ts")})
+	if err != nil || len(c.Endpoints) != 1 || c.Endpoints[0].RequestBody == nil {
+		t.Fatalf("%v %+v", err, c)
+	}
+	fields := c.Endpoints[0].RequestBody.Properties
+	if len(fields) != 4 || fields["title"] == nil || !fields["title"].Required || fields["tags"] == nil || fields["tags"].Type != "array" || fields["tags"].Required || fields["isbn"].Required {
+		t.Fatalf("fields: %+v", fields)
+	}
+}

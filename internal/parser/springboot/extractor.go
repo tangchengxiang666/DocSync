@@ -255,6 +255,14 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 	if len(subPaths) == 0 {
 		subPaths = []string{""}
 	}
+	if consumes == "" {
+		for _, ann := range classMappings(td, resolver) {
+			if v := ann.Args["consumes"]; v != "" {
+				consumes = v
+				break
+			}
+		}
+	}
 	var eps []ir.Endpoint
 	for _, method := range methods {
 		for _, sp := range subPaths {
@@ -301,14 +309,6 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 			}
 			if len(patterns) > 0 || path != ep.Path {
 				pathnorm.BindPathParams(&ep, patterns)
-			}
-			if len(modelFields) > 0 && consumes == "" {
-				for _, ann := range classMappings(td, resolver) {
-					if v := ann.Args["consumes"]; v != "" {
-						consumes = v
-						break
-					}
-				}
 			}
 			bindFormOrQuery(&ep, modelFields, multipartProps, consumes)
 			rt := m.ReturnType
@@ -386,25 +386,27 @@ func paramToIR(p ParamDecl, pkg string, resolver *Resolver, imports map[string]s
 		case "PathVariable":
 			in = "path"
 			name = annParamName(ann, p.Name)
-		case "RequestParam":
-			in = "query"
-			name = annParamName(ann, p.Name)
-			required = !annHas(ann, "defaultValue")
-			if v, ok := ann.Args["required"]; ok {
-				required = strings.EqualFold(trimQuotes(v), "true")
+		case "RequestParam", "RequestHeader", "CookieValue":
+			switch ann.Name {
+			case "RequestParam":
+				in = "query"
+			case "RequestHeader":
+				in = "header"
+			case "CookieValue":
+				in = "cookie"
 			}
-		case "RequestHeader":
-			in = "header"
 			name = annParamName(ann, p.Name)
-			if v, ok := ann.Args["required"]; ok {
-				required = strings.EqualFold(trimQuotes(v), "true")
-			}
+			required = !annHas(ann, "defaultValue") && !strings.EqualFold(trimQuotes(ann.Args["required"]), "false")
 		case "RequestBody":
 			return nil
 		}
 	}
 	if in == "" {
 		return nil
+	}
+	if simpleTypeName(p.Type.Name) == "Optional" && len(p.Type.Args) == 1 {
+		p.Type = p.Type.Args[0]
+		required = in == "path"
 	}
 	sch := resolver.JavaTypeToSchema(p.Type, pkg, imports, star, nil, 0)
 	desc := paramDescription(p.Anns)

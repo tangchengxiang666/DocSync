@@ -334,3 +334,68 @@ public class UsersController : ControllerBase {
 		t.Errorf("missing %v", want)
 	}
 }
+
+func TestFormHeaderAndArrayBinding(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, dir, "FilesController.cs", `[ApiController]
+[Route("api/[controller]")]
+public class FilesController : ControllerBase {
+ [HttpPost("form")]
+ public IActionResult Save([FromForm] CreateDto data) => Ok();
+ [HttpPost("upload")]
+ public IActionResult Upload(IFormFile file, [FromForm(Name="title")] string label, [FromQuery] bool flag) => Ok();
+ [HttpPost("many")]
+ public IActionResult Many([FromForm] IFormFile[] files) => Ok();
+ [HttpGet("hdr")]
+ public IActionResult Get([FromHeader(Name = "X-Token")] string token, [FromHeader] string UserAgent) => Ok();
+ [HttpGet("arr")]
+ public IActionResult Arr([FromQuery] string[] tags,[FromQuery] int[]? ids,[FromQuery] List<string> controls) => Ok();
+}
+public class CreateDto {
+ [FromForm(Name="user")] public string Name { get; set; }
+ [Required] public int Age { get; set; }
+ [BindNever] public string Secret { get; set; }
+}`)
+	c, err := New().Parse(dir)
+	if err != nil || len(c.Endpoints) != 5 {
+		t.Fatalf("%v %+v", err, c)
+	}
+	for _, ep := range c.Endpoints {
+		ps := ep.Parameters
+		if ep.Method == "POST" && ep.RequestBody == nil {
+			t.Errorf("body missing %s", ep.Path)
+			continue
+		}
+		switch ep.Path {
+		case "/api/Files/form":
+			fields := ep.RequestBody.Properties
+			if ep.RequestContentType != "application/x-www-form-urlencoded" || len(fields) != 2 || fields["user"] == nil || fields["Age"] == nil || !fields["Age"].Required {
+				t.Errorf("form %+v", ep)
+			}
+		case "/api/Files/upload":
+			fields := ep.RequestBody.Properties
+			if ep.RequestContentType != "multipart/form-data" || fields["file"] == nil || fields["file"].Format != "binary" || fields["title"] == nil || len(ps) != 1 || ps[0].Name != "flag" {
+				t.Errorf("upload %+v", ep)
+			}
+		case "/api/Files/many":
+			f := ep.RequestBody.Properties["files"]
+			if f == nil || f.Type != "array" || f.Items == nil || f.Items.Format != "binary" || ep.RequestContentType != "multipart/form-data" {
+				t.Error("file array")
+			}
+		case "/api/Files/hdr":
+			if len(ps) != 2 || ps[0].Required || ps[1].Required || ps[0].Name != "X-Token" || ps[0].In != "header" || ps[1].Key() != "header.useragent" {
+				t.Errorf("headers %+v", ps)
+			}
+		case "/api/Files/arr":
+			if len(ps) != 3 {
+				t.Fatal(ps)
+			}
+			for i, typ := range []string{"string", "integer", "string"} {
+				s := ps[i].Schema
+				if s.Type != "array" || s.Items == nil || s.Items.Type != typ {
+					t.Errorf("param %d %+v", i, s)
+				}
+			}
+		}
+	}
+}

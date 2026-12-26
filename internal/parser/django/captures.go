@@ -74,3 +74,27 @@ func nameCaptures(raw string, args []string) string {
 	}
 	return b.String()
 }
+
+// Enumerate only finite literal segments. Limit combinations to keep scans
+// bounded even when the URL pattern comes from an untrusted source tree.
+var optionalSegment = regexp.MustCompile(`\(\?:([a-zA-Z0-9_/-]+)\)\?`)
+
+func expandOptionalGroups(raw string) []string {
+	groups := optionalSegment.FindAllStringSubmatchIndex(raw, 7)
+	if len(groups) == 0 || len(groups) > 6 {
+		return []string{raw}
+	}
+	paths := []string{""}
+	last := 0
+	for _, m := range groups {
+		for i, path := range paths {
+			paths[i] = path + raw[last:m[0]]
+			paths = append(paths, paths[i]+raw[m[2]:m[3]])
+		}
+		last = m[1]
+	}
+	for i := range paths {
+		paths[i] += raw[last:]
+	}
+	return paths
+}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/parser/mounts"
+	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pymounts"
 )
 
@@ -130,8 +131,12 @@ func viewDeclaration(line, body string, indent int) (string, string) {
 	default:
 		return line, body
 	}
-	for body != "" && !strings.HasSuffix(line, end) {
-		if !strings.HasPrefix(line, "@") && strings.Contains(line, end) {
+	for body != "" {
+		if strings.HasPrefix(line, "(") {
+			if pathnorm.ConstraintEnd(line[1:], '(', ')') >= 0 {
+				break
+			}
+		} else if strings.HasSuffix(line, end) || (!strings.HasPrefix(line, "@") && strings.Contains(line, end)) {
 			break
 		}
 		next, rest, _ := strings.Cut(body, "\n")

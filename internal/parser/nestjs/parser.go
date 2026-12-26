@@ -28,12 +28,11 @@ type tsField struct {
 }
 
 type tsType struct {
-	name       string
-	kind       string // class, interface
-	bases      []string
-	transforms []dtoTransform
-	fields     []tsField
-	file       string
+	name   string
+	kind   string // class, interface
+	bases  []dtoBase
+	fields []tsField
+	file   string
 }
 
 type methodRoute struct {
@@ -123,14 +122,13 @@ func parseTypes(src, file string, idx map[string]*tsType) {
 	for _, m := range typeRe.FindAllStringSubmatchIndex(activeSource(src), -1) {
 		tt := &tsType{name: src[m[4]:m[5]], kind: src[m[2]:m[3]], file: file}
 		if m[6] >= 0 {
-			if base, ops := mappedBase(src[m[6]:], 0); len(ops) > 0 {
-				tt.bases = []string{base}
-				tt.transforms = ops
+			if mappedCall.MatchString(src[m[6]:]) {
+				tt.bases = mappedBases(src[m[6]:], 0)
 			} else {
 				for _, b := range strings.Split(src[m[6]:m[7]], ",") {
 					b = strings.TrimSpace(strings.Split(b, "<")[0])
 					if b != "" {
-						tt.bases = append(tt.bases, b)
+						tt.bases = append(tt.bases, dtoBase{name: b})
 					}
 				}
 			}
@@ -518,10 +516,14 @@ func typeSchema(idx map[string]*tsType, name string, visited map[string]bool, de
 	defer delete(visited, name)
 	sch := &ir.Schema{Name: tt.name, Type: "object", Properties: map[string]*ir.Schema{}}
 	for _, b := range tt.bases {
-		mergeProps(sch, typeSchema(idx, b, visited, depth+1))
-	}
-	for _, op := range tt.transforms {
-		op.apply(sch.Properties)
+		base := typeSchema(idx, b.name, visited, depth+1)
+		if base == nil {
+			continue
+		}
+		for _, op := range b.transforms {
+			op.apply(base.Properties)
+		}
+		mergeProps(sch, base)
 	}
 	for _, f := range tt.fields {
 		key := f.name
@@ -690,9 +692,7 @@ func routeUsesDirtyTypes(r methodRoute, idx map[string]*tsType, dset map[string]
 	forward := map[string][]string{}
 	for name, tt := range idx {
 		for _, b := range tt.bases {
-			if b != "" {
-				forward[name] = append(forward[name], b)
-			}
+			forward[name] = append(forward[name], b.name)
 		}
 		for _, f := range tt.fields {
 			forward[name] = append(forward[name], strings.TrimSuffix(strings.TrimSpace(f.typ), "[]"))

@@ -39,6 +39,8 @@ type routeInfo struct {
 	path          string
 	routerVar     string
 	responseModel string
+	statusCode    string
+	dependencies  []string
 	file          string
 	line          int
 	params        []string
@@ -84,10 +86,12 @@ func parse(srcDir string, changed []string) (*ir.Contract, error) {
 	}
 	idx := resolveModelClasses(raw)
 	graph := pymounts.FastAPI(paths, sources)
+	deps := indexDependencies(sources)
 	var mounted []routeInfo
 	for _, r := range routes {
 		filter := dirty
-		if dirty != nil && !dirty[r.file] && routeUsesDirtyModels(r, idx, dirty) {
+		depChanged := deps.expand(&r, dirty)
+		if dirty != nil && !dirty[r.file] && (depChanged || routeUsesDirtyModels(r, idx, dirty)) {
 			filter = nil
 		}
 		for _, prefix := range graph.Prefixes(mounts.Node{File: r.file, Name: r.routerVar}, filter) {
@@ -247,13 +251,21 @@ func buildEndpoints(idx map[string]*pyClass, routes []routeInfo) []ir.Endpoint {
 			SourceFile: r.file,
 			MethodName: r.handler,
 			Line:       r.line,
-			Responses:  map[string]*ir.Schema{"200": {Type: "object"}},
 		}
-		if r.responseModel != "" {
-			if sch := modelSchema(idx, strings.TrimSpace(r.responseModel), map[string]bool{}, 0); sch != nil {
-				ep.Responses["200"] = sch
+		code := r.statusCode
+		if code == "" {
+			code = "200"
+		}
+		var response *ir.Schema
+		if code != "204" && code != "205" && code != "304" && code[0] != '1' {
+			response = &ir.Schema{Type: "object"}
+			if r.responseModel != "" {
+				if sch := modelSchema(idx, strings.TrimSpace(r.responseModel), map[string]bool{}, 0); sch != nil {
+					response = sch
+				}
 			}
 		}
+		ep.Responses = map[string]*ir.Schema{code: response}
 		bindParameters(idx, r.params, &ep)
 		ep.EnsurePathParams()
 		eps = append(eps, ep)

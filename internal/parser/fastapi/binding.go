@@ -29,6 +29,18 @@ func bindParameters(idx map[string]*pyClass, params []string, ep *ir.Endpoint) {
 			}
 		}
 	}
+	// Multiple dependencies can expose the same external parameter.
+	if len(ep.Parameters) > 1 {
+		seen := map[string]bool{}
+		unique := ep.Parameters[:0]
+		for _, p := range ep.Parameters {
+			if key := p.Key(); !seen[key] {
+				seen[key] = true
+				unique = append(unique, p)
+			}
+		}
+		ep.Parameters = unique
+	}
 	if len(fields) == 0 {
 		return
 	}

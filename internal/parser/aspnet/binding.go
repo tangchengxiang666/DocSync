@@ -8,8 +8,8 @@ import (
 )
 
 type queryModel struct {
-	fields           []ir.Parameter
-	hasBindingSource bool
+	fields, formFields []ir.Parameter
+	hasBindingSource   bool
 }
 
 type queryModels map[string]*queryModel
@@ -44,22 +44,27 @@ func (q queryModels) add(model, attrs, typ, name string) {
 	if strings.Contains(attrs, "BindNever") {
 		return
 	}
+	source := ""
 	if m := reBinding.FindStringSubmatch(attrs); m != nil {
 		q[model].hasBindingSource = true
-		if m[1] != "Query" {
-			return
-		}
+		source = m[1]
 		if m[2] != "" {
 			name = m[2]
 		}
 	}
-	q[model].fields = append(q[model].fields, queryParameter(attrs, typ, name))
+	field := boundParameter(attrs, typ, name, "query")
+	if source == "" || source == "Query" {
+		q[model].fields = append(q[model].fields, field)
+	}
+	if source == "" || source == "Form" {
+		q[model].formFields = append(q[model].formFields, field)
+	}
 }
 
-func queryParameter(attrs, typ, name string) ir.Parameter {
+func boundParameter(attrs, typ, name, in string) ir.Parameter {
 	s := csTypeSchema(typ)
 	s.Nullable = strings.HasSuffix(typ, "?")
-	return ir.Parameter{Name: name, In: "query", Schema: s, Required: reRequired.MatchString(attrs)}
+	return ir.Parameter{Name: name, In: in, Schema: s, Required: reRequired.MatchString(attrs)}
 }
 
 // parameterList starts at the opening parenthesis. Attributes may have their
@@ -106,6 +111,7 @@ func parameterParts(raw string) (attrs, typ, name string, hasDefault bool) {
 }
 
 func bindParameters(ep *ir.Endpoint, raw string, apiController bool, models map[string]*ir.Schema, queries queryModels) {
+	var form []ir.Parameter
 	for _, part := range splitTopLevelCommas(raw) {
 		attrs, typ, name, _ := parameterParts(part)
 		if name == "" {
@@ -120,21 +126,34 @@ func bindParameters(ep *ir.Endpoint, raw string, apiController bool, models map[
 			}
 		}
 		model := queries[key]
+		if source == "" && strings.Contains(typ, "IFormFile") && isFileSchema(csTypeSchema(typ)) {
+			source = "Form"
+		}
 		// Binding attributes on model properties suppress implicit body binding.
 		if source == "" && apiController && model != nil && model.hasBindingSource {
 			source = "Query"
 		}
 		switch source {
-		case "Query":
-			if model != nil {
-				for _, field := range model.fields {
-					if alias != "" {
-						field.Name = alias + "." + field.Name
-					}
+		case "Query", "Form", "Header":
+			in := strings.ToLower(source)
+			if source == "Header" || model == nil {
+				field := boundParameter(attrs, typ, name, in)
+				if source == "Form" {
+					form = append(form, field)
+				} else {
 					ep.Parameters = append(ep.Parameters, field)
 				}
-			} else {
-				ep.Parameters = append(ep.Parameters, queryParameter(attrs, typ, name))
+				continue
+			}
+			fields, dest := model.fields, &ep.Parameters
+			if source == "Form" {
+				fields, dest = model.formFields, &form
+			}
+			for _, field := range fields {
+				if alias != "" {
+					field.Name = alias + "." + field.Name
+				}
+				*dest = append(*dest, field)
 			}
 		case "Route":
 			ep.Parameters = mergePathParam(ep.Parameters, name, csTypeSchema(typ))
@@ -154,4 +173,23 @@ func bindParameters(ep *ir.Endpoint, raw string, apiController bool, models map[
 			}
 		}
 	}
+
+	if len(form) == 0 || ep.RequestBody != nil {
+		return
+	}
+	ep.RequestContentType = "application/x-www-form-urlencoded"
+	fields := make(map[string]*ir.Schema, len(form))
+	for _, p := range form {
+		field := *p.Schema
+		field.Required = p.Required
+		fields[p.Name] = &field
+		if isFileSchema(&field) {
+			ep.RequestContentType = "multipart/form-data"
+		}
+	}
+	ep.RequestBody = &ir.Schema{Type: "object", Properties: fields}
+}
+
+func isFileSchema(s *ir.Schema) bool {
+	return s != nil && (s.Format == "binary" || s.Type == "array" && isFileSchema(s.Items))
 }

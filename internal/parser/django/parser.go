@@ -181,18 +181,19 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 				mounted = graph.Prefixes(root, nil)
 			}
 			for _, prefix := range mounted {
-				raw := ir.JoinPaths(prefix, stripAnchors(m[1]))
-				if strings.HasPrefix(m[0], "re_path") || strings.Contains(prefix, "(") {
-					raw = nameCaptures(raw, viewArgs[view])
-				}
-				for _, method := range methods {
-					ep := ir.Endpoint{Method: method, Path: normPath(raw), SourceFile: f, Line: lineNumberAt(text, m[0]), MethodName: view}
-					if asView {
-						ep.Controller, ep.MethodName = view, strings.ToLower(method)
-						ser.bind(&ep, list && method == "GET")
+				for _, raw := range expandOptionalGroups(ir.JoinPaths(prefix, stripAnchors(m[1]))) {
+					if strings.HasPrefix(m[0], "re_path") || strings.Contains(prefix, "(") {
+						raw = nameCaptures(raw, viewArgs[view])
 					}
-					attachDjangoPathParams(&ep, raw)
-					routes = append(routes, ep)
+					for _, method := range methods {
+						ep := ir.Endpoint{Method: method, Path: normPath(raw), SourceFile: f, Line: lineNumberAt(text, m[0]), MethodName: view}
+						if asView {
+							ep.Controller, ep.MethodName = view, strings.ToLower(method)
+							ser.bind(&ep, list && method == "GET")
+						}
+						attachDjangoPathParams(&ep, raw)
+						routes = append(routes, ep)
+					}
 				}
 			}
 		}
@@ -219,7 +220,9 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 			for _, prefix := range mounted {
 				for _, path := range paths {
 					raw := ir.JoinPaths(ir.JoinPaths(prefix, path), stripAnchors(m[2]))
-					addViewSet(&routes, raw, f, lineNumberAt(text, m[0]), view, serializers[vs.serializer], vs.actions)
+					for _, expanded := range expandOptionalGroups(raw) {
+						addViewSet(&routes, expanded, f, lineNumberAt(text, m[0]), view, serializers[vs.serializer], vs.actions)
+					}
 				}
 			}
 		}
@@ -309,24 +312,6 @@ func attachDjangoPathParams(ep *ir.Endpoint, rawPath string) {
 			Name: name, In: "path", Required: true, Schema: &ir.Schema{Type: typ},
 		})
 	}
-}
-
-func fieldSchema(kind, args string) *ir.Schema {
-	s := &ir.Schema{Required: strings.Contains(args, "required=True")}
-	switch {
-	case strings.Contains(kind, "Integer"):
-		s.Type = "integer"
-	case strings.Contains(kind, "Boolean"):
-		s.Type = "boolean"
-	case strings.Contains(kind, "Decimal"), strings.Contains(kind, "Float"):
-		s.Type = "number"
-	default:
-		s.Type = "string"
-	}
-	if strings.Contains(args, "allow_null=True") {
-		s.Nullable = true
-	}
-	return s
 }
 
 func cloneSch(s *ir.Schema) *ir.Schema {
