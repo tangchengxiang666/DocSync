@@ -14,6 +14,8 @@ type Contract struct {
 
 // Endpoint describes one HTTP operation.
 type Endpoint struct {
+	SyntheticPathNames  map[string]bool // Unnamed non-capturing regex segments, never real argument names.
+	RouteApproximate    bool            // static route contains a fallback or representative expansion
 	Method              string
 	Path                string
 	Summary             string
@@ -21,7 +23,7 @@ type Endpoint struct {
 	MethodName          string // named route handler, empty for anonymous functions
 	RequestBodyRequired *bool  // nil when the framework does not establish this
 	Parameters          []Parameter
-	APIKeyHeaders       []APIKeyHeader
+	Security            []SecurityRequirement
 	// FormQueryNames records Spring fields that also accept query input.
 	FormQueryNames     []string
 	RequestBody        *Schema
@@ -31,10 +33,29 @@ type Endpoint struct {
 	Line               int
 }
 
-// APIKeyHeader is an OpenAPI apiKey security scheme, not an ordinary header parameter.
-type APIKeyHeader struct {
-	Scheme, Name string
-	Optional     bool
+// SecurityRequirement keeps the scheme definition separate from the scopes
+// requested by this operation. Never copy application credentials here.
+type SecurityRequirement struct {
+	ID         string
+	Definition SecurityScheme
+	Scopes     []string
+	Optional   bool
+}
+
+type SecurityScheme struct {
+	Type         string               `json:"type" yaml:"type"`
+	In           string               `json:"in,omitempty" yaml:"in,omitempty"`
+	Name         string               `json:"name,omitempty" yaml:"name,omitempty"`
+	Scheme       string               `json:"scheme,omitempty" yaml:"scheme,omitempty"`
+	BearerFormat string               `json:"bearerFormat,omitempty" yaml:"bearerFormat,omitempty"`
+	Flows        map[string]OAuthFlow `json:"flows,omitempty" yaml:"flows,omitempty"`
+}
+
+type OAuthFlow struct {
+	AuthorizationURL string            `json:"authorizationUrl,omitempty" yaml:"authorizationUrl,omitempty"`
+	TokenURL         string            `json:"tokenUrl,omitempty" yaml:"tokenUrl,omitempty"`
+	RefreshURL       string            `json:"refreshUrl,omitempty" yaml:"refreshUrl,omitempty"`
+	Scopes           map[string]string `json:"scopes" yaml:"scopes"`
 }
 
 // Parameter is a path, query, header, or cookie parameter.

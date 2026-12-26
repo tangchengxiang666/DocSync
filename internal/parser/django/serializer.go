@@ -1,7 +1,9 @@
 package django
 
 import (
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
@@ -13,6 +15,8 @@ import (
 type serializer struct {
 	input, output *ir.Schema
 	directional   bool
+	nested        bool
+	fields        []serializerField
 }
 
 func newSerializer(name string) *serializer {
@@ -29,11 +33,11 @@ var (
 	writeOnlyField = regexp.MustCompile(`(?:^|,)\s*write_only\s*=\s*True\b`)
 )
 
-var childField = regexp.MustCompile(`(?:^|,)\s*child\s*=\s*(?:\w+\.)*(\w*Field|ListSerializer)\s*\(`)
+var childField = regexp.MustCompile(`(?:^|,)\s*child\s*=\s*(?:\w+\.)*(\w*Field|\w*Serializer)\s*\(`)
 
 // Return only the outer arguments for metadata such as read_only. A child
 // field's options describe array elements, not the list itself.
-func fieldSchema(kind, args string, depth int) (*ir.Schema, string) {
+func fieldSchema(kind, args string, depth int, resolve func(string) *ir.Schema) (*ir.Schema, string) {
 	s := &ir.Schema{Type: "string"}
 	switch {
 	case kind == "ListField" || kind == "ListSerializer" || kind == "DictField":
@@ -41,7 +45,7 @@ func fieldSchema(kind, args string, depth int) (*ir.Schema, string) {
 		if m := childField.FindStringSubmatchIndex(args); m != nil && depth < 32 {
 			tail := args[m[1]:]
 			if end := pathnorm.ConstraintEnd(tail, '(', ')'); end >= 0 {
-				child, _ = fieldSchema(args[m[2]:m[3]], tail[:end], depth+1)
+				child, _ = fieldSchema(args[m[2]:m[3]], tail[:end], depth+1, resolve)
 				args = args[:m[0]] + tail[end+1:]
 			}
 		}
@@ -54,6 +58,14 @@ func fieldSchema(kind, args string, depth int) (*ir.Schema, string) {
 			}
 			s.Type = "array"
 			s.Items = child
+		}
+	case strings.HasSuffix(kind, "Serializer"):
+		s = resolve(kind)
+		if s == nil {
+			s = &ir.Schema{Type: "object"}
+		}
+		if manyField.MatchString(args) {
+			s = &ir.Schema{Type: "array", Items: s}
 		}
 	case kind == "MultipleChoiceField":
 		s.Type = "array"
@@ -76,16 +88,63 @@ func fieldSchema(kind, args string, depth int) (*ir.Schema, string) {
 	return s, args
 }
 
+type serializerField struct{ name, kind, args string }
+
+var manyField = regexp.MustCompile(`(?:^|,)\s*many\s*=\s*True\b`)
+
 func (s *serializer) add(name, kind, args string) {
-	f, args := fieldSchema(kind, args, 0)
-	readOnly := readOnlyField.MatchString(args) || kind == "ReadOnlyField" || kind == "SerializerMethodField"
-	writeOnly := writeOnlyField.MatchString(args)
-	s.directional = s.directional || readOnly || writeOnly
-	if !readOnly {
-		s.input.Properties[name] = f
+	if kind != "HiddenField" {
+		s.fields = append(s.fields, serializerField{name, kind, args})
 	}
-	if !writeOnly {
-		s.output.Properties[name] = f
+}
+
+// Index first so forward references and fields in other modules can resolve.
+// Resolve input and output independently to keep nested secrets out of responses.
+func resolveSerializers(all map[string]*serializer, dirty map[string]bool) {
+	active := map[string]bool{}
+	done := map[string]bool{}
+	var build func(string, int)
+	build = func(name string, depth int) {
+		s := all[name]
+		if s == nil || done[name] || active[name] || depth >= 32 {
+			return
+		}
+		active[name] = true
+		for _, f := range s.fields {
+			resolve := func(child string) *ir.Schema {
+				s.nested = true
+				build(child, depth+1)
+				dirty[name] = dirty[name] || dirty[child]
+				if done[child] {
+					return cloneSch(all[child].input)
+				}
+				return nil
+			}
+			input, args := fieldSchema(f.kind, f.args, 0, resolve)
+			readOnly := readOnlyField.MatchString(args) || f.kind == "ReadOnlyField" || f.kind == "SerializerMethodField"
+			writeOnly := writeOnlyField.MatchString(args)
+			s.directional = s.directional || readOnly || writeOnly
+			if !readOnly {
+				s.input.Properties[f.name] = input
+			}
+			if !writeOnly {
+				output, _ := fieldSchema(f.kind, f.args, 0, func(child string) *ir.Schema {
+					if done[child] {
+						return cloneSch(all[child].output)
+					}
+					return nil
+				})
+				s.output.Properties[f.name] = output
+			}
+		}
+		if s.directional || s.nested {
+			s.input.Name += "Request"
+		}
+		done[name] = true
+		delete(active, name)
+	}
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		build(name, 0)
 	}
 }
 
@@ -95,13 +154,10 @@ func (s *serializer) bind(ep *ir.Endpoint, list bool) {
 	}
 	if methodAllowsBody(ep.Method) {
 		ep.RequestBody = cloneSch(s.input)
-		if s.directional {
-			ep.RequestBody.Name += "Request"
-		}
 	}
 	// An undirected serializer alone is not evidence of a response body.
 	// Keep request-only contracts unchanged when no output intent is declared.
-	if !s.directional || ep.Method == "DELETE" || len(s.output.Properties) == 0 {
+	if (!s.directional && !s.nested) || ep.Method == "DELETE" || len(s.output.Properties) == 0 {
 		return
 	}
 	out := cloneSch(s.output)

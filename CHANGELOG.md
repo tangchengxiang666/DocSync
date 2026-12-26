@@ -2,6 +2,20 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.7.8] - 2026-12-26
+
+### Fixed
+- **Django / DRF** keeps complex non-capturing routes, expands finite repetitions, character classes and optional characters, and unescapes slashes. Nested serializers work with `many=True` and `ListSerializer(child=...)`. Request and response schemas exclude `HiddenField`.
+- **FastAPI** follows callable dependency instances through `__call__` and exports query/cookie API keys, HTTP bearer and literal OAuth2 flows and scopes. Patch application checks for conflicting shared schemes.
+- **Spring Boot** infers unannotated simple inputs and DELETE model attributes, unwraps optional upload parts, emits optional matrix path variants, and reads explicit `ResponseEntity` results. The AST cache is invalidated on upgrade.
+- **ASP.NET Core** interprets enum values by binding source and converter, distinguishes inferred body collections from query parameters, and preserves Created, Accepted and NoContent results.
+- **NestJS** handles defaulted query parameters and single/multiple file interceptors, including fields in the same multipart request. POST defaults to 201 unless overridden.
+- **Gin, Flask and Express** recognize header struct bindings, list-valued query access, Flask response tuple status codes, and literal bracket access on `req.query`.
+
+### Validation and limits
+- Eight framework fixtures cover 59 operations in the regression suite, including JSON/YAML patch round trips.
+- Django regex expansion is bounded at 64 variants. Inexact routes carry `x-docsync-approximate-route` and a CLI diagnostic. Check the source location before syncing. Existing documented names are retained for synthetic placeholders.
+
 ## [v0.7.7] - 2026-12-26
 
 ### Fixed

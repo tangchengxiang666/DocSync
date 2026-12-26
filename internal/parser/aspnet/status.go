@@ -7,7 +7,8 @@ import (
 
 var (
 	resultStatus = regexp.MustCompile(`(?:\breturn\s+|=>\s*)(?:this\.)?StatusCode\s*\(\s*(?:StatusCodes\.Status([1-5]\d\d)\w+|([1-5]\d\d))\s*[,)]`)
-	resultOK     = regexp.MustCompile(`(?:\breturn\s+|=>\s*)(?:this\.)?Ok\s*\(`)
+	resultHelper = regexp.MustCompile(`(?:\breturn\s+|=>\s*)(?:this\.)?(Ok|Created|CreatedAtAction|CreatedAtRoute|Accepted|AcceptedAtAction|AcceptedAtRoute|NoContent)\s*\(`)
+	helperCodes  = map[string]string{"Ok": "200", "Created": "201", "CreatedAtAction": "201", "CreatedAtRoute": "201", "Accepted": "202", "AcceptedAtAction": "202", "AcceptedAtRoute": "202", "NoContent": "204"}
 )
 
 // Read just this action, including expression-bodied methods. Ignore quoted
@@ -69,8 +70,8 @@ outer:
 	for _, m := range resultStatus.FindAllStringSubmatch(body, -1) {
 		codes = append(codes, m[1]+m[2])
 	}
-	if len(codes) > 0 && resultOK.MatchString(body) {
-		codes = append(codes, "200")
+	for _, m := range resultHelper.FindAllStringSubmatch(body, -1) {
+		codes = append(codes, helperCodes[m[1]])
 	}
 	return codes
 }

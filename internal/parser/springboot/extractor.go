@@ -276,6 +276,7 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 			}
 			var multipartProps map[string]*ir.Schema
 			var modelFields map[string]*ir.Schema
+			var optionalMatrix []string
 			for _, p := range m.Params {
 				if skipParam(p) {
 					continue
@@ -290,6 +291,10 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 				if par := paramToIR(p, td.Package, resolver, imports, star); par != nil {
 					if par.Style == "matrix" {
 						ep.Path = matrixPath(ep.Path, p, par.Name)
+						if !par.Required {
+							optionalMatrix = append(optionalMatrix, par.Name)
+							par.Required = true
+						}
 					}
 					ep.Parameters = append(ep.Parameters, *par)
 					continue
@@ -298,7 +303,7 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 					ep.RequestBody, ep.RequestBodyRequired = body, &required
 					continue
 				}
-				if bindsModel(p, method) {
+				if bindsModel(p) {
 					schema := resolver.JavaTypeToSchema(p.Type, td.Package, imports, star, nil, 0)
 					if schema != nil && len(schema.Properties) > 0 {
 						if modelFields == nil {
@@ -319,8 +324,14 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 			if !isVoid(m.ReturnType) {
 				response = resolver.JavaTypeToSchema(m.ReturnType, td.Package, imports, star, nil, 0)
 			}
-			httpstatus.Set(&ep, responseStatus(m.Anns, td.Anns), response)
-			eps = append(eps, ep)
+			if len(m.ResponseCodes) > 0 {
+				for _, code := range m.ResponseCodes {
+					httpstatus.Set(&ep, code, response)
+				}
+			} else {
+				httpstatus.Set(&ep, responseStatus(m.Anns, td.Anns), response)
+			}
+			eps = append(eps, matrixVariants(ep, optionalMatrix)...)
 		}
 	}
 	return eps
@@ -427,6 +438,7 @@ func paramToIR(p ParamDecl, pkg string, resolver *Resolver, imports map[string]s
 		case "PathVariable", "MatrixVariable":
 			if ann.Name == "MatrixVariable" {
 				style = "matrix"
+				required = !annHas(ann, "defaultValue") && !strings.EqualFold(trimQuotes(ann.Args["required"]), "false")
 			}
 			in = "path"
 			name = annParamName(ann, p.Name)
@@ -445,12 +457,35 @@ func paramToIR(p ParamDecl, pkg string, resolver *Resolver, imports map[string]s
 			return nil
 		}
 	}
+	optional := unwrapOptional(&p)
 	if in == "" {
-		return nil
+		if !bindsModel(p) {
+			return nil
+		}
+		for _, a := range p.Anns {
+			if a.Name == "ModelAttribute" {
+				return nil
+			}
+		}
+		// Default RequestParam resolution accepts simple properties and their
+		// arrays. A List<T> without @RequestParam uses a different resolver.
+		jt := p.Type
+		if simpleTypeName(jt.Name) == "Array" && len(jt.Args) == 1 {
+			jt = jt.Args[0]
+		}
+		switch mapPrimitive(jt.Name) {
+		case "boolean", "number", "string", "integer":
+		default:
+			ti := resolver.ResolveSimple(jt.Name, pkg, imports, star)
+			if ti == nil || ti.Decl.Kind != "enum" {
+				return nil
+			}
+		}
+		name, in = p.Name, "query"
+		required = false
 	}
-	if simpleTypeName(p.Type.Name) == "Optional" && len(p.Type.Args) == 1 {
-		p.Type = p.Type.Args[0]
-		required = in == "path"
+	if optional {
+		required = in == "path" && style != "matrix"
 	}
 	sch := resolver.JavaTypeToSchema(p.Type, pkg, imports, star, nil, 0)
 	desc := paramDescription(p.Anns)
@@ -485,6 +520,7 @@ func bodySchema(p ParamDecl, pkg string, resolver *Resolver, imports map[string]
 }
 
 func multipartParamSchema(p ParamDecl, pkg string, resolver *Resolver, imports map[string]string, star []string) (string, *ir.Schema, bool) {
+	optional := unwrapOptional(&p)
 	isPartAnn := false
 	partName := p.Name
 	required := true
@@ -516,7 +552,7 @@ func multipartParamSchema(p ParamDecl, pkg string, resolver *Resolver, imports m
 	} else {
 		sch = resolver.JavaTypeToSchema(p.Type, pkg, imports, star, nil, 0)
 	}
-	sch.Required = required
+	sch.Required = required && !optional
 	if desc := paramDescription(p.Anns); desc != "" && sch.Description == "" {
 		sch.Description = desc
 	}
@@ -536,4 +572,36 @@ func isMultipartFileType(jt JavaType) bool {
 func isVoid(jt JavaType) bool {
 	n := simpleTypeName(jt.Name)
 	return n == "" || n == "void" || n == "Void" || n == "Unit"
+}
+
+func unwrapOptional(p *ParamDecl) bool {
+	if simpleTypeName(p.Type.Name) != "Optional" || len(p.Type.Args) != 1 {
+		return false
+	}
+	p.Type = p.Type.Args[0]
+	return true
+}
+
+// OpenAPI path parameters are always required. Model omission with a
+// separate template and never emit a dangling path parameter.
+func matrixVariants(ep ir.Endpoint, names []string) []ir.Endpoint {
+	variants := []ir.Endpoint{ep}
+	for _, name := range names {
+		if len(variants) >= 64 {
+			variants[0].RouteApproximate = true
+			break
+		}
+		for _, prev := range variants {
+			next := prev
+			next.Path = strings.Replace(prev.Path, "{"+name+"}", "", 1)
+			next.Parameters = nil
+			for _, p := range prev.Parameters {
+				if p.Style != "matrix" || p.Name != name {
+					next.Parameters = append(next.Parameters, p)
+				}
+			}
+			variants = append(variants, next)
+		}
+	}
+	return variants
 }

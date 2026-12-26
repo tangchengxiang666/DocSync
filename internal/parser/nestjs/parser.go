@@ -37,17 +37,19 @@ type tsType struct {
 }
 
 type methodRoute struct {
-	controller string
-	handler    string
-	method     string
-	path       string
-	patterns   map[string]string
-	file       string
-	line       int
-	params     string
-	returnType string
-	okType     string
-	statusCode string
+	controller  string
+	handler     string
+	method      string
+	path        string
+	patterns    map[string]string
+	file        string
+	line        int
+	params      string
+	returnType  string
+	okType      string
+	statusCode  string
+	uploadField string
+	multiple    bool
 }
 
 func (p *Parser) Parse(srcDir string) (*ir.Contract, error) {
@@ -205,7 +207,7 @@ func parseController(src, file string) []methodRoute {
 	var routes []methodRoute
 	methodRe := regexp.MustCompile(`@(Get|Post|Put|Delete|Patch)\s*\(`)
 	lines := strings.Split(scan, "\n")
-	rawLines := strings.Split(src, "\n")
+
 	for i, line := range lines {
 		if class := controllerClass.FindStringSubmatch(line); class != nil {
 			controller = class[1]
@@ -227,7 +229,9 @@ func parseController(src, file string) []methodRoute {
 		if len(methodPaths) == 0 {
 			methodPaths = []string{strings.TrimSpace(arg)}
 		}
-		params, ret, handler := collectMethodSig(rawLines, i)
+		decorators, signature := handlerParts(lines, i)
+		params, ret, handler := collectMethodSig(signature)
+		upload, multi := uploadInfo(decorators)
 		okType := ""
 		for _, l := range lines[max(0, i-3):i] {
 			if strings.Contains(l, "@ApiOkResponse") {
@@ -240,12 +244,14 @@ func parseController(src, file string) []methodRoute {
 					method:     strings.ToUpper(m[1]),
 					path:       ir.JoinPaths(cp, mp),
 					controller: controller, handler: handler,
-					file:       file,
-					line:       i + 1,
-					params:     params,
-					returnType: ret,
-					okType:     okType,
-					statusCode: handlerStatus(lines, i),
+					file:        file,
+					line:        i + 1,
+					params:      params,
+					returnType:  ret,
+					okType:      okType,
+					statusCode:  handlerStatus(decorators),
+					uploadField: upload,
+					multiple:    multi,
 				})
 			}
 		}
@@ -354,85 +360,83 @@ func extractQuotedPaths(raw string) []string {
 
 var httpCodeDecorator = regexp.MustCompile(`@HttpCode\s*\(\s*([\w.]+)\s*\)`)
 
-// Restrict decorators to the current handler, regardless of decorator order.
-func handlerStatus(lines []string, i int) string {
-	start := i
-	for start > 0 && strings.HasPrefix(strings.TrimSpace(lines[start-1]), "@") && !strings.Contains(lines[start-1], "{") {
-		start--
+var uploadDecorator = regexp.MustCompile(`\b(File|Files)Interceptor\s*\(\s*['"]([^'"]+)['"]`)
+var namedQuery = regexp.MustCompile(`@Query\s*\(\s*['"]([^'"]+)['"]\s*\)\s*\w+\s*(\??)\s*(?::\s*([^=,);]+))?\s*(?:=\s*([^,);]+))?`)
+var numericDefault = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
+
+var leadingDecorator = regexp.MustCompile(`^@[\w$.]+\s*\(`)
+
+// Consume balanced decorator calls before looking for the handler's "(".
+// This also works when an interceptor itself spans several lines.
+func splitDecorators(src string) (string, string) {
+	rest := strings.TrimSpace(src)
+	for {
+		match := leadingDecorator.FindStringIndex(rest)
+		if match == nil {
+			break
+		}
+		end := readBalancedParen(rest, match[1]-1)
+		if end <= 0 || rest[end-1] != ')' {
+			break
+		}
+		rest = strings.TrimSpace(rest[end:])
 	}
-	for j := start; j < len(lines); j++ {
-		line := strings.TrimSpace(lines[j])
-		if line == "" {
+	return src[:len(src)-len(rest)], rest
+}
+
+func handlerParts(lines []string, i int) (string, string) {
+	// Include earlier decorators only if there is no method or statement
+	// between them and the route. Bound lookaround on incomplete source.
+	start := i
+	for j := i - 1; j >= 0 && j >= i-32; j-- {
+		prev := strings.TrimSpace(lines[j])
+		if strings.HasSuffix(prev, "}") || strings.HasSuffix(prev, ";") {
+			break
+		}
+		if !strings.HasPrefix(prev, "@") {
 			continue
 		}
-		if !strings.HasPrefix(line, "@") {
+		if _, tail := splitDecorators(strings.Join(lines[j:i], "\n")); tail != "" {
 			break
 		}
-		if match := httpCodeDecorator.FindStringSubmatch(line); match != nil {
-			return httpstatus.Resolve(match[1])
-		}
-		if strings.Contains(line, "{") {
-			break
-		}
+		start = j
+	}
+	return splitDecorators(strings.Join(lines[start:min(i+48, len(lines))], "\n"))
+}
+
+func handlerStatus(decorators string) string {
+	if m := httpCodeDecorator.FindStringSubmatch(decorators); m != nil {
+		return httpstatus.Resolve(m[1])
 	}
 	return ""
 }
-
-func collectMethodSig(lines []string, decoLine int) (params, ret, handler string) {
-	start := decoLine + 1
-	for start < len(lines) && start < decoLine+20 {
-		trim := strings.TrimSpace(lines[start])
-		if trim == "" || strings.HasPrefix(trim, "@") {
-			start++
-			continue
-		}
-		if strings.Contains(trim, "(") {
-			break
-		}
-		start++
+func uploadInfo(decorators string) (string, bool) {
+	if m := uploadDecorator.FindStringSubmatch(decorators); m != nil {
+		return m[2], m[1] == "Files"
 	}
-	if start >= len(lines) {
+	return "", false
+}
+
+func collectMethodSig(sig string) (params, ret, handler string) {
+	match := handlerSig.FindStringSubmatchIndex(sig)
+	if match == nil {
 		return "", "", ""
 	}
-	var b strings.Builder
-	for k := start; k < len(lines) && k < start+20; k++ {
-		line := lines[k]
-		b.WriteString(line)
-		b.WriteByte(' ')
-		if strings.Contains(line, ")") {
-			if strings.Contains(line, "{") || strings.Contains(line, "=>") {
-				break
-			}
-			if k+1 < len(lines) && strings.Contains(strings.TrimSpace(lines[k+1]), "{") {
-				break
-			}
+	handler = sig[match[2]:match[3]]
+	start := match[1] - 1
+	end := readBalancedParen(sig, start)
+	params = sig[start:end]
+	rest := strings.TrimSpace(sig[end:])
+	if strings.HasPrefix(rest, "->") {
+		typ := strings.TrimSpace(rest[2:])
+		if j := strings.IndexAny(typ, "{;"); j >= 0 {
+			typ = typ[:j]
 		}
-		if strings.Contains(line, "{") && strings.Contains(line, ")") {
-			break
-		}
+		ret = strings.TrimSpace(typ)
+	} else {
+		ret = extractTSReturnAfterParen(sig[start:])
 	}
-	sig := b.String()
-	if match := handlerSig.FindStringSubmatch(sig); match != nil {
-		handler = match[1]
-	}
-	if p := strings.Index(sig, "("); p >= 0 {
-		end := readBalancedParen(sig, p)
-		params = sig[p:end]
-		rest := strings.TrimSpace(sig[end:])
-		if j := strings.Index(rest, ":"); j >= 0 && strings.Contains(rest[:j], "->") == false {
-			// skip
-		}
-		if i := strings.Index(rest, "->"); i >= 0 {
-			typ := strings.TrimSpace(rest[i+2:])
-			if j := strings.IndexAny(typ, "{;"); j >= 0 {
-				typ = typ[:j]
-			}
-			ret = strings.TrimSpace(typ)
-		} else if rt := extractTSReturnAfterParen(sig); rt != "" {
-			ret = rt
-		}
-	}
-	return params, ret, handler
+	return
 }
 
 func buildEndpoints(idx map[string]*tsType, routes []methodRoute) []ir.Endpoint {
@@ -466,6 +470,9 @@ func buildEndpoints(idx map[string]*tsType, routes []methodRoute) []ir.Endpoint 
 				}
 			}
 		}
+		if r.method == "POST" && r.statusCode == "" {
+			r.statusCode = "201"
+		}
 		httpstatus.Set(&ep, r.statusCode, response)
 		eps = append(eps, ep)
 	}
@@ -494,6 +501,21 @@ func parseMethodParams(idx map[string]*tsType, r methodRoute, ep *ir.Endpoint) {
 	} else if typ := paramType(line, "@Body("); typ != "" {
 		ep.RequestBody = typeSchema(idx, typ, map[string]bool{}, 0)
 	}
+	if r.uploadField != "" {
+		props := map[string]*ir.Schema{}
+		if ep.RequestBody != nil {
+			for name, prop := range ep.RequestBody.Properties {
+				props[name] = prop
+			}
+		}
+		file := &ir.Schema{Type: "string", Format: "binary"}
+		if r.multiple {
+			file = &ir.Schema{Type: "array", Items: file}
+		}
+		props[r.uploadField] = file
+		ep.RequestContentType = "multipart/form-data"
+		ep.RequestBody = &ir.Schema{Type: "object", Properties: props}
+	}
 	// A route parameter exists even when the handler never reads it with @Param.
 	pathnorm.BindPathParams(ep, r.patterns)
 	if strings.Contains(line, "@Query()") {
@@ -503,11 +525,19 @@ func parseMethodParams(idx map[string]*tsType, r methodRoute, ep *ir.Endpoint) {
 			}
 		}
 	}
-	queryRe := regexp.MustCompile(`@Query\s*\(\s*['"]([^'"]+)['"]\s*\)\s*(\w+)\??\s*:\s*([^,);]+)`)
-	for _, m := range queryRe.FindAllStringSubmatch(line, -1) {
-		n, typ := m[1], strings.TrimSpace(m[3])
-		opt := strings.Contains(m[0], m[2]+"?")
-		ep.Parameters = append(ep.Parameters, ir.Parameter{Name: n, In: "query", Required: !opt, Schema: paramSchema(idx, typ)})
+	for _, m := range namedQuery.FindAllStringSubmatch(line, -1) {
+		typ, def := strings.TrimSpace(m[3]), strings.TrimSpace(m[4])
+		if typ == "" {
+			switch {
+			case numericDefault.MatchString(def):
+				typ = "number"
+			case def == "true" || def == "false":
+				typ = "boolean"
+			default:
+				typ = "string"
+			}
+		}
+		ep.Parameters = append(ep.Parameters, ir.Parameter{Name: m[1], In: "query", Required: m[2] == "" && def == "", Schema: paramSchema(idx, typ)})
 	}
 	headersRe := regexp.MustCompile(`@Headers\s*\(\s*['"]([^'"]+)['"]`)
 	for _, m := range headersRe.FindAllStringSubmatch(line, -1) {

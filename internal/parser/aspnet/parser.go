@@ -97,15 +97,22 @@ func collectCS(srcDir string) ([]string, error) {
 
 func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, error) {
 	models := map[string]*ir.Schema{}
-	queries := queryModels{}
+	queries := newBindingIndex()
+	sources := map[string]string{}
 	for _, f := range files {
-		b, _ := os.ReadFile(f)
-		parseModels(string(b), models, queries)
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		sources[f] = string(b)
+		queries.collectEnums(sources[f])
+	}
+	for _, f := range files {
+		parseModels(sources[f], models, queries)
 	}
 	var routes []ir.Endpoint
 	for _, f := range files {
-		b, _ := os.ReadFile(f)
-		text := string(b)
+		text := sources[f]
 		if !reApiController.MatchString(text) && !strings.Contains(text, "ControllerBase") {
 			continue
 		}
@@ -114,12 +121,13 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 	return &ir.Contract{Endpoints: dedupe(filterByDirty(routes, dirty))}, nil
 }
 
-func parseModels(text string, models map[string]*ir.Schema, queries queryModels) {
+func parseModels(text string, models map[string]*ir.Schema, queries *bindingIndex) {
 	// JSON aliases and query binding names are independent in ASP.NET Core.
 	queries.collectProperties(text)
 	lines := strings.Split(text, "\n")
 	cur := ""
 	pendingJSONName := ""
+	var pendingConverter string
 	for i, line := range lines {
 		trim := strings.TrimSpace(line)
 		if m := reClassDecl.FindStringSubmatch(trim); m != nil {
@@ -127,7 +135,7 @@ func parseModels(text string, models map[string]*ir.Schema, queries queryModels)
 			pendingJSONName = ""
 			models[cur] = &ir.Schema{Type: "object", Name: cur, Properties: map[string]*ir.Schema{}}
 			for _, pm := range reProp.FindAllStringSubmatch(trim, -1) {
-				models[cur].Properties[pm[2]] = csTypeSchema(pm[1])
+				models[cur].Properties[pm[2]] = queries.wireType(pm[1], true, trim)
 			}
 			continue
 		}
@@ -137,7 +145,7 @@ func parseModels(text string, models map[string]*ir.Schema, queries queryModels)
 			models[cur] = &ir.Schema{Type: "object", Name: cur, Properties: map[string]*ir.Schema{}}
 			parseRecordPrimaryCtor(lines, i, models[cur], queries)
 			for _, pm := range reProp.FindAllStringSubmatch(trim, -1) {
-				models[cur].Properties[pm[2]] = csTypeSchema(pm[1])
+				models[cur].Properties[pm[2]] = queries.wireType(pm[1], true, trim)
 			}
 			continue
 		}
@@ -148,6 +156,9 @@ func parseModels(text string, models map[string]*ir.Schema, queries queryModels)
 			}
 			pms := reProp.FindAllStringSubmatch(trim, -1)
 			if len(pms) == 0 {
+				if enumConverter.MatchString(trim) {
+					pendingConverter = trim
+				}
 				if inlineJSONName != "" {
 					pendingJSONName = inlineJSONName
 				}
@@ -163,13 +174,14 @@ func parseModels(text string, models map[string]*ir.Schema, queries queryModels)
 					}
 					pendingJSONName = ""
 				}
-				models[cur].Properties[propName] = csTypeSchema(pm[1])
+				models[cur].Properties[propName] = queries.wireType(pm[1], true, pendingConverter+trim)
+				pendingConverter = ""
 			}
 		}
 	}
 }
 
-func parseControllerFile(file, text string, models map[string]*ir.Schema, queries queryModels) []ir.Endpoint {
+func parseControllerFile(file, text string, models map[string]*ir.Schema, queries *bindingIndex) []ir.Endpoint {
 	lines := strings.Split(text, "\n")
 	classRoute := ""
 	controller := ""
@@ -203,6 +215,7 @@ func parseControllerFile(file, text string, models map[string]*ir.Schema, querie
 				bindParameters(&ep, args, apiController, models, queries)
 			}
 			resp := responseSchema(sigLine, models)
+			queries.resolveEnums(resp, true, "")
 			codes := actionStatusCodes(lines, i)
 			if len(codes) == 0 {
 				httpstatus.Set(&ep, "", resp)
@@ -425,7 +438,7 @@ func min(a, b int) int {
 
 // parseRecordPrimaryCtor extracts positional record parameters, e.g.:
 // public record CreateProductDto(string Name, decimal Price, string? Description);
-func parseRecordPrimaryCtor(lines []string, startIdx int, model *ir.Schema, queries queryModels) {
+func parseRecordPrimaryCtor(lines []string, startIdx int, model *ir.Schema, queries *bindingIndex) {
 	decl := strings.Join(lines[startIdx:min(startIdx+16, len(lines))], " ")
 	open := strings.IndexAny(decl, "({;")
 	if open < 0 || decl[open] != '(' {
@@ -444,7 +457,7 @@ func parseRecordPrimaryCtor(lines []string, startIdx int, model *ir.Schema, quer
 		if jm := reJsonPropName.FindStringSubmatch(attrs); jm != nil {
 			name = jm[1]
 		}
-		sch := csTypeSchema(typ)
+		sch := queries.wireType(typ, true, attrs)
 		sch.Nullable = strings.HasSuffix(typ, "?")
 		sch.Required = !sch.Nullable && !hasDefault
 		model.Properties[name] = sch

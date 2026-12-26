@@ -76,3 +76,34 @@ func (ep *Endpoint) EnsurePathParams() {
 		}
 	}
 }
+
+// WithDocumentNames only matches synthetic placeholders. A real parameter
+// rename must remain visible to the diff engine.
+func (ep Endpoint) WithDocumentNames(doc *Endpoint) Endpoint {
+	if doc == nil || len(ep.SyntheticPathNames) == 0 || doc.Path == ep.Path {
+		return ep
+	}
+	oldNames, newNames := PathParamNames(ep.Path), PathParamNames(doc.Path)
+	if len(oldNames) != len(newNames) {
+		return ep
+	}
+	names := map[string]string{}
+	var pairs []string
+	for i, old := range oldNames {
+		if ep.SyntheticPathNames[old] && old != newNames[i] {
+			names[old] = newNames[i]
+			pairs = append(pairs, "{"+old+"}", "{"+newNames[i]+"}")
+		}
+	}
+	if len(pairs) == 0 {
+		return ep
+	}
+	ep.Path = strings.NewReplacer(pairs...).Replace(ep.Path)
+	ep.Parameters = append([]Parameter(nil), ep.Parameters...)
+	for i, p := range ep.Parameters {
+		if p.In == "path" && names[p.Name] != "" {
+			ep.Parameters[i].Name = names[p.Name]
+		}
+	}
+	return ep
+}

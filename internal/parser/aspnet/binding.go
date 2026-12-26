@@ -12,7 +12,15 @@ type queryModel struct {
 	hasBindingSource   bool
 }
 
-type queryModels map[string]*queryModel
+type bindingIndex struct {
+	models      map[string]*queryModel
+	enums       map[string]enumInfo
+	stringEnums bool
+}
+
+func newBindingIndex() *bindingIndex {
+	return &bindingIndex{models: map[string]*queryModel{}, enums: map[string]enumInfo{}}
+}
 
 var (
 	reModelDecl = regexp.MustCompile(reClassDecl.String() + "|" + reRecordDecl.String())
@@ -21,7 +29,7 @@ var (
 	reRequired  = regexp.MustCompile(`\b(?:Required|BindRequired)\b`)
 )
 
-func (q queryModels) collectProperties(text string) {
+func (q *bindingIndex) collectProperties(text string) {
 	decls := reModelDecl.FindAllStringSubmatchIndex(text, -1)
 	for i, d := range decls {
 		n := 2
@@ -33,36 +41,36 @@ func (q queryModels) collectProperties(text string) {
 		if i+1 < len(decls) {
 			end = decls[i+1][0]
 		}
-		q[name] = &queryModel{}
+		q.models[name] = &queryModel{}
 		for _, m := range reQueryProp.FindAllStringSubmatch(text[d[1]:end], -1) {
 			q.add(name, m[1], m[2], m[3])
 		}
 	}
 }
 
-func (q queryModels) add(model, attrs, typ, name string) {
+func (q *bindingIndex) add(model, attrs, typ, name string) {
 	if strings.Contains(attrs, "BindNever") {
 		return
 	}
 	source := ""
 	if m := reBinding.FindStringSubmatch(attrs); m != nil {
-		q[model].hasBindingSource = true
+		q.models[model].hasBindingSource = true
 		source = m[1]
 		if m[2] != "" {
 			name = m[2]
 		}
 	}
-	field := boundParameter(attrs, typ, name, "query")
+	field := q.boundParameter(attrs, typ, name, "query")
 	if source == "" || source == "Query" {
-		q[model].fields = append(q[model].fields, field)
+		q.models[model].fields = append(q.models[model].fields, field)
 	}
 	if source == "" || source == "Form" {
-		q[model].formFields = append(q[model].formFields, field)
+		q.models[model].formFields = append(q.models[model].formFields, field)
 	}
 }
 
-func boundParameter(attrs, typ, name, in string) ir.Parameter {
-	s := csTypeSchema(typ)
+func (q *bindingIndex) boundParameter(attrs, typ, name, in string) ir.Parameter {
+	s := q.wireType(typ, false, "")
 	s.Nullable = strings.HasSuffix(typ, "?")
 	return ir.Parameter{Name: name, In: in, Schema: s, Required: reRequired.MatchString(attrs)}
 }
@@ -110,7 +118,7 @@ func parameterParts(raw string) (attrs, typ, name string, hasDefault bool) {
 	return
 }
 
-func bindParameters(ep *ir.Endpoint, raw string, apiController bool, models map[string]*ir.Schema, queries queryModels) {
+func bindParameters(ep *ir.Endpoint, raw string, apiController bool, models map[string]*ir.Schema, queries *bindingIndex) {
 	var form []ir.Parameter
 	for _, part := range splitTopLevelCommas(raw) {
 		attrs, typ, name, _ := parameterParts(part)
@@ -125,8 +133,8 @@ func bindParameters(ep *ir.Endpoint, raw string, apiController bool, models map[
 				name = alias
 			}
 		}
-		model := queries[key]
-		if source == "" && strings.Contains(typ, "IFormFile") && isFileSchema(csTypeSchema(typ)) {
+		model := queries.models[key]
+		if source == "" && strings.Contains(typ, "IFormFile") && isFileSchema(queries.wireType(typ, false, "")) {
 			source = "Form"
 		}
 		// Binding attributes on model properties suppress implicit body binding.
@@ -137,7 +145,7 @@ func bindParameters(ep *ir.Endpoint, raw string, apiController bool, models map[
 		case "Query", "Form", "Header":
 			in := strings.ToLower(source)
 			if source == "Header" || model == nil {
-				field := boundParameter(attrs, typ, name, in)
+				field := queries.boundParameter(attrs, typ, name, in)
 				if source == "Form" {
 					form = append(form, field)
 				} else {
@@ -156,31 +164,34 @@ func bindParameters(ep *ir.Endpoint, raw string, apiController bool, models map[
 				*dest = append(*dest, field)
 			}
 		case "Route":
-			ep.Parameters = mergePathParam(ep.Parameters, name, csTypeSchema(typ))
+			ep.Parameters = mergePathParam(ep.Parameters, name, queries.wireType(typ, false, ""))
 		case "Body":
-			ep.RequestBody = typeToSchema(key, models)
+			ep.RequestBody = queries.bodySchema(typ, models)
 		case "":
-			// [ApiController] infers body binding for a known complex type.
-			if apiController && models[key] != nil && ep.RequestBody == nil {
-				ep.RequestBody = cloneSch(models[key])
-			}
 			pathBound := false
 			for i, p := range ep.Parameters {
 				if p.In == "path" && strings.EqualFold(p.Name, name) {
 					pathBound = true
-					if schema := csTypeSchema(typ); schema.Type != "object" {
+					if schema := queries.wireType(typ, false, ""); schema.Type != "object" {
 						ep.Parameters[i].Schema = schema
 					}
 				}
 			}
-			if apiController && !pathBound && model == nil {
-				field := boundParameter(attrs, typ, name, "query")
-				// Complex inputs, services and framework-provided objects
-				// (e.g. CancellationToken) do not imply query parameters.
-				switch field.Schema.Type {
-				case "integer", "string", "number", "boolean":
-					ep.Parameters = append(ep.Parameters, field)
+			if !apiController || pathBound {
+				continue
+			}
+			if model != nil || csTypeSchema(typ).Type == "array" {
+				if ep.RequestBody == nil {
+					ep.RequestBody = queries.bodySchema(typ, models)
 				}
+				continue
+			}
+			field := queries.boundParameter(attrs, typ, name, "query")
+			// Complex inputs, services and framework-provided objects
+			// (e.g. CancellationToken) do not imply query parameters.
+			switch field.Schema.Type {
+			case "integer", "string", "number", "boolean":
+				ep.Parameters = append(ep.Parameters, field)
 			}
 		}
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tangchengxiang666/DocSync/internal/i18n"
+	"github.com/tangchengxiang666/DocSync/internal/ir"
 	"github.com/tangchengxiang666/DocSync/internal/patch"
 	"github.com/tangchengxiang666/DocSync/internal/runner"
 )
@@ -62,7 +63,6 @@ func mergeExportOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang st
 }
 
 func runExport(sf sourceFlags, co checkOpts, output, format string, endpoints []string, out, errOut io.Writer) error {
-	_ = errOut
 	if sf.src == "" {
 		return fmt.Errorf("src is required (flag --src or .docsyncrc.yaml)")
 	}
@@ -101,8 +101,28 @@ func runExport(sf sourceFlags, co checkOpts, output, format string, endpoints []
 	if err != nil {
 		return err
 	}
+	warnApproximateRoutes(errOut, uiLang, code)
 	if sum != nil && output != "" {
 		fmt.Fprintf(os.Stderr, "%s\n", i18n.T(uiLang, "export.done", sum.Count))
 	}
 	return nil
+}
+
+// One warning per source location, including when a route expands to many
+// variants. Keep JSON/YAML and machine-readable reports on stdout clean.
+func warnApproximateRoutes(w io.Writer, lang i18n.Lang, c *ir.Contract) {
+	if w == nil || c == nil {
+		return
+	}
+	seen := map[string]bool{}
+	for _, ep := range c.Endpoints {
+		if !ep.RouteApproximate {
+			continue
+		}
+		message := i18n.T(lang, "route.approx", ep.SourceFile, ep.Line)
+		if !seen[message] {
+			fmt.Fprintln(w, message)
+			seen[message] = true
+		}
+	}
 }

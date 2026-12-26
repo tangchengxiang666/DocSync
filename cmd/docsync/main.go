@@ -333,6 +333,7 @@ func runCheck(sf sourceFlags, co checkOpts, format, failOn string, noColor bool,
 	if err != nil {
 		return 2, err
 	}
+	warnApproximateRoutes(os.Stderr, uiLang, code)
 	bar.Step(2, i18n.T(uiLang, "progress.diff"))
 	report := runner.CompareWithOptions(code, doc, diff.CompareOptions{
 		Scoped:            scoped,
@@ -485,6 +486,7 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 	if err != nil {
 		return err
 	}
+	warnApproximateRoutes(errOut, uiLang, code)
 
 	if len(endpoints) > 0 && sum.Count == 0 {
 		return fmt.Errorf("%s", i18n.T(uiLang, "patch.no_matching_endpoints", strings.Join(endpoints, ", ")))

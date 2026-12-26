@@ -23,7 +23,7 @@ var (
 	rePath             = regexp.MustCompile(`\b(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*([\w.]+)`)
 	reApiView          = regexp.MustCompile(`@api_view\s*\(\s*\[([^\]]+)\]`)
 	reSerializer       = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*(?:serializers\.)?(?:Serializer|ModelSerializer)\b`)
-	reSerField         = regexp.MustCompile(`^\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:serializers\.)?(\w*Field|ListSerializer)\s*(\(.*)$`)
+	reSerField         = regexp.MustCompile(`^\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:\w+\.)*(\w*Field|\w*Serializer)\s*(\(.*)$`)
 	reSerClass         = regexp.MustCompile(`^serializer_class\s*=\s*(?:\w+\.)*(\w+)`)
 	reFuncName         = regexp.MustCompile(`^def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
 	reQuotedHTTP       = regexp.MustCompile(`['"](GET|POST|PUT|PATCH|DELETE)['"]`)
@@ -151,6 +151,7 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 		}
 	}
 
+	resolveSerializers(serializers, changedSerializers)
 	views := indexViews(files, contents)
 	var routes []ir.Endpoint
 	for _, f := range files {
@@ -181,12 +182,10 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 				mounted = graph.Prefixes(root, nil)
 			}
 			for _, prefix := range mounted {
-				for _, raw := range expandOptionalGroups(ir.JoinPaths(prefix, stripAnchors(m[1]))) {
-					if strings.HasPrefix(m[0], "re_path") || strings.Contains(prefix, "(") {
-						raw = nameCaptures(raw, viewArgs[view])
-					}
+				paths, expansion := expandRoute(ir.JoinPaths(prefix, stripAnchors(m[1])), strings.HasPrefix(m[0], "re_path") || strings.ContainsAny(prefix, `(\[?`), viewArgs[view])
+				for _, raw := range paths {
 					for _, method := range methods {
-						ep := ir.Endpoint{Method: method, Path: normPath(raw), SourceFile: f, Line: lineNumberAt(text, m[0]), MethodName: view}
+						ep := ir.Endpoint{RouteApproximate: expansion.approximate, SyntheticPathNames: expansion.synthetic, Method: method, Path: normPath(raw), SourceFile: f, Line: lineNumberAt(text, m[0]), MethodName: view}
 						if asView {
 							ep.Controller, ep.MethodName = view, strings.ToLower(method)
 							ser.bind(&ep, list && method == "GET")
@@ -220,8 +219,9 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 			for _, prefix := range mounted {
 				for _, path := range paths {
 					raw := ir.JoinPaths(ir.JoinPaths(prefix, path), stripAnchors(m[2]))
-					for _, expanded := range expandOptionalGroups(raw) {
-						addViewSet(&routes, expanded, f, lineNumberAt(text, m[0]), view, serializers[vs.serializer], vs.actions)
+					expandedPaths, expansion := expandRoute(raw, strings.ContainsAny(raw, `(\[?`), nil)
+					for _, expanded := range expandedPaths {
+						addViewSet(&routes, expanded, f, lineNumberAt(text, m[0]), view, serializers[vs.serializer], vs.actions, expansion)
 					}
 				}
 			}
@@ -230,10 +230,10 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 	return &ir.Contract{Endpoints: dedupe(routes)}, nil
 }
 
-func addViewSet(routes *[]ir.Endpoint, prefix, file string, line int, view string, ser *serializer, actions []viewAction) {
+func addViewSet(routes *[]ir.Endpoint, prefix, file string, line int, view string, ser *serializer, actions []viewAction, expansion pathExpansion) {
 	for _, st := range actions {
 		raw := ir.JoinPaths(prefix, st.suffix)
-		ep := ir.Endpoint{Method: st.method, Path: normPath(raw), SourceFile: file, Line: line, Controller: view, MethodName: st.action}
+		ep := ir.Endpoint{RouteApproximate: expansion.approximate, SyntheticPathNames: expansion.synthetic, Method: st.method, Path: normPath(raw), SourceFile: file, Line: line, Controller: view, MethodName: st.action}
 		ser.bind(&ep, st.action == "list")
 		attachDjangoPathParams(&ep, raw)
 		*routes = append(*routes, ep)

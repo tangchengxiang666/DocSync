@@ -175,7 +175,7 @@ func compareInternal(code, doc *ir.Contract, opts CompareOptions) *Report {
 }
 
 func compareEndpoints(code, doc ir.Endpoint, opts CompareOptions) []DriftItem {
-	code = code.WithFormBindings(&doc)
+	code = code.WithDocumentNames(&doc).WithFormBindings(&doc)
 	var items []DriftItem
 	if opts.CheckDescriptions {
 		items = append(items, compareDescription("summary", code.Summary, doc.Summary, opts)...)

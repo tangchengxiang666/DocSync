@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/parser/httpstatus"
 	"github.com/tangchengxiang666/DocSync/internal/parser/mounts"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pymounts"
@@ -30,7 +31,7 @@ var (
 	reMethodsArg    = regexp.MustCompile(`\bmethods\s*=\s*[\[\({]([^\]\)}]*)[\]\)}]`)
 	reStringLit     = regexp.MustCompile(`['"]([A-Za-z]+)['"]`)
 	reFlaskParam    = regexp.MustCompile(`<(?:[A-Za-z_]\w*(?:\([^<>]*\))?:)?[A-Za-z_]\w*>`)
-	reArgsGet       = regexp.MustCompile(`request\.args(?:\.get\s*\(\s*['"]([^'"]+)['"]|\[\s*['"]([^'"]+)['"]\s*\])`)
+	reArgsGet       = regexp.MustCompile(`request\.args(?:\.get(?:list)?\s*\(\s*['"]([^'"]+)['"]|\[\s*['"]([^'"]+)['"]\s*\])`)
 	reJSONGet       = regexp.MustCompile(`(?:request\.(?:get_json\(\)|json)|data)(?:\.get\s*\(\s*['"]([^'"]+)['"]|\[\s*['"]([^'"]+)['"]\s*\])`)
 	reJsonifyCall   = regexp.MustCompile(`jsonify\s*\(([^)]+)\)`)
 	reReturnDict    = regexp.MustCompile(`return\s+\{([^}]+)\}`)
@@ -130,7 +131,7 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 
 				queryParams := extractQueryParams(bodyBlock)
 				bodyProps := extractBodyProps(bodyBlock)
-				respSchema := extractResponseSchema(bodyBlock)
+				responses := responseSchemas(bodyBlock)
 
 				for _, method := range methods {
 					ep := ir.Endpoint{
@@ -138,7 +139,7 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 						Summary:    summary,
 						MethodName: handler,
 						Parameters: queryParams,
-						Responses:  map[string]*ir.Schema{"200": respSchema},
+						Responses:  responses,
 						SourceFile: f,
 						Line:       idx + 1,
 					}
@@ -185,13 +186,13 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 						}
 						queryParams := extractQueryParams(blk.body)
 						bodyProps := extractBodyProps(blk.body)
-						respSchema := extractResponseSchema(blk.body)
+						responses := responseSchemas(blk.body)
 						ep := ir.Endpoint{
 							Method:     method,
 							Controller: viewClass, MethodName: strings.ToLower(method),
 							Summary:    blk.summary,
 							Parameters: queryParams,
-							Responses:  map[string]*ir.Schema{"200": respSchema},
+							Responses:  responses,
 							SourceFile: f,
 							Line:       idx + 1,
 						}
@@ -210,14 +211,14 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 				blk := funcBlocks[viewFunc]
 				queryParams := extractQueryParams(blk.body)
 				bodyProps := extractBodyProps(blk.body)
-				respSchema := extractResponseSchema(blk.body)
+				responses := responseSchemas(blk.body)
 				for _, method := range methods {
 					ep := ir.Endpoint{
 						Method:     method,
 						MethodName: viewFunc,
 						Summary:    blk.summary,
 						Parameters: queryParams,
-						Responses:  map[string]*ir.Schema{"200": respSchema},
+						Responses:  responses,
 						SourceFile: f,
 						Line:       idx + 1,
 					}
@@ -335,12 +336,16 @@ func extractDefBlock(lines []string, startIdx int) (string, string, string) {
 }
 
 func extractQueryParams(block string) []ir.Parameter {
+	array := map[string]bool{}
 	seen := map[string]bool{}
 	var names []string
 	for _, m := range reArgsGet.FindAllStringSubmatch(block, -1) {
 		name := m[1]
 		if name == "" {
 			name = m[2]
+		}
+		if strings.HasPrefix(m[0], "request.args.getlist") {
+			array[name] = true
 		}
 		if name != "" && !seen[name] {
 			seen[name] = true
@@ -350,7 +355,11 @@ func extractQueryParams(block string) []ir.Parameter {
 	sort.Strings(names)
 	var out []ir.Parameter
 	for _, n := range names {
-		out = append(out, ir.Parameter{Name: n, In: "query", Schema: &ir.Schema{Type: "string"}})
+		schema := &ir.Schema{Type: "string"}
+		if array[n] {
+			schema = &ir.Schema{Type: "array", Items: schema}
+		}
+		out = append(out, ir.Parameter{Name: n, In: "query", Schema: schema})
 	}
 	return out
 }
@@ -367,6 +376,58 @@ func extractBodyProps(block string) map[string]*ir.Schema {
 		}
 	}
 	return props
+}
+
+var returnLine = regexp.MustCompile(`(?m)^\s*return\b([^\n]*)`)
+var tupleStatus = regexp.MustCompile(`^([1-5]\d\d)\s*(?:,|$|#)`)
+
+// Only a top-level tuple's second element is the response code. A comma
+// inside jsonify(), a dictionary or a string does not delimit the status.
+func responseSchemas(block string) map[string]*ir.Schema {
+	ep := ir.Endpoint{}
+	schema := extractResponseSchema(block)
+	for _, line := range returnLine.FindAllStringSubmatch(block, -1) {
+		expr := strings.TrimSpace(line[1])
+		if strings.HasPrefix(expr, "(") && pathnorm.ConstraintEnd(expr[1:], '(', ')') == len(expr)-2 {
+			expr = expr[1 : len(expr)-1]
+		}
+		code := "200"
+		var quote byte
+		depth := 0
+		for i := 0; i < len(expr); i++ {
+			c := expr[i]
+			if quote != 0 {
+				if c == '\\' {
+					i++
+				} else if c == quote {
+					quote = 0
+				}
+				continue
+			}
+			if c == '#' {
+				break
+			}
+			if c == ',' && depth == 0 {
+				if m := tupleStatus.FindStringSubmatch(strings.TrimSpace(expr[i+1:])); m != nil {
+					code = m[1]
+				}
+				break
+			}
+			switch c {
+			case '"', '\'':
+				quote = c
+			case '(', '[', '{':
+				depth++
+			case ')', ']', '}':
+				depth--
+			}
+		}
+		httpstatus.Set(&ep, code, schema)
+	}
+	if len(ep.Responses) == 0 {
+		httpstatus.Set(&ep, "200", schema)
+	}
+	return ep.Responses
 }
 
 func extractResponseSchema(block string) *ir.Schema {
