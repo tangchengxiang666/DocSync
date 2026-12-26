@@ -109,6 +109,21 @@ func enrichSchema(s, existing *ir.Schema, overrides map[string]string, path, fie
 		}
 		enrichSchema(s.Items, exItems, overrides, path+"[]", "", visited)
 	}
+	if s.AdditionalProperties != nil {
+		var values *ir.Schema
+		if existing != nil {
+			values = existing.AdditionalProperties
+		}
+		enrichSchema(s.AdditionalProperties, values, overrides, path+".*", "", visited)
+	}
+	if len(s.AnyOf) > 0 {
+		for _, part := range s.AnyOf {
+			// Alternatives may be reordered in the document. Match descriptions
+			// by property name against the projection, never by branch position.
+			enrichSchema(part, existing, overrides, path, "", visited)
+		}
+		return
+	}
 	for name, child := range s.Properties {
 		var exChild *ir.Schema
 		if existing != nil && existing.Properties != nil {
@@ -174,6 +189,13 @@ func cloneSchema(s *ir.Schema, seen map[*ir.Schema]*ir.Schema) *ir.Schema {
 	if s.Items != nil {
 		cp.Items = cloneSchema(s.Items, seen)
 	}
+	cp.AdditionalProperties = cloneSchema(s.AdditionalProperties, seen)
+	if len(s.AnyOf) > 0 {
+		cp.AnyOf = make([]*ir.Schema, len(s.AnyOf))
+		for i, part := range s.AnyOf {
+			cp.AnyOf[i] = cloneSchema(part, seen)
+		}
+	}
 	if len(s.Properties) > 0 {
 		cp.Properties = make(map[string]*ir.Schema, len(s.Properties))
 		for k, v := range s.Properties {
@@ -204,6 +226,15 @@ func walkMissingSchema(s *ir.Schema, path string, out map[string]bool, visited m
 	defer delete(visited, s)
 	if s.Items != nil {
 		walkMissingSchema(s.Items, path+"[]", out, visited)
+	}
+	if s.AdditionalProperties != nil {
+		walkMissingSchema(s.AdditionalProperties, path+".*", out, visited)
+	}
+	if len(s.AnyOf) > 0 {
+		for _, part := range s.AnyOf {
+			walkMissingSchema(part, path, out, visited)
+		}
+		return
 	}
 	for name, child := range s.Properties {
 		if child == nil {

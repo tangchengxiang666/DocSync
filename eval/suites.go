@@ -1227,6 +1227,8 @@ export default router;`,
 			"DELETE /cart/items/{sku}",
 		},
 		expectedDrifts: []string{
+			// The route sends [] while the Swagger response declares an object.
+			"GET /catalog/products:type_changed:response.200",
 			"POST /catalog/products:type_changed:requestBody.sku",
 			"DELETE /cart/items/{sku}:missing_in_doc:endpoint",
 		},

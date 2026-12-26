@@ -334,6 +334,10 @@ func TestPatchChangedShapesConvergeAfterReload(t *testing.T) {
 	orig := []byte(`{"openapi":"3.0.3","paths":{"/items":{"get":{"responses":{"200":{
 		"description":"OK","content":{"application/json":{"schema":{"type":"object","properties":{
 			"tags":{"type":"array","items":{"type":"integer"},"description":"tag list"},
+			"counts":{"additionalProperties":{"type":"integer"}},
+			"nullable":{"anyOf":[{"type":"null"},{"type":"integer"}]},
+			"old":{"oneOf":[{"type":"object"},{"type":"object"}]},
+			"choice":{"type":"string","format":"uuid","description":"choice label"},
 			"label":{"type":"object","required":["text"],"properties":{"text":{"type":"string"}}},
 			"names":{"properties":{"first":{"type":"string"}}}
 		}}}}
@@ -342,7 +346,9 @@ func TestPatchChangedShapesConvergeAfterReload(t *testing.T) {
 		Method: "GET", Path: "/items",
 		Responses: map[string]*ir.Schema{"200": {Type: "object", Properties: map[string]*ir.Schema{
 			"tags": {Type: "string"}, "label": {Type: "string"},
-			"names": {Type: "array", Items: &ir.Schema{Type: "string"}},
+			"counts": {Type: "string"}, "nullable": {Type: "string"}, "old": {Type: "string"},
+			"choice": ir.Union([]*ir.Schema{{Type: "string"}, {Type: "integer"}}),
+			"names":  {Type: "array", Items: &ir.Schema{Type: "string"}},
 		}}},
 	}}}
 	for _, isJSON := range []bool{true, false} {
@@ -364,6 +370,11 @@ func TestPatchChangedShapesConvergeAfterReload(t *testing.T) {
 		}
 		if report := diff.Compare(code, updated); report.DriftedEndpoints != 0 || !strings.Contains(string(out), "tag list") {
 			t.Errorf("json=%t unexpected drift or lost metadata: %+v\n%s", isJSON, report.Endpoints, out)
+		}
+		fields := updated.Endpoints[0].Responses["200"].Properties
+		if fields["counts"].AdditionalProperties != nil || fields["nullable"].Nullable || fields["old"].Type != "string" ||
+			len(fields["choice"].AnyOf) != 2 || fields["choice"].Description != "choice label" || strings.Contains(string(out), "uuid") {
+			t.Errorf("json=%t stale constraints or incorrect union: %s", isJSON, out)
 		}
 	}
 }

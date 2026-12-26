@@ -226,8 +226,8 @@ func compareParams(codeParams, docParams []ir.Parameter, opts CompareOptions) []
 		items = append(items, compareRequiredChange(k, cp.Required, dp.Required, true)...)
 		if !schemaTypesLooselyEqual(cp.Schema, dp.Schema) {
 			reportTypeChanged(k, cp.Schema, dp.Schema, true, &items)
-		} else if cp.Schema != nil && dp.Schema != nil && cp.Schema.Type == "array" && dp.Schema.Type == "array" {
-			walkSchema(k+"[]", safeItems(cp.Schema), safeItems(dp.Schema), true, opts, &items, map[string]bool{})
+		} else if cp.Schema != nil && dp.Schema != nil && cp.Schema.Type == dp.Schema.Type && (cp.Schema.Type == "object" || cp.Schema.Type == "array") {
+			walkSchema(k, cp.Schema, dp.Schema, true, opts, &items, map[string]bool{})
 		}
 		if opts.CheckDescriptions {
 			items = append(items, compareDescription(k, cp.Description, dp.Description, opts)...)
@@ -351,6 +351,9 @@ func walkSchema(path string, code, doc *ir.Schema, request bool, opts CompareOpt
 	visited[path] = true
 
 	if code.Type == "any" || doc.Type == "any" {
+		if !schemaTypesLooselyEqual(code, doc) {
+			reportTypeChanged(path, code, doc, request, items)
+		}
 		return
 	}
 	if (code.Type == "null" && doc.Type == "object" && len(doc.Properties) == 0) ||
@@ -384,6 +387,9 @@ func walkSchema(path string, code, doc *ir.Schema, request bool, opts CompareOpt
 	}
 
 	if code.Type == "object" || doc.Type == "object" || len(code.Properties) > 0 || len(doc.Properties) > 0 {
+		if code.AdditionalProperties != nil && doc.AdditionalProperties != nil {
+			walkSchema(path+".*", code.AdditionalProperties, doc.AdditionalProperties, request, opts, items, visited)
+		}
 		codeProps := code.Properties
 		docProps := doc.Properties
 		if codeProps == nil {
@@ -588,7 +594,10 @@ func schemaTypesLooselyEqual(a, b *ir.Schema) bool {
 		return false
 	}
 	if a.Type == "any" || b.Type == "any" {
-		return true
+		// A heterogeneous union is not a wildcard. Only compare known
+		// alternatives; an untyped schema still accepts any value.
+		left, right := typeLabel(a), typeLabel(b)
+		return left == "any" || right == "any" || left == right
 	}
 	if a.Type != b.Type {
 		return false
@@ -602,6 +611,21 @@ func schemaTypesLooselyEqual(a, b *ir.Schema) bool {
 func typeLabel(s *ir.Schema) string {
 	if s == nil {
 		return "any"
+	}
+	if s.Type == "any" && len(s.AnyOf) > 0 {
+		var types []string
+		seen := map[string]bool{}
+		for _, part := range s.AnyOf {
+			if part.Type == "any" {
+				return "any"
+			}
+			if !seen[part.Type] {
+				types = append(types, part.Type)
+				seen[part.Type] = true
+			}
+		}
+		sort.Strings(types)
+		return strings.Join(types, " | ")
 	}
 	if s.Format != "" {
 		return s.Type + "(" + s.Format + ")"

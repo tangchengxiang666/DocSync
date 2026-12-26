@@ -136,12 +136,24 @@ func bindParameter(idx map[string]*pyClass, sig string, ep *ir.Endpoint) *bodyFi
 		// Model binding uses each field's alias and default, independent of
 		// whether Query() was written as metadata or as a parameter default.
 		ep.AppendQueryFields(sch.Properties)
-	case source == "Body" || (source == "" && model):
+	case source == "Body" || (source == "" && (model || complexBody(sch))):
 		return &bodyField{name: name, schema: sch, required: required, embed: keywordValue(args, "embed") == "True"}
 	default:
 		ep.Parameters = append(ep.Parameters, ir.Parameter{Name: name, In: "query", Required: required, Schema: sch})
 	}
 	return nil
+}
+
+func complexBody(s *ir.Schema) bool {
+	if s.Type == "object" || s.Type == "array" {
+		return true
+	}
+	for _, part := range s.AnyOf {
+		if complexBody(part) {
+			return true
+		}
+	}
+	return false
 }
 
 func isUpload(typ string) bool {

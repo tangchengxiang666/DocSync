@@ -1,6 +1,6 @@
 # DocSync Accuracy Benchmark (`eval/`)
 
-本目录的准确度评测集包含 **9 个套件、82 个路由、24 条预期漂移**，用于验证各解析器与 Diff 引擎的精确率、召回率和 F1。一个路由可以同时存在类型和必填性等多条漂移。
+本目录的准确度评测集包含 **9 个套件、82 个路由、25 条预期漂移**，用于验证各解析器与 Diff 引擎的精确率、召回率和 F1。一个路由可以同时存在类型和必填性等多条漂移。Express 套件中的 `GET /catalog/products` 返回数组，Swagger 2.0 声明为对象，计为一条响应类型漂移。
 
 ## 评测覆盖范围
 
@@ -28,6 +28,19 @@ go test -v ./eval/...
 
 ```bash
 go test -count=1 -run 'TestRuntimeContracts|TestDRFPartialUpdate' ./internal/runner
+```
+
+## 类型解析回归
+
+下面的用例单独运行，不计入上表的 82 个路由。
+
+- [NestJS 类型用例](../internal/parser/nestjs/type_resolution_test.go) 对内联对象、别名、泛型、字典和联合类型执行源码解析、OpenAPI 导出与回读，并检查跨文件增量扫描。TypeScript 对象联合允许一个值同时匹配多个分支，因此使用 `anyOf`。查询参数展开时，只有每个分支都要求的字段才标记为必填。
+- [跨框架类型用例](type_shapes_test.go) 检查 FastAPI、Gin 和 Spring 的字典值类型，以及 Express 嵌套响应和解构参数。字典值漂移在报告中用 `.*` 表示，例如 `requestBody.counts.*`。
+- 递归类型在循环引用处保留对象占位。静态解析支持常见的相对路径导入和具名转导出，无法完整执行 TypeScript 编译器的条件类型推导或运行期计算表达式。
+
+```bash
+go test -count=1 ./internal/parser/nestjs ./internal/diff ./internal/patch ./eval
+go test -run '^$' -fuzz '^FuzzTypeExpression$' -fuzztime=15s ./internal/parser/nestjs
 ```
 
 CI 会自动执行该评测集，并要求路由识别与漂移检测的 F1 均不低于 **0.95**。

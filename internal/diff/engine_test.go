@@ -6,6 +6,30 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
 
+func TestTypedDictionariesAndUnions(t *testing.T) {
+	contract := func(value string) *ir.Contract {
+		dict := &ir.Schema{Type: "object", AdditionalProperties: &ir.Schema{Type: "array", Items: &ir.Schema{Type: value}}}
+		return &ir.Contract{Endpoints: []ir.Endpoint{{Method: "POST", Path: "/m", RequestBody: dict,
+			Parameters: []ir.Parameter{{In: "query", Name: "filter", Schema: dict}}, Responses: map[string]*ir.Schema{"200": dict}}}}
+	}
+	r := Compare(contract("integer"), contract("string"))
+	if r.BreakingCount != 1 || len(r.Endpoints[0].Items) != 3 {
+		t.Fatalf("dict drift: %+v", r)
+	}
+	want := map[string]bool{"requestBody.*[]": true, "response.200.*[]": true, "query.filter.*[]": true}
+	for _, item := range r.Endpoints[0].Items {
+		if !want[item.Path] || item.ChangeType != ChangeTypeTypeChanged {
+			t.Errorf("unexpected drift %+v", item)
+		}
+		delete(want, item.Path)
+	}
+	number, text := &ir.Schema{Type: "integer"}, &ir.Schema{Type: "string"}
+	mixed := ir.Union([]*ir.Schema{number, text})
+	if !BodyMatches(mixed, ir.Union([]*ir.Schema{text, number}), true) || BodyMatches(mixed, text, true) || !BodyMatches(mixed, &ir.Schema{Type: "any"}, true) {
+		t.Fatal("union order, narrowing or unknown schema mishandled")
+	}
+}
+
 func TestCompareScopedSkipsUnscannedZombie(t *testing.T) {
 	code := &ir.Contract{Endpoints: []ir.Endpoint{
 		{Method: "POST", Path: "/a", RequestBody: &ir.Schema{Type: "string"}},
