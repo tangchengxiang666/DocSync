@@ -45,6 +45,16 @@ func FileKey(path string) string {
 	return p
 }
 
+// ChangedFile accepts both paths from Git and names relative to the source
+// root. Preserve a working-directory-relative path already under srcDir.
+func ChangedFile(srcDir, file string) (string, error) {
+	path, err := AbsNorm(file)
+	if err != nil || filepath.IsAbs(file) || FileUnderDir(srcDir, path) {
+		return path, err
+	}
+	return AbsNorm(filepath.Join(srcDir, file))
+}
+
 // DirtySet builds a set of normalized changed file keys under srcDir.
 func DirtySet(srcDir string, changedFiles []string, suffix string) (map[string]bool, error) {
 	srcDir, err := AbsNorm(srcDir)
@@ -53,7 +63,7 @@ func DirtySet(srcDir string, changedFiles []string, suffix string) (map[string]b
 	}
 	out := map[string]bool{}
 	for _, f := range changedFiles {
-		af, err := AbsNorm(f)
+		af, err := ChangedFile(srcDir, f)
 		if err != nil {
 			continue
 		}

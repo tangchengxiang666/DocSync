@@ -1,6 +1,6 @@
 # DocSync Accuracy Benchmark (`eval/`)
 
-本目录包含 DocSync 跨语言、跨规范版本的自动化准确度评测集（**7 大套件、66 个路由、18 处真实漂移 + 48 个无漂移对照路由**），用于量化验证各解析器与 Diff 引擎的 **Precision（精确率）/ Recall（召回率）/ F1**。
+本目录的准确度评测集包含 **9 个套件、82 个路由、24 条预期漂移**，用于验证各解析器与 Diff 引擎的精确率、召回率和 F1。一个路由可以同时存在类型和必填性等多条漂移。
 
 ## 评测覆盖范围
 
@@ -13,6 +13,8 @@
 | **Flask (Python Blueprint)** | 8 | `Blueprint(url_prefix=...)`、`@bp.route`/`@bp.get`/`@bp.post`/`@bp.put`/`@bp.delete`、`<int:id>`/`<uuid:uid>` 转换器 |
 | **NestJS (TypeScript)** | 8 | `@Controller`、REST 装饰器、`@Body`/`@Param`/`@Query`、`Promise<T>`/`Promise<void>` |
 | **Express (JS/TS · Swagger 2.0)** | 8 | 跨文件 `app.use` 多路由挂载、`:sku` 参数、Swagger 2.0 `in: body` + `#/definitions/*` |
+| **Django REST Framework** | 9 | 路由注册、视图集、序列化器的默认必填性、允许空值和局部更新 |
+| **ASP.NET Core** | 7 | 控制器路由、路径约束、查询参数、请求体和响应 DTO |
 
 此外，`TestStaticAnalysisBoundaries` 专门记录静态分析的已知边界（如运行期 `for` 循环动态注册路由），明确区分“应覆盖”与“静态分析物理边界”。
 
@@ -20,6 +22,12 @@
 
 ```bash
 go test -v ./eval/...
+```
+
+另有一组[框架行为回归测试](../internal/runner/runtime_contract_test.go)，覆盖 8 个框架的 37 个操作。测试分别用全量扫描、源码相对路径和绝对路径进行导出，并核对接口集合、参数、关键字段和响应码。这些期望来自框架路由表、请求实测或原生 API 描述，CI 使用固定样例，无需启动框架。更新期望时应重新验证框架行为，避免直接复制 DocSync 的导出结果。
+
+```bash
+go test -count=1 -run 'TestRuntimeContracts|TestDRFPartialUpdate' ./internal/runner
 ```
 
 CI 会自动执行该评测集，并要求路由识别与漂移检测的 F1 均不低于 **0.95**。

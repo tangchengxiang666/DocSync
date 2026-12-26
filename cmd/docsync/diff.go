@@ -232,36 +232,29 @@ func diffFromGitRefs(opts diffRunOpts, lang string, cmpOpts diff.CompareOptions)
 }
 
 func writeDiffReport(w io.Writer, opts diffRunOpts, report *diff.Report, uiLang i18n.Lang) error {
-	out := w
-	var f *os.File
-	if opts.output != "" {
-		var err error
-		f, err = os.Create(opts.output)
-		if err != nil {
+	return writeOutput(opts.output, w, func(out io.Writer) error {
+		switch opts.format {
+		case "text":
+			reporter.WriteTextLocalized(out, report, opts.noColor, uiLang)
+		case "markdown":
+			reporter.WriteMarkdownLocalized(out, report, uiLang)
+		case "json":
+			if err := reporter.WriteJSON(out, report); err != nil {
+				return err
+			}
+		case "changelog":
+			chOpts := changelog.Options{Format: "markdown", UILang: string(uiLang)}
+			b, err := changelog.Generate(report, chOpts)
+			if err != nil {
+				return err
+			}
+			_, err = out.Write(b)
 			return err
+		default:
+			return fmt.Errorf("unknown format %q", opts.format)
 		}
-		defer f.Close()
-		out = f
-	}
-	switch opts.format {
-	case "text":
-		reporter.WriteTextLocalized(out, report, opts.noColor, uiLang)
-	case "markdown":
-		reporter.WriteMarkdownLocalized(out, report, uiLang)
-	case "json":
-		if err := reporter.WriteJSON(out, report); err != nil {
-			return err
-		}
-	case "changelog":
-		chOpts := changelog.Options{Format: "markdown", UILang: string(uiLang)}
-		b, err := changelog.Generate(report, chOpts)
-		if err != nil {
-			return err
-		}
-		_, err = out.Write(b)
-		return err
-	}
-	return nil
+		return nil
+	})
 }
 
 func shouldFailSource(report *diff.Report, failOn string) bool {

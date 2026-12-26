@@ -1,5 +1,14 @@
 package eval
 
+type evalCase struct {
+	name           string
+	lang           string
+	files          map[string]string
+	spec           string
+	expectedRoutes []string // "METHOD /path"
+	expectedDrifts []string // "METHOD /path:changeType:path"
+}
+
 func springJavaSuite() evalCase {
 	return evalCase{
 		name: "Spring Boot (Java · Complex)",
@@ -936,6 +945,11 @@ class OrderSerializer(serializers.Serializer):
 		},
 		expectedDrifts: []string{
 			"POST /drf/orders:type_changed:requestBody.qty",
+			// allow_null permits an explicit null. Only partial_update
+			// permits omitting required fields from this serializer.
+			"POST /drf/orders:required_changed:requestBody.qty",
+			"PUT /drf/orders/{pk}:required_changed:requestBody.qty",
+			"PATCH /drf/orders/{pk}:required_changed:requestBody.sku",
 		},
 	}
 }

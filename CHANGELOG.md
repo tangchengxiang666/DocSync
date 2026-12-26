@@ -2,6 +2,20 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.7.9] - 2026-12-26
+
+### Fixed
+- Flask exports form fields, lists, multipart files, headers and cookies. Express recognizes header reads through `req.headers`, `req.header()` and `req.get()` without creating routes for those reads.
+- Improved route and response handling across eight parsers, including explicit HEAD and OPTIONS operations, stacked FastAPI decorators, nested Spring query fields and DRF partial updates. OpenAPI imports preserve each documented 2xx status, including bodyless responses.
+- CLI and TUI output checks guard against overwriting input documents. Existing files are replaced after successful rendering. Failed report writes surface as errors.
+- MCP checks the 16 MiB message limit while reading, reports invalid requests and propagates output failures.
+
+### Security and maintenance
+- Installers require a unique matching SHA-256 entry before extraction. The GitHub Action uses the same verification path and can build from source when a verified archive is unavailable.
+- Remote diagnostics omit credential-bearing request URLs and webhook response bodies. Error messages are redacted before truncation.
+- Updated the build toolchain and dependencies, scoped workflow permissions, pinned Actions and added all-package builds and offline installer checks to CI.
+- The accuracy suite now covers 82 routes and 24 drift cases in nine suites. Separate regression fixtures check 37 operations across eight frameworks.
+
 ## [v0.7.8] - 2026-12-26
 
 ### Fixed

@@ -114,7 +114,7 @@ func (c *Client) loadRawCollection() ([]byte, error) {
 	url := fmt.Sprintf("%s/collections/%s", c.BaseURL, c.remoteUID)
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid postman request URL")
 	}
 	req.Header.Set("X-Api-Key", c.APIKey)
 	hc := &httputil.Client{HTTP: c.HTTPClient}
@@ -171,7 +171,7 @@ func (c *Client) Sync(ctx context.Context, patchOAS []byte, opts adapter.SyncOpt
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, putURL, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid postman request URL")
 	}
 	req.Header.Set("X-Api-Key", nc.APIKey)
 	req.Header.Set("Content-Type", "application/json")

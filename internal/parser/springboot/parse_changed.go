@@ -1,18 +1,17 @@
 package springboot
 
 import (
-	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 )
 
 // ParseChanged extracts endpoints from controllers affected by changed Java files.
 func (p *Parser) ParseChanged(srcDir string, changedFiles []string) (*ir.Contract, error) {
 	var err error
-	srcDir, err = absNorm(srcDir)
+	srcDir, err = pathnorm.AbsNorm(srcDir)
 	if err != nil {
 		return nil, err
 	}
@@ -24,7 +23,7 @@ func (p *Parser) ParseChanged(srcDir string, changedFiles []string) (*ir.Contrac
 
 	var dirtyFiles []string
 	for _, f := range changedFiles {
-		f, err = absNorm(f)
+		f, err = pathnorm.ChangedFile(srcDir, f)
 		if err != nil {
 			continue
 		}
@@ -32,7 +31,7 @@ func (p *Parser) ParseChanged(srcDir string, changedFiles []string) (*ir.Contrac
 		if !strings.HasSuffix(low, ".java") && !strings.HasSuffix(low, ".kt") {
 			continue
 		}
-		if !fileUnderDir(srcDir, f) {
+		if !pathnorm.FileUnderDir(srcDir, f) {
 			continue
 		}
 		dirtyFiles = append(dirtyFiles, f)
@@ -86,31 +85,6 @@ func (p *Parser) ParseChanged(srcDir string, changedFiles []string) (*ir.Contrac
 		all[i].Path = ir.NormalizeHTTPPath(all[i].Path)
 	}
 	return &ir.Contract{Endpoints: all}, nil
-}
-
-func absNorm(path string) (string, error) {
-	p, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	if ep, err := filepath.EvalSymlinks(p); err == nil {
-		p = ep
-	}
-	return filepath.Clean(p), nil
-}
-
-func fileUnderDir(srcDir, file string) bool {
-	src := srcDir
-	f := file
-	if runtime.GOOS == "windows" {
-		src = strings.ToLower(src)
-		f = strings.ToLower(f)
-	}
-	rel, err := filepath.Rel(src, f)
-	if err != nil {
-		return false
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func typeFQCN(td *TypeDecl) string {

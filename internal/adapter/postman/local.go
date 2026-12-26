@@ -69,7 +69,7 @@ func updateLocalJSON(raw []byte, updated map[string]any) ([]byte, error) {
 				continue
 			}
 			if tok != json.Delim('[') {
-				return fmt.Errorf("Postman item must be an array")
+				return fmt.Errorf("expected an array for Postman item")
 			}
 			i := 0
 			for dec.More() {

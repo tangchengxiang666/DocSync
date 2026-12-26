@@ -14,6 +14,7 @@ import (
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 	"github.com/tangchengxiang666/DocSync/internal/parser/affected"
+	"github.com/tangchengxiang666/DocSync/internal/parser/httpstatus"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 )
 
@@ -353,7 +354,6 @@ func (p *Parser) materialize(idx *fileIndex, routes []rawRoute) []ir.Endpoint {
 			Path:       ir.NormalizeHTTPPath(r.path),
 			SourceFile: r.file,
 			Line:       r.line,
-			Responses:  map[string]*ir.Schema{"200": {Type: "object"}},
 		}
 		ep.MethodName = r.handler
 		if i := strings.LastIndexByte(r.handler, '.'); i >= 0 {
@@ -363,6 +363,9 @@ func (p *Parser) materialize(idx *fileIndex, routes []rawRoute) []ir.Endpoint {
 			extractHandlerContract(idx, &ast.FuncDecl{Body: r.fnLit.Body}, &ep)
 		} else if fn := findHandler(idx, r.handler); fn != nil && fn.Body != nil {
 			extractHandlerContract(idx, fn, &ep)
+		}
+		if len(ep.Responses) == 0 {
+			httpstatus.Set(&ep, "200", &ir.Schema{Type: "object"})
 		}
 		ep.EnsurePathParams()
 		sortParams(&ep)
@@ -468,16 +471,15 @@ func extractHandlerContract(idx *fileIndex, fn *ast.FuncDecl, ep *ir.Endpoint) {
 				name := stringLit(call.Args[0])
 				addHeader(ep, ir.Parameter{Name: name, In: "header", Schema: &ir.Schema{Type: "string"}})
 			}
-		case "JSON":
+		case "Status", "AbortWithStatus":
+			if len(call.Args) == 1 {
+				httpstatus.Set(ep, statusCode(call.Args[0]), nil)
+			}
+		case "JSON", "PureJSON", "IndentedJSON", "SecureJSON", "AsciiJSON", "AbortWithStatusJSON":
 			if len(call.Args) >= 2 {
 				code := statusCode(call.Args[0])
 				sch := jsonResponseSchema(idx, fn, call.Args[1])
-				if sch != nil {
-					if ep.Responses == nil {
-						ep.Responses = map[string]*ir.Schema{}
-					}
-					ep.Responses[strconv.Itoa(code)] = sch
-				}
+				httpstatus.Set(ep, code, sch)
 			}
 		}
 		return true
@@ -942,20 +944,14 @@ func inferVarType(fn *ast.FuncDecl, name string) string {
 	return found
 }
 
-func statusCode(e ast.Expr) int {
+func statusCode(e ast.Expr) string {
 	if lit, ok := e.(*ast.BasicLit); ok && lit.Kind == token.INT {
-		n, _ := strconv.Atoi(lit.Value)
-		return n
+		return httpstatus.Resolve(lit.Value)
 	}
 	if sel, ok := e.(*ast.SelectorExpr); ok {
-		if sel.Sel.Name == "StatusOK" {
-			return 200
-		}
-		if sel.Sel.Name == "StatusCreated" {
-			return 201
-		}
+		return httpstatus.GoConstant(sel.Sel.Name)
 	}
-	return 200
+	return ""
 }
 
 func parseStructTag(tag, field string) (jsonName string, omit bool, required bool) {

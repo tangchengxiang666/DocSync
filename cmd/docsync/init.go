@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/tangchengxiang666/DocSync/internal/fileutil"
 	"github.com/tangchengxiang666/DocSync/internal/i18n"
 	"github.com/tangchengxiang666/DocSync/internal/parser"
 	"github.com/tangchengxiang666/DocSync/internal/runner"
@@ -154,13 +155,31 @@ func runInit(opts initOptions, out io.Writer) error {
 		}
 	}
 
+	for _, path := range []string{specVal, postmanVal} {
+		if path == "" {
+			continue
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(workDir, path)
+		}
+		if err := fileutil.CheckOutput(outputPath, path); err != nil {
+			return err
+		}
+	}
 	content := renderInitConfig(resolvedLang, srcVal, specVal, specURLVal, apifoxVal, postmanVal, yapiVal, apipostVal)
 	if dir := filepath.Dir(outputPath); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("create directory: %w", err)
 		}
 	}
-	if err := os.WriteFile(outputPath, []byte(content), 0o644); err != nil {
+	write := fileutil.Create
+	if opts.force {
+		write = fileutil.Write
+	}
+	if err := write(outputPath, func(w io.Writer) error {
+		_, err := io.WriteString(w, content)
+		return err
+	}); err != nil {
 		return fmt.Errorf("write config: %w", err)
 	}
 

@@ -88,6 +88,16 @@ func (p Parameter) Key() string {
 	return p.In + "." + name
 }
 
+// IsReservedHeader identifies reads that OpenAPI ignores as header parameters.
+// Media types and authentication belong in content and security definitions.
+func IsReservedHeader(name string) bool {
+	switch strings.ToLower(name) {
+	case "accept", "content-type", "authorization":
+		return true
+	}
+	return false
+}
+
 // Schema describes a JSON-like type tree.
 type Schema struct {
 	Name                 string // optional source type name for reusable components.schemas ($ref)

@@ -1,6 +1,7 @@
 package url
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
@@ -8,11 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tangchengxiang666/DocSync/internal/adapter/httputil"
 	"github.com/tangchengxiang666/DocSync/internal/adapter/openapi"
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
 
-const maxResponseBody = 32 << 20 // 32MB
+const maxResponseBody = httputil.MaxResponseBody
 
 // URLAdapter loads OpenAPI from a remote HTTP(S) URL.
 type URLAdapter struct {
@@ -25,7 +27,7 @@ type URLAdapter struct {
 func (a *URLAdapter) Load() (*ir.Contract, error) {
 	u, err := url.Parse(a.URL)
 	if err != nil {
-		return nil, fmt.Errorf("invalid url: %w", err)
+		return nil, fmt.Errorf("invalid spec URL")
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, fmt.Errorf("unsupported url scheme %q", u.Scheme)
@@ -38,14 +40,14 @@ func (a *URLAdapter) Load() (*ir.Contract, error) {
 	if client == nil {
 		timeout := a.Timeout
 		if timeout == 0 {
-			timeout = 30 * time.Second
+			timeout = httputil.DefaultTimeout
 		}
 		client = &http.Client{Timeout: timeout}
 	}
 
 	req, err := http.NewRequest(http.MethodGet, a.URL, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid spec URL")
 	}
 	for k, v := range a.Headers {
 		req.Header.Set(k, v)
@@ -53,7 +55,7 @@ func (a *URLAdapter) Load() (*ir.Contract, error) {
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch spec: %w", err)
+		return nil, fmt.Errorf("fetch spec: %w", httputil.RequestError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -87,6 +89,6 @@ func detectJSON(data []byte, contentType, rawURL string) bool {
 	if strings.HasSuffix(lower, ".yaml") || strings.HasSuffix(lower, ".yml") {
 		return false
 	}
-	trimmed := strings.TrimSpace(string(data))
+	trimmed := bytes.TrimSpace(data)
 	return len(trimmed) > 0 && trimmed[0] == '{'
 }

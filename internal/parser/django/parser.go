@@ -10,6 +10,7 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 	"github.com/tangchengxiang666/DocSync/internal/parser/mounts"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
+	"github.com/tangchengxiang666/DocSync/internal/parser/source"
 )
 
 var skipDirs = map[string]bool{
@@ -26,7 +27,7 @@ var (
 	reSerField         = regexp.MustCompile(`^\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:\w+\.)*(\w*Field|\w*Serializer)\s*(\(.*)$`)
 	reSerClass         = regexp.MustCompile(`^serializer_class\s*=\s*(?:\w+\.)*(\w+)`)
 	reFuncName         = regexp.MustCompile(`^def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
-	reQuotedHTTP       = regexp.MustCompile(`['"](GET|POST|PUT|PATCH|DELETE)['"]`)
+	reQuotedHTTP       = regexp.MustCompile(`(?i)['"](GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE)['"]`)
 	reDjangoParam      = regexp.MustCompile(`<(?:([a-z_]+):)?([^>]+)>`)
 	reDjangoNamedGroup = regexp.MustCompile(`\(\?P<([A-Za-z_][A-Za-z0-9_]*)>([^)]*)\)`)
 )
@@ -111,7 +112,7 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 		if err != nil {
 			return nil, err
 		}
-		text := string(b)
+		text := source.Python(string(b))
 		contents[f] = text
 		for _, m := range reIncludePath.FindAllStringSubmatch(text, -1) {
 			if target := resolveDjangoIncludeFile(m[2], files); target != "" {
@@ -166,10 +167,10 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 			}
 			methods, changed := viewHTTP[view], changedViews[view]
 			var ser *serializer
-			var list bool
+			var list, partial bool
 			if asView {
 				v := views.inherited(f, ref, dirty)
-				methods, list = v.handlers(), v.list
+				methods, list, partial = v.handlers(), v.list, v.partial
 				name := v.attrs["serializer_class"]
 				ser = serializers[name]
 				changed = v.changed || changedSerializers[name]
@@ -188,7 +189,7 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 						ep := ir.Endpoint{RouteApproximate: expansion.approximate, SyntheticPathNames: expansion.synthetic, Method: method, Path: normPath(raw), SourceFile: f, Line: lineNumberAt(text, m[0]), MethodName: view}
 						if asView {
 							ep.Controller, ep.MethodName = view, strings.ToLower(method)
-							ser.bind(&ep, list && method == "GET")
+							ser.bind(&ep, list && method == "GET", partial && method == "PATCH")
 						}
 						attachDjangoPathParams(&ep, raw)
 						routes = append(routes, ep)
@@ -234,7 +235,7 @@ func addViewSet(routes *[]ir.Endpoint, prefix, file string, line int, view strin
 	for _, st := range actions {
 		raw := ir.JoinPaths(prefix, st.suffix)
 		ep := ir.Endpoint{RouteApproximate: expansion.approximate, SyntheticPathNames: expansion.synthetic, Method: st.method, Path: normPath(raw), SourceFile: file, Line: line, Controller: view, MethodName: st.action}
-		ser.bind(&ep, st.action == "list")
+		ser.bind(&ep, st.action == "list", st.action == "partial_update")
 		attachDjangoPathParams(&ep, raw)
 		*routes = append(*routes, ep)
 	}

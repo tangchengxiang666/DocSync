@@ -129,7 +129,7 @@ All advanced options, CLI flags, and integration guides live on the **[DocSync D
 - [GitHub Actions & GitLab CI Templates](https://docsync.tangchengxiang.win:8443/#docs/ci)
 - [MCP Server Setup (Cursor / Claude / Codex)](https://docsync.tangchengxiang.win:8443/#docs/mcp)
 - [JetBrains IDE Plugin Guide](https://docsync.tangchengxiang.win:8443/#plugin)
-- [Accuracy Benchmark (`eval/` — 66 routes)](./eval/README.md)
+- [Accuracy benchmark (82 routes in `eval/`)](./eval/README.md)
 
 ---
 

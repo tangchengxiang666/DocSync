@@ -31,6 +31,7 @@ var (
 	quotedChoice   = regexp.MustCompile(`['"]([^'"]*)['"]`)
 	readOnlyField  = regexp.MustCompile(`(?:^|,)\s*read_only\s*=\s*True\b`)
 	writeOnlyField = regexp.MustCompile(`(?:^|,)\s*write_only\s*=\s*True\b`)
+	optionalInput  = regexp.MustCompile(`(?:^|,)\s*(?:required\s*=\s*False\b|default\s*=)`)
 )
 
 var childField = regexp.MustCompile(`(?:^|,)\s*child\s*=\s*(?:\w+\.)*(\w*Field|\w*Serializer)\s*\(`)
@@ -125,6 +126,9 @@ func resolveSerializers(all map[string]*serializer, dirty map[string]bool) {
 			writeOnly := writeOnlyField.MatchString(args)
 			s.directional = s.directional || readOnly || writeOnly
 			if !readOnly {
+				// DRF requires declared writable fields unless a default or an
+				// explicit required=False makes omission valid. Null is a value.
+				input.Required = !optionalInput.MatchString(args)
 				s.input.Properties[f.name] = input
 			}
 			if !writeOnly {
@@ -148,12 +152,38 @@ func resolveSerializers(all map[string]*serializer, dirty map[string]bool) {
 	}
 }
 
-func (s *serializer) bind(ep *ir.Endpoint, list bool) {
+// DRF checks root.partial even inside a child serializer. Clone each level
+// before relaxing required fields so the PUT and POST components stay strict.
+func partialInput(s *ir.Schema) *ir.Schema {
+	if s == nil {
+		return nil
+	}
+	out := *s
+	out.Required = false
+	if out.Name != "" {
+		out.Name += "Partial"
+	}
+	out.Items = partialInput(s.Items)
+	out.AdditionalProperties = partialInput(s.AdditionalProperties)
+	if len(s.Properties) > 0 {
+		out.Properties = make(map[string]*ir.Schema, len(s.Properties))
+		for key, prop := range s.Properties {
+			out.Properties[key] = partialInput(prop)
+		}
+	}
+	return &out
+}
+
+func (s *serializer) bind(ep *ir.Endpoint, list, partial bool) {
 	if s == nil {
 		return
 	}
 	if methodAllowsBody(ep.Method) {
-		ep.RequestBody = cloneSch(s.input)
+		if partial {
+			ep.RequestBody = partialInput(s.input)
+		} else {
+			ep.RequestBody = cloneSch(s.input)
+		}
 	}
 	// An undirected serializer alone is not evidence of a response body.
 	// Keep request-only contracts unchanged when no output intent is declared.

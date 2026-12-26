@@ -115,36 +115,6 @@ func skipPyDir(name string) bool {
 
 var classRe = regexp.MustCompile(`(?m)^class\s+(\w+)\s*\(([^)]*)\)\s*:`)
 
-func parseClasses(src, file string, idx map[string]*pyClass) {
-	for _, m := range classRe.FindAllStringSubmatchIndex(src, -1) {
-		name := src[m[2]:m[3]]
-		basesRaw := src[m[4]:m[5]]
-		pc := &pyClass{name: name, file: file}
-		for _, b := range strings.Split(basesRaw, ",") {
-			b = strings.TrimSpace(strings.Split(b, "[")[0])
-			if b != "" {
-				pc.bases = append(pc.bases, b)
-			}
-		}
-		if !isModel(pc.bases) {
-			continue
-		}
-		bodyStart := m[1]
-		body := extractIndentedBlock(src, bodyStart)
-		pc.fields = parseFields(body)
-		idx[name] = pc
-	}
-}
-
-func isModel(bases []string) bool {
-	for _, b := range bases {
-		if b == "BaseModel" || strings.Contains(b, "BaseModel") {
-			return true
-		}
-	}
-	return false
-}
-
 func parseFields(body string) []pyField {
 	var fields []pyField
 	for body != "" {
@@ -182,58 +152,6 @@ func parseFields(body string) []pyField {
 	return fields
 }
 
-var routeDeco = regexp.MustCompile(`@(\w+)\.(get|post|put|delete|patch)\s*\(\s*['"]([^'"]+)['"]`)
-
-func parseRoutes(src, file string) []routeInfo {
-	var out []routeInfo
-	lines := strings.Split(src, "\n")
-	for i, line := range lines {
-		m := routeDeco.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		r := routeInfo{
-			method:    strings.ToUpper(m[2]),
-			path:      m[3],
-			routerVar: m[1],
-			file:      file,
-			line:      i + 1,
-		}
-		if j := strings.Index(line, "response_model="); j >= 0 {
-			r.responseModel = strings.Trim(strings.Split(strings.Split(line[j:], "=")[1], ",")[0], " )")
-		}
-		for k := i + 1; k < len(lines) && k < i+5; k++ {
-			if strings.Contains(lines[k], "def ") || strings.Contains(lines[k], "async def ") {
-				r.funcLine = k + 1
-				before, _, _ := strings.Cut(lines[k], "(")
-				_, r.handler, _ = strings.Cut(before, "def ")
-				r.handler = strings.TrimSpace(r.handler)
-				r.params = parseFuncParams(lines[k])
-				break
-			}
-		}
-		out = append(out, r)
-	}
-	return out
-}
-
-func parseFuncParams(line string) []string {
-	i := strings.Index(line, "(")
-	j := strings.LastIndex(line, ")")
-	if i < 0 || j < 0 || j <= i {
-		return nil
-	}
-	var params []string
-	for _, p := range strings.Split(line[i+1:j], ",") {
-		p = strings.TrimSpace(p)
-		if p == "" || strings.HasPrefix(p, "*") {
-			continue
-		}
-		params = append(params, p)
-	}
-	return params
-}
-
 // Starlette converters affect matching, not the OpenAPI parameter name.
 var pathConverter = regexp.MustCompile(`\{([a-zA-Z_]\w*):\w+\}`)
 
@@ -259,6 +177,11 @@ func buildEndpoints(idx map[string]*pyClass, routes []routeInfo) []ir.Endpoint {
 		if r.responseModel != "" {
 			if sch := modelSchema(idx, strings.TrimSpace(r.responseModel), map[string]bool{}, 0); sch != nil {
 				response = sch
+			} else {
+				switch r.responseModel {
+				case "str", "int", "float", "bool":
+					response = primitive(r.responseModel)
+				}
 			}
 		}
 		httpstatus.Set(&ep, r.statusCode, response)

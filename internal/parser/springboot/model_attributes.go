@@ -55,13 +55,16 @@ func bindFormOrQuery(ep *ir.Endpoint, fields, parts map[string]*ir.Schema, consu
 	}
 	form := media == "" || strings.Contains(media, "application/x-www-form-urlencoded") || strings.Contains(media, "application_form_urlencoded")
 	if ep.RequestBody != nil || len(parts) == 0 && (!canHaveBody || !form && !multipart) {
-		// Explicitly bound parameters win when a model declares the same key.
+		// Spring's WebDataBinder addresses nested bean properties by dotted
+		// names. Keep collections, dictionaries and opaque objects intact.
+		flat := map[string]*ir.Schema{}
+		flattenQueryFields(flat, "", fields)
 		for _, p := range ep.Parameters {
 			if p.In == "query" {
-				delete(fields, p.Name)
+				delete(flat, p.Name)
 			}
 		}
-		ep.AppendQueryFields(fields)
+		ep.AppendQueryFields(flat)
 		return
 	}
 	if fields == nil {
@@ -74,4 +77,15 @@ func bindFormOrQuery(ep *ir.Endpoint, fields, parts map[string]*ir.Schema, consu
 		ep.RequestContentType = "multipart/form-data"
 	}
 	ep.RequestBody = &ir.Schema{Type: "object", Properties: fields}
+}
+
+func flattenQueryFields(out map[string]*ir.Schema, prefix string, fields map[string]*ir.Schema) {
+	for name, field := range fields {
+		key := prefix + name
+		if field != nil && field.Type == "object" && len(field.Properties) > 0 && field.AdditionalProperties == nil {
+			flattenQueryFields(out, key+".", field.Properties)
+		} else {
+			out[key] = field
+		}
+	}
 }
