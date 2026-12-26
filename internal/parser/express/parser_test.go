@@ -9,6 +9,41 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
 
+func TestBodyDestructuringLiteralDefaults(t *testing.T) {
+	dir := t.TempDir()
+	src := `const app = require("express")();
+	app.post('/articles', (req,res)=>{
+	  const {tags=[], count=1, ok=true, title="a,b", score:rank=1.25, words=["a","b"],
+	         opts={id:42, flag:false}, unknown=factory(1,2)}=req.body;
+	  const {page=1}=req.query;
+	  const {unrelated=false}=other;
+	  const message="const {fake=1}=req.body";
+	  res.json({tags:req.body.tags})
+	})`
+	if err := os.WriteFile(filepath.Join(dir, "api.js"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil || len(c.Endpoints) != 1 {
+		t.Fatalf("%+v: %v", c, err)
+	}
+	op := c.Endpoints[0]
+	props := op.RequestBody.Properties
+	want := map[string]string{"tags": "array", "count": "integer", "ok": "boolean", "title": "string", "score": "number", "words": "array", "opts": "object", "unknown": "string"}
+	if len(props) != len(want) {
+		t.Fatalf("body properties: %+v", props)
+	}
+	for name, typ := range want {
+		if props[name] == nil || props[name].Type != typ || props[name].Required {
+			t.Errorf("body.%s = %+v", name, props[name])
+		}
+	}
+	if props["words"].Items.Type != "string" || props["opts"].Properties["id"].Type != "integer" ||
+		len(op.Parameters) != 1 || op.Parameters[0].Name != "page" || op.Parameters[0].Schema.Type != "string" {
+		t.Fatalf("literal types or query defaults: %+v", op)
+	}
+}
+
 func TestExpressParser(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "app.ts"), []byte(`

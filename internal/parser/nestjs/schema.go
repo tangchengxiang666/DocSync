@@ -49,9 +49,21 @@ func (res *resolver) schema(file string, t *typeExpr, env scope, depth int) *ir.
 		return &ir.Schema{Type: "integer"}
 	case "Date":
 		return &ir.Schema{Type: "string", Format: "date-time"}
+	case "enum":
+		return enumSchema(t)
+	case "[]":
+		return tupleSchema(t, resolve)
+	case "keyof":
+		return &ir.Schema{Type: "string", Enum: propertyNames(resolve(t.args[0]))}
+	case "[K]":
+		return indexedSchema(t, resolve)
 	case "{}":
 		s := object()
 		for _, f := range t.fields {
+			if f.keys != nil {
+				res.expandMapped(s, f, file, env, depth)
+				continue
+			}
 			child := resolve(f.typ)
 			if child == nil {
 				continue

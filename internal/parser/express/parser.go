@@ -2,9 +2,11 @@ package express
 
 import (
 	"cmp"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,9 +29,9 @@ var (
 	reImportDef    = codePattern(`import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+['"]([^'"]+)['"]`)
 	reRequireDef   = codePattern(`(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)`)
 	reQueryDot     = codePattern(`\breq\.query` + propertyRead)
-	reQueryDestr   = codePattern(`(?:const|let|var)\s*\{\s*([^}]+)\}\s*=\s*req\.query`)
+	reDestructure  = codePattern(`\b(?:const|let|var)\s*\{`)
 	reBodyDot      = codePattern(`\breq\.body` + propertyRead)
-	reBodyDestr    = codePattern(`(?:const|let|var)\s*\{\s*([^}]+)\}\s*=\s*req\.body`)
+	reBinding      = regexp.MustCompile(`^\s*=\s*req\s*\.\s*(query|body)\b`)
 	reResponse     = codePattern(`\bres\s*\.\s*(?:(?:status|sendStatus)\s*\(\s*([1-5]\d\d)\s*\)\s*(?:\.\s*(?:json|send|end)\s*\()?|(?:json|send|end)\s*\()`)
 	reLineComment  = regexp.MustCompile(`^\s*//\s*(.+)$`)
 )
@@ -284,27 +286,71 @@ func ignoreReceiver(name string) bool {
 	return false
 }
 
-func extractReqFields(block string, reDot, reDestr jsPattern) []string {
-	var out []string
-	seen := map[string]bool{}
+func requestReads(block string, reDot jsPattern) map[string]*ir.Schema {
+	out := map[string]*ir.Schema{}
 	for _, m := range reDot.matches(block) {
 		name := cmp.Or(m[1], m[2])
-		if name != "" && !seen[name] {
-			seen[name] = true
-			out = append(out, name)
+		if name != "" {
+			out[name] = &ir.Schema{Type: "string"}
 		}
 	}
-	for _, m := range reDestr.matches(block) {
-		scanJSList(m[1]+"}", 0, func(part string) {
-			key, _ := jsProperty(part)
-			if key != "" && !seen[key] {
-				seen[key] = true
-				out = append(out, key)
-			}
-		})
-	}
-	sort.Strings(out)
 	return out
+}
+
+func bindRequestFields(ep *ir.Endpoint, block string) {
+	query, body := requestReads(block, reQueryDot), requestReads(block, reBodyDot)
+	for _, loc := range reDestructure.indices(block) {
+		var parts []string
+		end := scanJSList(block, loc[1], func(part string) { parts = append(parts, part) })
+		if end < 0 || block[end] != '}' {
+			continue
+		}
+		binding := reBinding.FindStringSubmatch(block[end+1:])
+		if binding == nil {
+			continue
+		}
+		// A nested object has its own keys, not top-level request fields.
+		tail := strings.TrimSpace(block[end+1+len(binding[0]):])
+		if strings.HasPrefix(tail, ".") || strings.HasPrefix(tail, "[") || strings.HasPrefix(tail, "?.") {
+			continue
+		}
+		dst := body
+		if binding[1] == "query" {
+			dst = query
+		}
+		for _, part := range parts {
+			key, sep, value := jsProperty(part)
+			if key == "" {
+				continue
+			}
+			if dst[key] == nil {
+				dst[key] = &ir.Schema{Type: "string"}
+			}
+			// Query strings remain text. For JSON bodies only literal defaults
+			// carry type information, including defaults on renamed bindings.
+			if binding[1] != "body" {
+				continue
+			}
+			if sep == ":" {
+				alias, rhs, ok := strings.Cut(value, "=")
+				if !ok || !jsIdent.MatchString(strings.TrimSpace(alias)) {
+					continue
+				}
+				value = rhs
+			} else if sep != "=" {
+				continue
+			}
+			if schema := jsLiteral(value, 0); schema.Type != "any" {
+				dst[key] = schema
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(query)) {
+		ep.Parameters = append(ep.Parameters, ir.Parameter{Name: name, In: "query", Schema: query[name]})
+	}
+	if len(body) > 0 {
+		ep.RequestBody = &ir.Schema{Type: "object", Properties: body}
+	}
 }
 
 // Keep punctuation inside string literals and nested calls out of field names.
@@ -312,13 +358,13 @@ var jsKey = regexp.MustCompile(`^([a-zA-Z_$][\w$]*|'[^'\\]*'|"[^"\\]*")\s*([:=]|
 var jsNumber = regexp.MustCompile(`^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$`)
 var jsIdent = regexp.MustCompile(`^[a-zA-Z_$][\w$]*$`)
 
-func jsProperty(part string) (string, string) {
+func jsProperty(part string) (key, separator, value string) {
 	part = part[skipJSWhitespaceAndComments(part, 0):]
 	m := jsKey.FindStringSubmatch(part)
 	if m == nil {
-		return "", ""
+		return "", "", ""
 	}
-	return strings.Trim(m[1], `"'`), part[len(m[0]):]
+	return strings.Trim(m[1], `"'`), m[2], part[len(m[0]):]
 }
 
 // Only infer literal shapes. A variable, spread or function call does not
@@ -333,7 +379,7 @@ func jsLiteral(raw string, depth int) *ir.Schema {
 	case '{':
 		props := map[string]*ir.Schema{}
 		end := scanJSList(s, 1, func(part string) {
-			if key, value := jsProperty(part); key != "" {
+			if key, _, value := jsProperty(part); key != "" {
 				props[key] = jsLiteral(value, depth+1)
 			}
 		})
@@ -437,20 +483,8 @@ func buildExpressEndpoint(file, method, rawPath, bodyBlock string, lines []strin
 	if match := reNamedHandler.FindStringSubmatch(bodyBlock); match != nil {
 		ep.Controller, ep.MethodName = match[1], match[2]
 	}
-	for _, qName := range extractReqFields(bodyBlock, reQueryDot, reQueryDestr) {
-		ep.Parameters = append(ep.Parameters, ir.Parameter{
-			Name: qName, In: "query", Schema: &ir.Schema{Type: "string"},
-		})
-	}
+	bindRequestFields(&ep, bodyBlock)
 	bindHeaders(&ep, bodyBlock)
-	bodyFields := extractReqFields(bodyBlock, reBodyDot, reBodyDestr)
-	if len(bodyFields) > 0 {
-		props := map[string]*ir.Schema{}
-		for _, bf := range bodyFields {
-			props[bf] = &ir.Schema{Type: "string"}
-		}
-		ep.RequestBody = &ir.Schema{Type: "object", Properties: props}
-	}
 	bindResponses(&ep, bodyBlock)
 	return ep
 }

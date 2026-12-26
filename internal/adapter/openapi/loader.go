@@ -441,6 +441,15 @@ func (l *Loader) schemaFrom(v any, visited map[string]bool) *ir.Schema {
 	if n, ok := m["nullable"].(bool); ok {
 		s.Nullable = n
 	}
+	if values, ok := m["enum"].([]any); ok {
+		for _, value := range values {
+			if text, ok := value.(string); ok && s.Type == "string" {
+				s.Enum = append(s.Enum, text)
+			} else if n, ok := schemaInteger(value); ok && s.Type == "integer" {
+				s.IntegerEnum = append(s.IntegerEnum, n)
+			}
+		}
+	}
 	if values, ok := m["additionalProperties"].(map[string]any); ok {
 		s.AdditionalProperties = l.schemaFrom(values, copyRefVisited(visited))
 		if s.Type == "" {
@@ -451,16 +460,12 @@ func (l *Loader) schemaFrom(v any, visited map[string]bool) *ir.Schema {
 		s.Type = "array"
 		s.Items = l.schemaFrom(items, copyRefVisited(visited))
 	}
+	if s.Type == "array" {
+		s.MinItems = arrayBound(m["minItems"])
+		s.MaxItems = arrayBound(m["maxItems"])
+	}
 	if props, ok := m["properties"].(map[string]any); ok {
 		s.Type = "object"
-		requiredSet := map[string]bool{}
-		if req, ok := m["required"].([]any); ok {
-			for _, r := range req {
-				if name, ok := r.(string); ok {
-					requiredSet[name] = true
-				}
-			}
-		}
 		for name, pv := range props {
 			child := l.schemaFrom(pv, copyRefVisited(visited))
 			if child == nil {
@@ -468,9 +473,21 @@ func (l *Loader) schemaFrom(v any, visited map[string]bool) *ir.Schema {
 			}
 			s.Properties[name] = child
 		}
-		for name := range requiredSet {
+	}
+	// A dictionary can require named keys even without a properties block.
+	// Never mark all values required when only a single key is constrained.
+	if req, ok := m["required"].([]any); ok {
+		for _, raw := range req {
+			name, ok := raw.(string)
+			if !ok {
+				continue
+			}
 			if p, ok := s.Properties[name]; ok {
 				p.Required = true
+			} else if s.AdditionalProperties != nil {
+				field := *s.AdditionalProperties
+				field.Required = true
+				s.Properties[name] = &field
 			}
 		}
 	}
@@ -484,6 +501,26 @@ func (l *Loader) schemaFrom(v any, visited map[string]bool) *ir.Schema {
 		}
 	}
 	return s
+}
+
+func schemaInteger(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int:
+		return int64(n), true
+	case int64:
+		return n, true
+	case float64:
+		return int64(n), float64(int64(n)) == n
+	}
+	return 0, false
+}
+
+func arrayBound(v any) *int {
+	if n, ok := schemaInteger(v); ok && n >= 0 && int64(int(n)) == n {
+		bound := int(n)
+		return &bound
+	}
+	return nil
 }
 
 func (l *Loader) unwrapNullableUnion(parent map[string]any, parts []any, visited map[string]bool) *ir.Schema {

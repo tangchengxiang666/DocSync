@@ -216,14 +216,14 @@ func obsoleteSchemaKeys(oldType, newType string, hasProps, hasItems, union bool)
 	if union {
 		// A union replaces the old shape. A stale type would also restrict
 		// alternatives of different types. Explicit overlay keys always win.
-		return []string{"type", "format", "properties", "required", "additionalProperties", "items", "anyOf", "oneOf", "nullable", "enum"}
+		return []string{"type", "format", "properties", "required", "additionalProperties", "items", "minItems", "maxItems", "anyOf", "oneOf", "nullable", "enum"}
 	}
 	if newType == "" {
 		return nil
 	}
 	keys := []string{"anyOf", "oneOf"}
 	if oldType != "" && oldType != newType {
-		keys = append(keys, "format")
+		keys = append(keys, "format", "enum")
 	}
 	if newType != "object" && (oldType == "object" || hasProps) {
 		keys = append(keys, "properties", "required", "additionalProperties", "minProperties", "maxProperties")
@@ -267,12 +267,26 @@ func mergeYAMLMappingNodes(base, overlay *yaml.Node) *yaml.Node {
 			}
 		}
 	}
-	// If an object schema's properties are updated by the patch and the patch omits "required",
-	// drop stale "required" from base so fields that became optional don't stay required forever.
+	// A dictionary-only overlay leaves manually documented properties intact.
+	// Only those explicit keys may retain their required flags.
 	if req, _ := findMapValueNode(base, "required"); req != nil && req.Kind == yaml.SequenceNode {
 		overlayProps, _ := findMapValueNode(overlay, "properties")
-		if overlayReq, _ := findMapValueNode(overlay, "required"); overlayProps != nil && overlayReq == nil {
-			deleteMapKeyNode(base, "required")
+		values, _ := findMapValueNode(overlay, "additionalProperties")
+		if overlayReq, _ := findMapValueNode(overlay, "required"); overlayReq == nil && (overlayProps != nil || values != nil && values.Kind == yaml.MappingNode) {
+			props, _ := findMapValueNode(base, "properties")
+			var keep []*yaml.Node
+			if overlayProps == nil && props != nil && props.Kind == yaml.MappingNode {
+				for _, key := range req.Content {
+					if field, _ := findMapValueNode(props, key.Value); field != nil {
+						keep = append(keep, key)
+					}
+				}
+			}
+			if len(keep) == 0 {
+				deleteMapKeyNode(base, "required")
+			} else {
+				req.Content = keep
+			}
 		}
 	}
 	for i := 0; i+1 < len(overlay.Content); i += 2 {
@@ -483,9 +497,21 @@ func deepMergeMap(base, overlay map[string]any) map[string]any {
 			delete(out, key)
 		}
 	}
-	if _, isList := base["required"].([]any); isList && overlay["properties"] != nil {
-		if _, hasReq := overlay["required"]; !hasReq {
+	if req, isList := base["required"].([]any); isList && overlay["required"] == nil {
+		_, dictionary := overlay["additionalProperties"].(map[string]any)
+		if overlay["properties"] != nil || dictionary {
 			delete(out, "required")
+			if props, ok := base["properties"].(map[string]any); ok && overlay["properties"] == nil {
+				var keep []any
+				for _, k := range req {
+					if name, ok := k.(string); ok && props[name] != nil {
+						keep = append(keep, name)
+					}
+				}
+				if len(keep) > 0 {
+					out["required"] = keep
+				}
+			}
 		}
 	}
 	for k, v := range overlay {

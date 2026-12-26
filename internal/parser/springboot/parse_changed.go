@@ -89,9 +89,9 @@ func (p *Parser) ParseChanged(srcDir string, changedFiles []string) (*ir.Contrac
 
 func typeFQCN(td *TypeDecl) string {
 	if td.Package == "" {
-		return td.Name
+		return td.localName()
 	}
-	return td.Package + "." + td.Name
+	return td.Package + "." + td.localName()
 }
 
 func reverseReferences(forward map[string][]string) map[string][]string {

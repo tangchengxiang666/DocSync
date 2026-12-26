@@ -378,3 +378,76 @@ func TestPatchChangedShapesConvergeAfterReload(t *testing.T) {
 		}
 	}
 }
+
+func TestDictionaryRequiredKeysConverge(t *testing.T) {
+	for _, isJSON := range []bool{true, false} {
+		for _, valueType := range []string{"integer", "string"} {
+			orig := []byte(`{"openapi":"3.0.3","paths":{"/save":{"post":{
+				"requestBody":{"required":true,"content":{"application/json":{"schema":{
+					"type":"object","required":["legacy"],"additionalProperties":{
+						"type":"object","description":"dictionary","required":["old"],
+						"additionalProperties":{"type":"` + valueType + `","description":"value help"}
+					}
+				}}}},"responses":{"200":{"description":"OK"}}}}}}`)
+			code := &ir.Contract{Endpoints: []ir.Endpoint{{Method: "POST", Path: "/save",
+				RequestBody: &ir.Schema{Type: "object", AdditionalProperties: &ir.Schema{
+					Type: "object", AdditionalProperties: &ir.Schema{Type: "integer"},
+				}},
+			}}}
+			doc, err := openapi.LoadBytes(orig, isJSON)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := doc.Endpoints[0].RequestBody
+			if !before.Properties["legacy"].Required || before.AdditionalProperties.Required || !before.AdditionalProperties.Properties["old"].Required {
+				t.Fatalf("required names must not affect all values: %+v", before)
+			}
+			report := diff.Compare(code, doc)
+			if report.DriftedEndpoints != 1 {
+				t.Fatalf("missing dictionary drift: %s", orig)
+			}
+			b, sum, err := Generate(code, report, Options{ExistingDoc: doc})
+			if err != nil || sum.Count != 1 {
+				t.Fatalf("patch: %+v %v", sum, err)
+			}
+			out, err := MergeSpecBytes(orig, isJSON, b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reloaded, err := openapi.LoadBytes(out, isJSON)
+			if err != nil {
+				t.Fatal(err)
+			}
+			op := reloaded.Endpoints[0]
+			if report := diff.Compare(code, reloaded); report.DriftedEndpoints != 0 ||
+				op.RequestBodyRequired == nil || !*op.RequestBodyRequired ||
+				op.RequestBody.AdditionalProperties.Description != "dictionary" ||
+				op.RequestBody.AdditionalProperties.AdditionalProperties.Description != "value help" {
+				t.Fatalf("json=%t leftover drift or lost metadata: %+v\n%s", isJSON, report.Endpoints, out)
+			}
+		}
+	}
+}
+
+func TestDictionaryOverlayPreservesExplicitRequiredKeys(t *testing.T) {
+	orig := []byte(`{"openapi":"3.0.3","paths":{"/map":{"post":{"requestBody":{"content":{"application/json":{"schema":{
+		"type":"object","properties":{"named":{"type":"integer"}},"required":["legacy","named"],"additionalProperties":{"type":"string"}
+	}}}}}}}}`)
+	overlay := []byte(`{"openapi":"3.0.3","paths":{"/map":{"post":{"requestBody":{"content":{"application/json":{"schema":{
+		"type":"object","additionalProperties":{"type":"integer"}
+	}}}}}}}}`)
+	for _, isJSON := range []bool{true, false} {
+		out, err := MergeSpecBytes(orig, isJSON, overlay)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := openapi.LoadBytes(out, isJSON)
+		if err != nil {
+			t.Fatal(err)
+		}
+		props := doc.Endpoints[0].RequestBody.Properties
+		if len(props) != 1 || props["named"] == nil || !props["named"].Required || strings.Contains(string(out), "legacy") {
+			t.Fatalf("json=%t wrong required list: %s", isJSON, out)
+		}
+	}
+}

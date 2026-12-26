@@ -60,6 +60,9 @@ func FuzzTypeExpression(f *testing.F) {
 		"({x:string} | {y:number}) & {id: string}",
 		"{child?: T[]}", "T | undefined", "Partial<Pick<T, 'key'>>",
 		"{ @ApiProperty({name:'x,y'}) x!:",
+		"readonly [label: string, count?: number]",
+		"{ [K in keyof { a:string; b?:number }]-?: T[K] }",
+		"[number, ...T[]][]", "{[k in 'x' | 'y']?: [T,string]}",
 	} {
 		f.Add(typ)
 	}
@@ -71,6 +74,77 @@ func FuzzTypeExpression(f *testing.F) {
 		routes := idx.parseFile("type T = "+typ+"; @Controller('test') class C { @Post() f(@Body() b:T):T {} }", "probe.ts")
 		buildEndpoints(idx, routes)
 	})
+}
+
+func TestEnumTupleAndMappedTypesRoundTrip(t *testing.T) {
+	dir := tsProject(t, map[string]string{
+		"models.ts": `export enum Color { Red = 'red', Blue = "blue" }
+export const enum Level { Low = -2, Next, Normal=0, Other=0x10, Copy=Other, Last }
+export type Shade=Color
+export type Pair<T>=readonly [name: T, count?: number]
+export type Source={name:string; age?:number}
+export type Copy<T>={ [K in keyof T]-?: T[K] }
+export class Dto { shade!: Shade; level?: Level; pairs!: Pair<string>[] }`,
+		"api.ts": `import {Color,Dto,Source,Copy,Level} from './models'
+@Controller('ts') class C {
+  @Post('dto') dto(@Body() b:Dto): void {}
+  @Post('array') arr(@Body() b:[string,number][]): void {}
+  @Post('rest') rest(@Body() b:[string,...number[]]): void {}
+  @Post('empty') empty(@Body() b:[]): void {}
+  @Post('inline') inline(@Body() b:{[K in keyof {name:string;age:number}]:string}): void {}
+  @Post('key') key(@Body() b:{readonly [K in 'name'|'age']?:string}): void {}
+  @Post('enum') entry(@Body() b:Record<Color, Level>): void {}
+  @Post('copy') copy(@Body() b:Copy<Source>): Promise<Color> {}
+  @Get('query') query(@Query() q:{[P in keyof Source]:string}, @Query('color') color:Color):void {}
+}`,
+	})
+	routes := tsRoutes(t, dir)
+	if len(routes) != 9 {
+		t.Fatalf("got %d routes", len(routes))
+	}
+	dto := routes["/ts/dto"].RequestBody.Properties
+	if !reflect.DeepEqual(dto["shade"].Enum, []string{"red", "blue"}) ||
+		!reflect.DeepEqual(dto["level"].IntegerEnum, []int64{-2, -1, 0, 16, 17}) || dto["level"].Required {
+		t.Fatalf("enum fields: %+v %+v", dto["shade"], dto["level"])
+	}
+	for _, tc := range []struct {
+		tuple    *ir.Schema
+		min, max int
+	}{
+		{dto["pairs"].Items, 1, 2}, {routes["/ts/array"].RequestBody.Items, 2, 2}, {routes["/ts/rest"].RequestBody, 1, -1}, {routes["/ts/empty"].RequestBody, 0, 0},
+	} {
+		s := tc.tuple
+		if s == nil || s.Type != "array" || s.MinItems == nil || *s.MinItems != tc.min ||
+			(tc.max < 0 && s.MaxItems != nil) || (tc.max >= 0 && (s.MaxItems == nil || *s.MaxItems != tc.max)) {
+			t.Fatalf("tuple bounds: %+v", s)
+		}
+		if tc.max != 0 && (len(s.Items.AnyOf) != 2 || s.Items.AnyOf[0].Type != "string" || s.Items.AnyOf[1].Type != "number") {
+			t.Fatalf("tuple items: %+v", s.Items)
+		}
+	}
+	for _, path := range []string{"/ts/inline", "/ts/key", "/ts/copy"} {
+		fields := routes[path].RequestBody.Properties
+		if len(fields) != 2 || fields["name"].Required != (path != "/ts/key") || fields["age"].Required != (path != "/ts/key") ||
+			fields["name"].Type != "string" || (fields["age"].Type == "number") != (path == "/ts/copy") {
+			t.Fatalf("mapped fields at %s: %+v", path, fields)
+		}
+	}
+	if p := routes["/ts/enum"].RequestBody.Properties; len(p) != 2 || p["red"].Type != "integer" || len(p["blue"].IntegerEnum) != 5 {
+		t.Fatalf("Record enum: %+v", p)
+	}
+	q := routes["/ts/query"].Parameters
+	if len(q) != 3 {
+		t.Fatalf("query: %+v", q)
+	}
+	for _, p := range q {
+		if p.Required != (p.Name != "age") || (p.Name == "color" && len(p.Schema.Enum) != 2) {
+			t.Fatalf("query parameter: %+v", p)
+		}
+	}
+	changed, err := New().ParseChanged(dir, []string{"models.ts"})
+	if err != nil || len(changed.Endpoints) != 4 {
+		t.Fatalf("delta: %+v %v", changed, err)
+	}
 }
 
 func TestTypeAliasesThroughReExport(t *testing.T) {

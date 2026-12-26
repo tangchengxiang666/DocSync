@@ -532,9 +532,11 @@ func schemaToOAS(s *ir.Schema, visited map[*ir.Schema]bool, components map[strin
 	if s == nil {
 		return map[string]any{"type": "object"}
 	}
-	if s.Type == "object" && len(s.Properties) > 0 && s.Name != "" && components != nil {
+	if s.Type == "object" && s.Name != "" && components != nil {
 		refName := sanitizeSchemaName(s.Name)
-		if refName != "" {
+		// A cycle ends in a named stub. Refer back only when its component
+		// is already being built, never create a dangling reference.
+		if refName != "" && (len(s.Properties) > 0 || components[refName] != nil) {
 			if visited[s] {
 				return map[string]any{"$ref": "#/components/schemas/" + refName}
 			}
@@ -601,6 +603,13 @@ func schemaToOAS(s *ir.Schema, visited map[*ir.Schema]bool, components map[strin
 		}
 		m["enum"] = enums
 	}
+	if len(s.IntegerEnum) > 0 {
+		enums := make([]any, len(s.IntegerEnum))
+		for i, v := range s.IntegerEnum {
+			enums[i] = v
+		}
+		m["enum"] = enums
+	}
 	if s.MinLength != nil {
 		m["minLength"] = *s.MinLength
 	}
@@ -621,6 +630,12 @@ func schemaToOAS(s *ir.Schema, visited map[*ir.Schema]bool, components map[strin
 	}
 	if s.Type == "array" {
 		m["type"] = "array"
+		if s.MinItems != nil {
+			m["minItems"] = *s.MinItems
+		}
+		if s.MaxItems != nil {
+			m["maxItems"] = *s.MaxItems
+		}
 		if s.Items != nil {
 			m["items"] = schemaToOAS(s.Items, visited, components)
 		} else {

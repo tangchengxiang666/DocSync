@@ -36,10 +36,13 @@ go test -count=1 -run 'TestRuntimeContracts|TestDRFPartialUpdate' ./internal/run
 
 - [NestJS 类型用例](../internal/parser/nestjs/type_resolution_test.go) 对内联对象、别名、泛型、字典和联合类型执行源码解析、OpenAPI 导出与回读，并检查跨文件增量扫描。TypeScript 对象联合允许一个值同时匹配多个分支，因此使用 `anyOf`。查询参数展开时，只有每个分支都要求的字段才标记为必填。
 - [跨框架类型用例](type_shapes_test.go) 检查 FastAPI、Gin 和 Spring 的字典值类型，以及 Express 嵌套响应和解构参数。字典值漂移在报告中用 `.*` 表示，例如 `requestBody.counts.*`。
-- 递归类型在循环引用处保留对象占位。静态解析支持常见的相对路径导入和具名转导出，无法完整执行 TypeScript 编译器的条件类型推导或运行期计算表达式。
+- NestJS 枚举用例覆盖字符串值、整数自增、负数、别名和跨文件引用。映射类型覆盖字面量键、`keyof`、`T[K]` 和可选性修饰符。OpenAPI 3.0 的数组只能使用一个 `items` 模式，元组用 `minItems`、`maxItems` 和元素类型的 `anyOf` 表达长度及取值范围，无法约束各位置的类型顺序。
+- [Spring 嵌套类型用例](../internal/parser/springboot/nested_types_test.go) 检查 Java 内部类、Kotlin 嵌套类、跨包同名类型和增量扫描。导出已登记的 Spring 组件时，循环引用会指回对应的 `$ref`。无法解析的递归分支保留对象占位。
+- [补丁回归](../internal/patch/apply_test.go) 同时验证 JSON 和 YAML。纯字典的旧必填键会被检出并清理，显式声明的手写属性及其必填性会保留。[Express 解构用例](../internal/parser/express/parser_test.go) 检查请求体的字面量默认值，查询参数仍按字符串处理。
+- 静态解析支持常见的相对路径导入和具名转导出，无法完整执行 TypeScript 编译器的条件类型推导或运行期计算表达式。
 
 ```bash
-go test -count=1 ./internal/parser/nestjs ./internal/diff ./internal/patch ./eval
+go test -count=1 ./internal/parser/nestjs ./internal/parser/springboot ./internal/parser/express ./internal/diff ./internal/patch ./eval
 go test -run '^$' -fuzz '^FuzzTypeExpression$' -fuzztime=15s ./internal/parser/nestjs
 ```
 

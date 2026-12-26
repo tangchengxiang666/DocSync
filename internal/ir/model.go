@@ -107,6 +107,9 @@ type Schema struct {
 	Description          string
 	Example              string
 	Enum                 []string
+	IntegerEnum          []int64
+	MinItems             *int
+	MaxItems             *int
 	MinLength            *int
 	MaxLength            *int
 	Minimum              *float64

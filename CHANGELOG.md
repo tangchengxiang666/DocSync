@@ -2,6 +2,21 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.8.0] - 2026-12-26
+
+### Added
+- NestJS exports string and integer enums, including implicit numeric values, `const enum` declarations and imported aliases. Tuple schemas retain the possible item types and length bounds, including optional and rest elements.
+- NestJS expands mapped types with literal keys, `keyof`, indexed access and optionality modifiers in request bodies, queries and responses. Incremental scans follow these type dependencies.
+- Spring resolves Java inner classes and Kotlin nested DTOs, including sibling references and imports. Named Spring components can refer back to themselves through `$ref`.
+
+### Fixed
+- Spring distinguishes same-named types in different packages and enclosing classes. Existing AST caches are refreshed on the next scan.
+- OpenAPI checks now detect required dictionary keys even when no `properties` block exists. JSON and YAML patches clear stale required keys on typed dictionaries while retaining explicitly documented properties and their required flags.
+- Express infers JSON body fields from literal destructuring defaults, including arrays, numbers, booleans, renamed fields and nested objects. Query values remain strings.
+
+### Compatibility
+- OpenAPI 3.0 uses a single `items` schema. Tuple exports describe allowed item types and lengths without enforcing their order. Computed enum initializers and dynamic expressions may need manual review.
+
 ## [v0.7.10] - 2026-12-26
 
 ### Fixed
