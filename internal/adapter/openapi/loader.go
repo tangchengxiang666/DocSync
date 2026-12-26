@@ -143,7 +143,7 @@ func LoadBytes(data []byte, isJSON bool) (*ir.Contract, error) {
 		}
 		fullPath := path
 		if basePath != "" {
-			fullPath = ir.JoinPaths(basePath, path)
+			fullPath = strings.TrimSuffix(basePath, "/") + "/" + strings.TrimPrefix(path, "/")
 		}
 		pathParams := mergeParams(nil, pItem["parameters"])
 		for method, oi := range pItem {
@@ -157,7 +157,7 @@ func LoadBytes(data []byte, isJSON bool) (*ir.Contract, error) {
 			}
 			ep := ir.Endpoint{
 				Method: m,
-				Path:   ir.NormalizeHTTPPath(fullPath),
+				Path:   ir.DocumentPath(fullPath),
 			}
 			if s, ok := op["summary"].(string); ok {
 				ep.Summary = s
@@ -251,6 +251,7 @@ func (l *Loader) resolveParameters(params []any, visited map[string]bool) ([]ir.
 		}
 
 		param := ir.Parameter{Name: name, In: in, Required: req, Description: desc}
+		param.Style, _ = pm["style"].(string)
 		key := param.Key()
 		if _, exists := byKey[key]; !exists {
 			order = append(order, key)
@@ -451,6 +452,12 @@ func (l *Loader) schemaFrom(v any, visited map[string]bool) *ir.Schema {
 	}
 	if n, ok := m["nullable"].(bool); ok {
 		s.Nullable = n
+	}
+	if values, ok := m["additionalProperties"].(map[string]any); ok {
+		s.AdditionalProperties = l.schemaFrom(values, copyRefVisited(visited))
+		if s.Type == "" {
+			s.Type = "object"
+		}
 	}
 	if items, ok := m["items"]; ok {
 		s.Type = "array"

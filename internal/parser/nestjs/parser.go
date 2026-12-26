@@ -9,6 +9,7 @@ import (
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 	"github.com/tangchengxiang666/DocSync/internal/parser/affected"
+	"github.com/tangchengxiang666/DocSync/internal/parser/httpstatus"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 )
 
@@ -46,6 +47,7 @@ type methodRoute struct {
 	params     string
 	returnType string
 	okType     string
+	statusCode string
 }
 
 func (p *Parser) Parse(srcDir string) (*ir.Contract, error) {
@@ -243,6 +245,7 @@ func parseController(src, file string) []methodRoute {
 					params:     params,
 					returnType: ret,
 					okType:     okType,
+					statusCode: handlerStatus(lines, i),
 				})
 			}
 		}
@@ -349,6 +352,32 @@ func extractQuotedPaths(raw string) []string {
 	return out
 }
 
+var httpCodeDecorator = regexp.MustCompile(`@HttpCode\s*\(\s*([\w.]+)\s*\)`)
+
+// Restrict decorators to the current handler, regardless of decorator order.
+func handlerStatus(lines []string, i int) string {
+	start := i
+	for start > 0 && strings.HasPrefix(strings.TrimSpace(lines[start-1]), "@") && !strings.Contains(lines[start-1], "{") {
+		start--
+	}
+	for j := start; j < len(lines); j++ {
+		line := strings.TrimSpace(lines[j])
+		if line == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, "@") {
+			break
+		}
+		if match := httpCodeDecorator.FindStringSubmatch(line); match != nil {
+			return httpstatus.Resolve(match[1])
+		}
+		if strings.Contains(line, "{") {
+			break
+		}
+	}
+	return ""
+}
+
 func collectMethodSig(lines []string, decoLine int) (params, ret, handler string) {
 	start := decoLine + 1
 	for start < len(lines) && start < decoLine+20 {
@@ -422,20 +451,22 @@ func buildEndpoints(idx map[string]*tsType, routes []methodRoute) []ir.Endpoint 
 			Controller: r.controller, MethodName: r.handler,
 			SourceFile: r.file,
 			Line:       r.line,
-			Responses:  map[string]*ir.Schema{"200": {Type: "object"}},
 		}
 		parseMethodParams(idx, r, &ep)
 		rt := r.okType
 		if rt == "" {
 			rt = unwrapPromise(r.returnType)
 		}
-		if rt == "void" {
-			ep.Responses = nil
-		} else if rt != "" {
-			if sch := typeSchema(idx, rt, map[string]bool{}, 0); sch != nil {
-				ep.Responses["200"] = sch
+		var response *ir.Schema
+		if rt != "void" {
+			response = &ir.Schema{Type: "object"}
+			if rt != "" {
+				if sch := typeSchema(idx, rt, map[string]bool{}, 0); sch != nil {
+					response = sch
+				}
 			}
 		}
+		httpstatus.Set(&ep, r.statusCode, response)
 		eps = append(eps, ep)
 	}
 	sort.Slice(eps, func(i, j int) bool {

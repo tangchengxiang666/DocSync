@@ -7,6 +7,7 @@ import (
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 	"github.com/tangchengxiang666/DocSync/internal/parser/affected"
+	"github.com/tangchengxiang666/DocSync/internal/parser/httpstatus"
 	"github.com/tangchengxiang666/DocSync/internal/parser/mounts"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pymounts"
@@ -41,6 +42,7 @@ type routeInfo struct {
 	responseModel string
 	statusCode    string
 	dependencies  []string
+	keys          []ir.APIKeyHeader
 	file          string
 	line          int
 	params        []string
@@ -246,26 +248,20 @@ func buildEndpoints(idx map[string]*pyClass, routes []routeInfo) []ir.Endpoint {
 		}
 		seen[key] = true
 		ep := ir.Endpoint{
-			Method:     r.method,
-			Path:       ir.NormalizeHTTPPath(full),
-			SourceFile: r.file,
-			MethodName: r.handler,
-			Line:       r.line,
+			Method:        r.method,
+			Path:          ir.NormalizeHTTPPath(full),
+			SourceFile:    r.file,
+			MethodName:    r.handler,
+			APIKeyHeaders: r.keys,
+			Line:          r.line,
 		}
-		code := r.statusCode
-		if code == "" {
-			code = "200"
-		}
-		var response *ir.Schema
-		if code != "204" && code != "205" && code != "304" && code[0] != '1' {
-			response = &ir.Schema{Type: "object"}
-			if r.responseModel != "" {
-				if sch := modelSchema(idx, strings.TrimSpace(r.responseModel), map[string]bool{}, 0); sch != nil {
-					response = sch
-				}
+		response := &ir.Schema{Type: "object"}
+		if r.responseModel != "" {
+			if sch := modelSchema(idx, strings.TrimSpace(r.responseModel), map[string]bool{}, 0); sch != nil {
+				response = sch
 			}
 		}
-		ep.Responses = map[string]*ir.Schema{code: response}
+		httpstatus.Set(&ep, r.statusCode, response)
 		bindParameters(idx, r.params, &ep)
 		ep.EnsurePathParams()
 		eps = append(eps, ep)

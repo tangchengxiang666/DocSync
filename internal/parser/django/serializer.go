@@ -23,25 +23,44 @@ func newSerializer(name string) *serializer {
 }
 
 var (
+	choiceList     = regexp.MustCompile(`\bchoices\s*=\s*[\[(]([^()\[\]]*)[\])]`)
+	quotedChoice   = regexp.MustCompile(`['"]([^'"]*)['"]`)
 	readOnlyField  = regexp.MustCompile(`(?:^|,)\s*read_only\s*=\s*True\b`)
 	writeOnlyField = regexp.MustCompile(`(?:^|,)\s*write_only\s*=\s*True\b`)
 )
 
-var childField = regexp.MustCompile(`(?:^|,)\s*child\s*=\s*(?:\w+\.)*(\w*Field)\s*\(`)
+var childField = regexp.MustCompile(`(?:^|,)\s*child\s*=\s*(?:\w+\.)*(\w*Field|ListSerializer)\s*\(`)
 
 // Return only the outer arguments for metadata such as read_only. A child
 // field's options describe array elements, not the list itself.
 func fieldSchema(kind, args string, depth int) (*ir.Schema, string) {
 	s := &ir.Schema{Type: "string"}
 	switch {
-	case kind == "ListField":
-		s.Type = "array"
-		s.Items = &ir.Schema{Type: "any"}
+	case kind == "ListField" || kind == "ListSerializer" || kind == "DictField":
+		var child *ir.Schema
 		if m := childField.FindStringSubmatchIndex(args); m != nil && depth < 32 {
 			tail := args[m[1]:]
 			if end := pathnorm.ConstraintEnd(tail, '(', ')'); end >= 0 {
-				s.Items, _ = fieldSchema(args[m[2]:m[3]], tail[:end], depth+1)
+				child, _ = fieldSchema(args[m[2]:m[3]], tail[:end], depth+1)
 				args = args[:m[0]] + tail[end+1:]
+			}
+		}
+		if kind == "DictField" {
+			s.Type = "object"
+			s.AdditionalProperties = child
+		} else {
+			if child == nil {
+				child = &ir.Schema{Type: "any"}
+			}
+			s.Type = "array"
+			s.Items = child
+		}
+	case kind == "MultipleChoiceField":
+		s.Type = "array"
+		s.Items = &ir.Schema{Type: "string"}
+		if m := choiceList.FindStringSubmatch(args); m != nil {
+			for _, item := range quotedChoice.FindAllStringSubmatch(m[1], -1) {
+				s.Items.Enum = append(s.Items.Enum, item[1])
 			}
 		}
 	case strings.Contains(kind, "Integer"):

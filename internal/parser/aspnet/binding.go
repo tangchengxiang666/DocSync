@@ -164,11 +164,22 @@ func bindParameters(ep *ir.Endpoint, raw string, apiController bool, models map[
 			if apiController && models[key] != nil && ep.RequestBody == nil {
 				ep.RequestBody = cloneSch(models[key])
 			}
+			pathBound := false
 			for i, p := range ep.Parameters {
 				if p.In == "path" && strings.EqualFold(p.Name, name) {
+					pathBound = true
 					if schema := csTypeSchema(typ); schema.Type != "object" {
 						ep.Parameters[i].Schema = schema
 					}
+				}
+			}
+			if apiController && !pathBound && model == nil {
+				field := boundParameter(attrs, typ, name, "query")
+				// Complex inputs, services and framework-provided objects
+				// (e.g. CancellationToken) do not imply query parameters.
+				switch field.Schema.Type {
+				case "integer", "string", "number", "boolean":
+					ep.Parameters = append(ep.Parameters, field)
 				}
 			}
 		}

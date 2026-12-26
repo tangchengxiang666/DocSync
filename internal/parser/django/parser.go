@@ -23,7 +23,7 @@ var (
 	rePath             = regexp.MustCompile(`\b(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*([\w.]+)`)
 	reApiView          = regexp.MustCompile(`@api_view\s*\(\s*\[([^\]]+)\]`)
 	reSerializer       = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*(?:serializers\.)?(?:Serializer|ModelSerializer)\b`)
-	reSerField         = regexp.MustCompile(`^\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:serializers\.)?(\w*Field)\s*(\(.*)$`)
+	reSerField         = regexp.MustCompile(`^\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:serializers\.)?(\w*Field|ListSerializer)\s*(\(.*)$`)
 	reSerClass         = regexp.MustCompile(`^serializer_class\s*=\s*(?:\w+\.)*(\w+)`)
 	reFuncName         = regexp.MustCompile(`^def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
 	reQuotedHTTP       = regexp.MustCompile(`['"](GET|POST|PUT|PATCH|DELETE)['"]`)
@@ -336,7 +336,7 @@ func dedupe(eps []ir.Endpoint) []ir.Endpoint {
 	seen := map[string]bool{}
 	var out []ir.Endpoint
 	for _, ep := range eps {
-		k := strings.ToUpper(ep.Method) + " " + ir.NormalizeHTTPPath(ep.Path)
+		k := strings.ToUpper(ep.Method) + " " + ir.DocumentPath(ep.Path)
 		if seen[k] {
 			continue
 		}

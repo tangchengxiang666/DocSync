@@ -25,13 +25,14 @@ type Parser struct{}
 func New() *Parser { return &Parser{} }
 
 type structField struct {
-	name     string
-	jsonName string
-	omit     bool
-	required bool
-	typ      string
-	doc      string
-	embed    bool
+	name             string
+	jsonName         string
+	jsonTag, formTag string
+	omit             bool
+	required         bool
+	typ              string
+	doc              string
+	embed            bool
 }
 
 type typeInfo struct {
@@ -428,7 +429,9 @@ func findHandler(idx *fileIndex, name string) *ast.FuncDecl {
 }
 
 func extractHandlerContract(idx *fileIndex, fn *ast.FuncDecl, ep *ir.Endpoint) {
+	forms := formInputs{vars: map[string]bool{}, fields: map[string]*ir.Schema{}}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		forms.observe(n)
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
@@ -438,22 +441,22 @@ func extractHandlerContract(idx *fileIndex, fn *ast.FuncDecl, ep *ir.Endpoint) {
 			return true
 		}
 		switch sel.Sel.Name {
-		case "ShouldBindJSON", "BindJSON", "ShouldBind":
+		case "ShouldBindJSON", "BindJSON", "ShouldBind", "Bind", "ShouldBindWith", "MustBindWith", "ShouldBindQuery", "BindQuery":
+			forms.bind(idx, call, fn, ep, sel.Sel.Name)
+		case "FormFile", "MultipartForm", "PostForm", "DefaultPostForm", "GetPostForm", "PostFormArray", "GetPostFormArray", "PostFormMap", "GetPostFormMap":
+			forms.read(sel.Sel.Name, call)
+		case "Query", "DefaultQuery", "GetQuery", "QueryArray", "GetQueryArray", "QueryMap", "GetQueryMap", "Cookie":
 			if len(call.Args) > 0 {
-				tn := bindTargetType(call.Args[0])
-				if tn == "" || (len(tn) > 0 && tn[0] >= 'a' && tn[0] <= 'z') {
-					tn = inferVarType(fn, bindIdent(call.Args[0]))
+				if name := stringLit(call.Args[0]); name != "" {
+					p := ir.Parameter{Name: name, In: "query", Schema: inputSchema(sel.Sel.Name)}
+					if sel.Sel.Name == "Cookie" {
+						p.In = "cookie"
+					}
+					if p.Schema.Type == "object" {
+						p.Style = "deepObject"
+					}
+					ep.Parameters = append(ep.Parameters, p)
 				}
-				if sch := schemaFromTypeName(idx, tn, map[string]bool{}, 0); sch != nil {
-					ep.RequestBody = sch
-				}
-			}
-		case "ShouldBindQuery":
-			addParamsFromBind(idx, call, fn, ep, "query")
-		case "Query", "DefaultQuery":
-			if len(call.Args) > 0 {
-				name := stringLit(call.Args[0])
-				ep.Parameters = append(ep.Parameters, ir.Parameter{Name: name, In: "query", Schema: &ir.Schema{Type: "string"}})
 			}
 		case "Param":
 			if len(call.Args) > 0 {
@@ -479,6 +482,7 @@ func extractHandlerContract(idx *fileIndex, fn *ast.FuncDecl, ep *ir.Endpoint) {
 		}
 		return true
 	})
+	forms.apply(ep)
 }
 
 func jsonResponseSchema(idx *fileIndex, fn *ast.FuncDecl, arg ast.Expr) *ir.Schema {
@@ -545,6 +549,8 @@ func collectTypes(f *ast.File, path string, pi *pkgIndex) {
 				if fld.Tag != nil {
 					tag := strings.Trim(fld.Tag.Value, "`")
 					sf.jsonName, sf.omit, sf.required = parseStructTag(tag, sf.name)
+					sf.jsonTag, _, _ = strings.Cut(reflect.StructTag(tag).Get("json"), ",")
+					sf.formTag, _, _ = strings.Cut(reflect.StructTag(tag).Get("form"), ",")
 				} else {
 					sf.jsonName = sf.name
 				}
@@ -994,23 +1000,6 @@ func importMap(f *ast.File) map[string]string {
 	return m
 }
 
-func addParamsFromBind(idx *fileIndex, call *ast.CallExpr, fn *ast.FuncDecl, ep *ir.Endpoint, loc string) {
-	if len(call.Args) == 0 {
-		return
-	}
-	tn := bindTargetType(call.Args[0])
-	if tn == "" || (len(tn) > 0 && tn[0] >= 'a' && tn[0] <= 'z') {
-		tn = inferVarType(fn, bindIdent(call.Args[0]))
-	}
-	sch := schemaFromTypeName(idx, tn, map[string]bool{}, 0)
-	if sch == nil || sch.Properties == nil {
-		return
-	}
-	for name, ps := range sch.Properties {
-		ep.Parameters = append(ep.Parameters, ir.Parameter{Name: name, In: loc, Required: ps.Required, Schema: ps})
-	}
-}
-
 func primitiveSchema(t string) *ir.Schema {
 	t = strings.TrimPrefix(strings.TrimPrefix(t, "*"), "[]")
 	switch strings.ToLower(t) {
@@ -1136,10 +1125,11 @@ func typesInFunc(idx *fileIndex, fn *ast.FuncDecl) []string {
 }
 
 func sortParams(ep *ir.Endpoint) {
-	sort.Slice(ep.Parameters, func(i, j int) bool {
+	sort.SliceStable(ep.Parameters, func(i, j int) bool {
 		if ep.Parameters[i].In != ep.Parameters[j].In {
 			return ep.Parameters[i].In < ep.Parameters[j].In
 		}
 		return ep.Parameters[i].Name < ep.Parameters[j].Name
 	})
+	ep.Parameters = slices.CompactFunc(ep.Parameters, func(a, b ir.Parameter) bool { return a.Key() == b.Key() })
 }

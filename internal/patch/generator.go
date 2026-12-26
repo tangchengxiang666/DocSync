@@ -128,11 +128,7 @@ func ExportDocument(code *ir.Contract, opts Options) (map[string]any, *PatchSumm
 		},
 		"paths": paths,
 	}
-	if len(componentsSchemas) > 0 {
-		doc["components"] = map[string]any{
-			"schemas": componentsSchemas,
-		}
-	}
+	attachComponents(doc, selected, componentsSchemas)
 	sum := &PatchSummary{
 		Endpoints:           keys,
 		Count:               len(keys),
@@ -165,7 +161,7 @@ func exportEndpointFilter(endpoints []string) *exportFilter {
 		path := strings.Join(parts[1:], " ")
 		key := endpointKey(method, path)
 		f.exact[key] = true
-		f.template = append(f.template, struct{ method, tmpl string }{method, diff.TemplatePath(ir.NormalizeHTTPPath(path))})
+		f.template = append(f.template, struct{ method, tmpl string }{method, diff.TemplatePath(ir.DocumentPath(path))})
 	}
 	return f
 }
@@ -304,11 +300,7 @@ func Generate(code *ir.Contract, report *diff.Report, opts Options) ([]byte, *Pa
 		},
 		"paths": paths,
 	}
-	if len(componentsSchemas) > 0 {
-		doc["components"] = map[string]any{
-			"schemas": componentsSchemas,
-		}
-	}
+	attachComponents(doc, selected, componentsSchemas)
 
 	var out []byte
 	var err error
@@ -352,6 +344,52 @@ func withDocumentPath(ep ir.Endpoint, path string) ir.Endpoint {
 		}
 	}
 	return ep
+}
+
+func attachComponents(doc map[string]any, selected []ir.Endpoint, schemas map[string]map[string]any) {
+	components := map[string]any{}
+	if len(schemas) > 0 {
+		components["schemas"] = schemas
+	}
+	schemes := map[string]any{}
+	paths := doc["paths"].(map[string]any)
+	for _, ep := range selected {
+		if len(ep.APIKeyHeaders) == 0 {
+			continue
+		}
+		requirements := map[string][]string{}
+		optional := true
+		for _, key := range ep.APIKeyHeaders {
+			base := sanitizeSchemaName(key.Scheme)
+			if base == "" {
+				base = "APIKeyHeader"
+			}
+			name := base
+			for n := 2; schemes[name] != nil; n++ {
+				if schemes[name].(map[string]any)["name"] == key.Name {
+					break
+				}
+				name = fmt.Sprintf("%s_%d", base, n)
+			}
+			schemes[name] = map[string]any{"type": "apiKey", "in": "header", "name": key.Name}
+			requirements[name] = []string{}
+			optional = optional && key.Optional
+		}
+		security := []map[string][]string{requirements}
+		if optional {
+			security = append(security, map[string][]string{})
+		}
+		item := paths[ep.Path].(map[string]any)
+		if op, ok := item[strings.ToLower(ep.Method)].(map[string]any); ok {
+			op["security"] = security
+		}
+	}
+	if len(schemes) > 0 {
+		components["securitySchemes"] = schemes
+	}
+	if len(components) > 0 {
+		doc["components"] = components
+	}
 }
 
 func writeEndpointOperation(paths map[string]any, ep ir.Endpoint, componentsSchemas map[string]map[string]any, opts Options, deprecated bool) {
@@ -415,7 +453,7 @@ func writeEndpointOperation(paths map[string]any, ep ir.Endpoint, componentsSche
 }
 
 func endpointKey(method, path string) string {
-	return strings.ToUpper(method) + " " + ir.NormalizeHTTPPath(path)
+	return strings.ToUpper(method) + " " + ir.DocumentPath(path)
 }
 
 func endpointFilter(endpoints []string) map[string]bool {
@@ -455,6 +493,12 @@ func paramsToOAS(params []ir.Parameter, components map[string]map[string]any) []
 			"name":     p.Name,
 			"in":       p.In,
 			"required": p.Required,
+		}
+		if p.Style != "" {
+			pm["style"] = p.Style
+			if p.Style == "deepObject" {
+				pm["explode"] = true
+			}
 		}
 		if p.Description != "" {
 			pm["description"] = p.Description
@@ -553,6 +597,9 @@ func schemaToOAS(s *ir.Schema, visited map[*ir.Schema]bool, components map[strin
 		} else {
 			m["items"] = map[string]any{}
 		}
+	}
+	if s.AdditionalProperties != nil {
+		m["additionalProperties"] = schemaToOAS(s.AdditionalProperties, visited, components)
 	}
 	if len(s.Properties) > 0 {
 		obj := buildObjectSchema(s, visited, components)

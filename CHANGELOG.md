@@ -2,6 +2,18 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.7.7] - 2026-12-26
+
+### Fixed
+- **Django** expands optional captures and literal alternatives in `re_path`. Repetition uses representative paths (zero and one occurrence for `*`, one for `+`). OpenAPI round trips preserve empty segments left by optional captures.
+- **Django REST Framework** recognizes `ListSerializer` fields, nested `DictField` values and arrays of choices declared with `MultipleChoiceField`.
+- **FastAPI** resolves constructor parameters for class dependencies and exports `Security(APIKeyHeader(...))` through OpenAPI security schemes and operation requirements. Local JSON and YAML patches reject conflicting shared scheme definitions.
+- **Spring MVC** binds implicit PUT and PATCH model attributes, handles `@MatrixVariable` and exports `@ResponseStatus`. File uploads infer multipart fields even without `consumes` and respect documented query bindings for `@RequestParam`.
+- **ASP.NET Core** infers simple query parameters on API controllers without duplicating route parameters and retains explicit `StatusCode(...)` results.
+- **Express** skips single-argument getters such as `req.get('X-Token')` when looking for routes.
+- **Gin** reads file and form accessors, cookies, query arrays and maps, and binding calls including `Bind` and `ShouldBindWith`.
+- **NestJS** preserves explicit `@HttpCode` responses, including bodyless 204 responses.
+
 ## [v0.7.6] - 2026-12-26
 
 ### Fixed
