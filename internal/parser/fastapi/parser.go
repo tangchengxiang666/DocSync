@@ -90,10 +90,14 @@ func parse(srcDir string, changed []string) (*ir.Contract, error) {
 	graph := pymounts.FastAPI(paths, sources)
 	deps := indexDependencies(sources)
 	var mounted []routeInfo
+	var affectedNames map[string]bool
+	if dirty != nil {
+		affectedNames = dirtyModels(idx, dirty)
+	}
 	for _, r := range routes {
 		filter := dirty
 		depChanged := deps.expand(&r, dirty)
-		if dirty != nil && !dirty[r.file] && (depChanged || routeUsesDirtyModels(r, idx, dirty)) {
+		if dirty != nil && !dirty[r.file] && (depChanged || routeUsesDirtyModels(r, affectedNames)) {
 			filter = nil
 		}
 		for _, prefix := range graph.Prefixes(mounts.Node{File: r.file, Name: r.routerVar}, filter) {
@@ -129,7 +133,7 @@ func parseFields(body string) []pyField {
 			continue
 		}
 		name := strings.TrimSpace(parts[0])
-		typ, rhs, assigned := strings.Cut(parts[1], "=")
+		typ, rhs, assigned := cutTopLevel(parts[1], '=')
 		rhs = strings.TrimSpace(rhs)
 		pf := pyField{name: name, typ: strings.TrimSpace(strings.SplitN(typ, "#", 2)[0]), required: !assigned || rhs == "..."}
 		if loc := fieldCall.FindStringIndex(rhs); loc != nil {
@@ -202,48 +206,48 @@ func modelSchema(idx map[string]*pyClass, name string, visited map[string]bool, 
 	if depth > maxDepth || name == "" {
 		return nil
 	}
-	name = strings.TrimSpace(name)
-	if inner, ok := unwrapListType(name); ok {
-		item := modelSchema(idx, inner, visited, depth+1)
-		if item == nil {
-			item = primitive(inner)
+	name = strings.TrimPrefix(annotationType(name), "typing.")
+	resolve := func(typ string) *ir.Schema {
+		if s := modelSchema(idx, typ, visited, depth+1); s != nil {
+			return s
 		}
-		return &ir.Schema{Type: "array", Items: item}
+		return primitive(typ)
 	}
-	if strings.Contains(name, "|") {
-		parts := splitTypeUnion(name)
-		var chosen string
-		nullable := false
-		for _, p := range parts {
-			p = strings.TrimSpace(p)
-			if p == "None" {
-				nullable = true
-				continue
-			}
-			if chosen == "" {
-				chosen = p
-			}
+	// Split only outer alternatives: a union may itself be a list item or a map value.
+	if _, _, ok := cutTopLevel(name, '|'); ok {
+		var parts []string
+		for name != "" {
+			var first string
+			first, name, _ = cutTopLevel(name, '|')
+			parts = append(parts, strings.TrimSpace(first))
 		}
-		if chosen == "" {
-			return nil
-		}
-		s := modelSchema(idx, chosen, visited, depth+1)
-		if s == nil {
-			s = primitive(chosen)
-		}
-		if nullable {
-			s.Nullable = true
-		}
-		return s
+		return pythonUnion(parts, resolve)
 	}
-	if strings.HasPrefix(name, "Optional[") {
-		inner := strings.TrimSuffix(strings.TrimPrefix(name, "Optional["), "]")
-		s := modelSchema(idx, inner, visited, depth+1)
-		if s == nil {
-			s = primitive(inner)
+	base, args, ok := strings.Cut(name, "[")
+	if ok && strings.HasSuffix(args, "]") {
+		parts := splitParamsAware(strings.TrimSuffix(args, "]"))
+		switch base {
+		case "list", "List", "set", "Set", "frozenset", "FrozenSet", "Sequence":
+			if len(parts) == 1 {
+				return &ir.Schema{Type: "array", Items: resolve(parts[0])}
+			}
+		case "dict", "Dict", "Mapping", "MutableMapping":
+			if len(parts) == 2 {
+				return &ir.Schema{Type: "object", AdditionalProperties: resolve(parts[1])}
+			}
+		case "Optional":
+			if len(parts) == 1 {
+				return pythonUnion([]string{parts[0], "None"}, resolve)
+			}
+		case "Union":
+			return pythonUnion(parts, resolve)
 		}
-		s.Nullable = true
-		return s
+	}
+	switch name {
+	case "dict", "Dict":
+		return &ir.Schema{Type: "object"}
+	case "list", "List", "set", "Set":
+		return &ir.Schema{Type: "array", Items: &ir.Schema{Type: "any"}}
 	}
 	canon := baseModelName(name)
 	pc := idx[canon]
@@ -277,55 +281,22 @@ func modelSchema(idx map[string]*pyClass, name string, visited map[string]bool, 
 	return sch
 }
 
-func unwrapListType(name string) (string, bool) {
-	for _, p := range []string{"list[", "List["} {
-		if strings.HasPrefix(name, p) && strings.HasSuffix(name, "]") {
-			inner := name[len(p) : len(name)-1]
-			if balancedBrackets(inner) {
-				return inner, true
-			}
+func pythonUnion(types []string, resolve func(string) *ir.Schema) *ir.Schema {
+	var parts []*ir.Schema
+	nullable := false
+	for _, typ := range types {
+		if typ == "None" {
+			nullable = true
+			continue
 		}
+		parts = append(parts, resolve(typ))
 	}
-	return "", false
-}
-
-func balancedBrackets(s string) bool {
-	depth := 0
-	for _, ch := range s {
-		switch ch {
-		case '[', '(':
-			depth++
-		case ']', ')':
-			depth--
-			if depth < 0 {
-				return false
-			}
-		}
+	s := ir.Union(parts)
+	if nullable {
+		s.Nullable = true
+		s.Name = ""
 	}
-	return depth == 0
-}
-
-func splitTypeUnion(name string) []string {
-	var parts []string
-	depth := 0
-	start := 0
-	for i := 0; i < len(name); i++ {
-		switch name[i] {
-		case '[', '(':
-			depth++
-		case ']', ')':
-			depth--
-		case '|':
-			if depth == 0 {
-				parts = append(parts, name[start:i])
-				start = i + 1
-			}
-		}
-	}
-	if start < len(name) {
-		parts = append(parts, name[start:])
-	}
-	return parts
+	return s
 }
 
 func mergeProps(dst *ir.Schema, src *ir.Schema) {
@@ -342,14 +313,14 @@ func mergeProps(dst *ir.Schema, src *ir.Schema) {
 
 func primitive(t string) *ir.Schema {
 	t = strings.ToLower(strings.TrimSpace(t))
-	switch {
-	case strings.Contains(t, "str"):
-		return &ir.Schema{Type: "string"}
-	case strings.Contains(t, "int"):
+	switch t {
+	case "any", "typing.any":
+		return &ir.Schema{Type: "any"}
+	case "int", "strictint", "positiveint", "negativeint":
 		return &ir.Schema{Type: "integer"}
-	case strings.Contains(t, "float"):
+	case "float", "strictfloat", "decimal":
 		return &ir.Schema{Type: "number"}
-	case strings.Contains(t, "bool"):
+	case "bool", "strictbool":
 		return &ir.Schema{Type: "boolean"}
 	default:
 		return &ir.Schema{Type: "string"}
@@ -424,7 +395,7 @@ func annotationType(raw string) string {
 		}
 		t = args[0]
 	}
-	typ, _, _ := strings.Cut(t, "=")
+	typ, _, _ := cutTopLevel(t, '=')
 	return strings.TrimSpace(typ)
 }
 
@@ -445,7 +416,9 @@ func baseModelName(t string) string {
 	}
 }
 
-func routeUsesDirtyModels(r routeInfo, idx map[string]*pyClass, dset map[string]bool) bool {
+var modelIdent = regexp.MustCompile(`\b[a-zA-Z_]\w*\b`)
+
+func dirtyModels(idx map[string]*pyClass, dset map[string]bool) map[string]bool {
 	forward := map[string][]string{}
 	for name, pc := range idx {
 		for _, b := range pc.bases {
@@ -454,7 +427,7 @@ func routeUsesDirtyModels(r routeInfo, idx map[string]*pyClass, dset map[string]
 			}
 		}
 		for _, f := range pc.fields {
-			forward[name] = append(forward[name], baseModelName(f.typ))
+			forward[name] = append(forward[name], modelIdent.FindAllString(annotationType(f.typ), -1)...)
 		}
 	}
 	seeds := map[string]bool{}
@@ -463,14 +436,14 @@ func routeUsesDirtyModels(r routeInfo, idx map[string]*pyClass, dset map[string]
 			seeds[n] = true
 		}
 	}
-	affectedNames := affected.Propagate(seeds, affected.Reverse(forward))
-	names := []string{}
-	if r.responseModel != "" {
-		names = append(names, baseModelName(r.responseModel))
-	}
+	return affected.Propagate(seeds, affected.Reverse(forward))
+}
+
+func routeUsesDirtyModels(r routeInfo, affectedNames map[string]bool) bool {
+	names := modelIdent.FindAllString(r.responseModel, -1)
 	for _, ps := range r.params {
-		if parts := strings.SplitN(ps, ":", 2); len(parts) == 2 {
-			names = append(names, baseModelName(parts[1]))
+		if _, typ, ok := strings.Cut(ps, ":"); ok {
+			names = append(names, modelIdent.FindAllString(annotationType(typ), -1)...)
 		}
 	}
 	for _, n := range names {

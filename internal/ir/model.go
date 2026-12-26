@@ -114,6 +114,7 @@ type Schema struct {
 	Pattern              string
 	Items                *Schema
 	AdditionalProperties *Schema
+	AnyOf                []*Schema // alternatives, with common shape projected for comparisons
 	Properties           map[string]*Schema
 	Nullable             bool
 	// JSON examples describe values, but cannot declare which properties are required.

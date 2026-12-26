@@ -167,7 +167,7 @@ func LoadBytes(data []byte, isJSON bool) (*ir.Contract, error) {
 			epParams, swBody, swContentType := l.resolveParameters(params, visited)
 			ep.Parameters = epParams
 			if rb, ok := op["requestBody"]; ok {
-				ep.RequestBody, ep.RequestContentType = l.resolveRequestBody(rb, copyRefVisited(visited))
+				ep.RequestBody, ep.RequestContentType, ep.RequestBodyRequired = l.resolveRequestBody(rb, copyRefVisited(visited))
 			} else if swBody != nil {
 				ep.RequestBody = swBody
 				ep.RequestContentType = swContentType
@@ -288,20 +288,22 @@ func (l *Loader) derefMap(pm map[string]any, visited map[string]bool) map[string
 	return pm
 }
 
-func (l *Loader) resolveRequestBody(rb any, visited map[string]bool) (*ir.Schema, string) {
+func (l *Loader) resolveRequestBody(rb any, visited map[string]bool) (*ir.Schema, string, *bool) {
 	m, ok := rb.(map[string]any)
 	if !ok {
-		return nil, ""
+		return nil, "", nil
 	}
 	m = l.derefMap(m, visited)
 	if m == nil {
-		return nil, ""
+		return nil, "", nil
 	}
 	content, _ := m["content"].(map[string]any)
 	if content == nil {
-		return nil, ""
+		return nil, "", nil
 	}
-	return l.pickMediaSchema(content, visited)
+	schema, mt := l.pickMediaSchema(content, visited)
+	required, _ := m["required"].(bool)
+	return schema, mt, &required
 }
 
 func (l *Loader) pickMediaSchema(content map[string]any, visited map[string]bool) (*ir.Schema, string) {
@@ -395,7 +397,7 @@ func (l *Loader) schemaFrom(v any, visited map[string]bool) *ir.Schema {
 	if allOf, ok := m["allOf"].([]any); ok {
 		return l.mergeAllOf(m, allOf, visited)
 	}
-	// OpenAPI 3.1 nullable union: anyOf / oneOf containing {type: "null"} + 1 concrete schema
+	// Preserve alternatives, including OpenAPI 3.1 nullable unions.
 	for _, unionKey := range []string{"anyOf", "oneOf"} {
 		if parts, ok := m[unionKey].([]any); ok && len(parts) > 0 {
 			if sch := l.unwrapNullableUnion(m, parts, visited); sch != nil {
@@ -496,20 +498,21 @@ func (l *Loader) unwrapNullableUnion(parent map[string]any, parts []any, visited
 		}
 		nonNull = append(nonNull, p)
 	}
-	if len(nonNull) == 1 {
-		sch := l.schemaFrom(nonNull[0], copyRefVisited(visited))
-		if sch != nil {
-			cp := *sch
-			if hasNull {
-				cp.Nullable = true
-			}
-			if d, ok := parent["description"].(string); ok && d != "" && cp.Description == "" {
-				cp.Description = d
-			}
-			return &cp
+	if len(nonNull) == 0 || parent["properties"] != nil {
+		return nil
+	}
+	var alternatives []*ir.Schema
+	for _, part := range nonNull {
+		if sch := l.schemaFrom(part, copyRefVisited(visited)); sch != nil {
+			alternatives = append(alternatives, sch)
 		}
 	}
-	return nil
+	s := ir.Union(alternatives)
+	s.Nullable = s.Nullable || hasNull || parent["nullable"] == true
+	if d, ok := parent["description"].(string); ok && s.Description == "" {
+		s.Description = d
+	}
+	return s
 }
 
 func (l *Loader) mergeAllOf(parent map[string]any, parts []any, visited map[string]bool) *ir.Schema {

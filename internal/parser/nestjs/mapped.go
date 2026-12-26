@@ -1,111 +1,68 @@
 package nestjs
 
-import (
-	"regexp"
-	"strings"
+import "github.com/tangchengxiang666/DocSync/internal/ir"
 
-	"github.com/tangchengxiang666/DocSync/internal/ir"
-)
-
-var (
-	bodyFields = regexp.MustCompile(`@Body\s*\(\s*['"]([^'"]+)['"](?:\s*,[^)]*)?\s*\)\s*\w+\??\s*:\s*([^,)=;]+)`)
-	mappedCall = regexp.MustCompile(`^(PartialType|PickType|OmitType|IntersectionType)\s*\(`)
-	mappedName = regexp.MustCompile(`^\w+$`)
-	mappedKey  = regexp.MustCompile(`^['"]([^'"]+)['"]$`)
-)
-
-type dtoBase struct {
-	name       string
-	transforms []dtoTransform
-}
-
-type dtoTransform struct {
-	kind string
-	keys map[string]bool
-}
-
-// Unwrap nested calls inside-out, retaining the real base for incremental scans.
-// Only literal key lists can be selected safely without executing TypeScript.
-func mappedBases(expr string, depth int) []dtoBase {
-	if depth > maxDepth {
-		return nil
-	}
-	expr = strings.TrimSpace(expr)
-	m := mappedCall.FindStringSubmatch(expr)
-	if m == nil {
-		if mappedName.MatchString(expr) {
-			return []dtoBase{{name: expr}}
+// Projection results are anonymous: reusing the base's component name would
+// also change the schema of endpoints using the unmodified DTO.
+func mappedSchema(t *typeExpr, resolve func(*typeExpr) *ir.Schema) *ir.Schema {
+	if t.name == "Record" {
+		s := object()
+		if len(t.args) < 2 {
+			return s
 		}
-		return nil
-	}
-	end := readBalancedParen(expr, len(m[0])-1)
-	if end <= len(m[0]) || expr[end-1] != ')' {
-		return nil
-	}
-	arg := strings.TrimSpace(expr[len(m[0]) : end-1])
-	op := dtoTransform{kind: m[1]}
-	if op.kind == "IntersectionType" {
-		var bases []dtoBase
-		for arg != "" {
-			head, tail, found := splitMappedArgument(arg)
-			bases = append(bases, mappedBases(head, depth+1)...)
-			if !found {
-				break
+		keys := literalKeys(t.args[0], resolve)
+		if len(keys) == 0 {
+			s.AdditionalProperties = resolve(t.args[1])
+		}
+		for _, key := range keys {
+			// Charge each expansion against the resolver's node budget.
+			if field := resolve(t.args[1]); field != nil {
+				field.Required = true
+				s.Properties[key] = field
 			}
-			arg = strings.TrimSpace(tail)
 		}
-		return bases
+		return s
 	}
-	if op.kind != "PartialType" {
-		base, rest, found := splitMappedArgument(arg)
-		if !found {
-			return nil
+	s := resolve(t.args[0])
+	if s == nil {
+		return nil
+	}
+	s.Name = ""
+	keys := map[string]bool{}
+	if len(t.args) > 1 {
+		for _, name := range literalKeys(t.args[1], resolve) {
+			keys[name] = true
 		}
-		keys := strings.TrimSpace(strings.TrimSuffix(rest, ","))
-		keys = strings.TrimSpace(strings.TrimSuffix(keys, "as const"))
-		if !strings.HasPrefix(keys, "[") || !strings.HasSuffix(keys, "]") {
-			return nil
+	}
+	for name, field := range s.Properties {
+		switch t.name {
+		case "Partial", "Required":
+			field.Required = t.name == "Required"
+		case "Pick", "Omit":
+			if (t.name == "Pick") != keys[name] {
+				delete(s.Properties, name)
+			}
 		}
-		op.keys = map[string]bool{}
-		for _, key := range strings.Split(keys[1:len(keys)-1], ",") {
-			key = strings.TrimSpace(key)
-			if key == "" {
+	}
+	return s
+}
+
+func literalKeys(t *typeExpr, resolve func(*typeExpr) *ir.Schema) []string {
+	parts := t.args
+	if t.name != "|" {
+		parts = []*typeExpr{t}
+	}
+	var keys []string
+	for _, a := range parts {
+		if !quoted(a.name) && !numericDefault.MatchString(a.name) {
+			// Keys can themselves be type aliases (for example 'a' | 'b').
+			if s := resolve(a); s != nil && len(s.Enum) > 0 {
+				keys = append(keys, s.Enum...)
 				continue
 			}
-			parts := mappedKey.FindStringSubmatch(key)
-			if parts == nil {
-				return nil
-			}
-			op.keys[parts[1]] = true
+			return nil
 		}
-		arg = base
+		keys = append(keys, unquote(a.name))
 	}
-	bases := mappedBases(arg, depth+1)
-	for i := range bases {
-		bases[i].transforms = append(bases[i].transforms, op)
-	}
-	return bases
-}
-
-// Skip commas inside a nested mapped type, including its literal key array.
-func splitMappedArgument(arg string) (string, string, bool) {
-	start := 0
-	if inner := mappedCall.FindString(arg); inner != "" {
-		start = readBalancedParen(arg, len(inner)-1)
-	}
-	head, tail, ok := strings.Cut(arg[start:], ",")
-	return arg[:start] + head, tail, ok
-}
-
-func (op dtoTransform) apply(props map[string]*ir.Schema) {
-	for key, prop := range props {
-		switch op.kind {
-		case "PartialType":
-			prop.Required = false
-		case "PickType", "OmitType":
-			if op.keys[key] != (op.kind == "PickType") {
-				delete(props, key)
-			}
-		}
-	}
+	return keys
 }

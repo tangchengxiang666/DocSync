@@ -31,7 +31,6 @@ var (
 	reBodyDot      = codePattern(`\breq\.body` + propertyRead)
 	reBodyDestr    = codePattern(`(?:const|let|var)\s*\{\s*([^}]+)\}\s*=\s*req\.body`)
 	reResponse     = codePattern(`\bres\s*\.\s*(?:(?:status|sendStatus)\s*\(\s*([1-5]\d\d)\s*\)\s*(?:\.\s*(?:json|send|end)\s*\()?|(?:json|send|end)\s*\()`)
-	reResJSONObj   = regexp.MustCompile(`\.\s*(?:json|send)\s*\(\s*\{([^}]+)\}\s*\)`)
 	reLineComment  = regexp.MustCompile(`^\s*//\s*(.+)$`)
 )
 
@@ -296,63 +295,83 @@ func extractReqFields(block string, reDot, reDestr jsPattern) []string {
 		}
 	}
 	for _, m := range reDestr.matches(block) {
-		for _, part := range strings.Split(m[1], ",") {
-			p := strings.TrimSpace(part)
-			if colon := strings.IndexByte(p, ':'); colon > 0 {
-				p = strings.TrimSpace(p[:colon])
+		scanJSList(m[1]+"}", 0, func(part string) {
+			key, _ := jsProperty(part)
+			if key != "" && !seen[key] {
+				seen[key] = true
+				out = append(out, key)
 			}
-			if eq := strings.IndexByte(p, '='); eq > 0 {
-				p = strings.TrimSpace(p[:eq])
-			}
-			if p != "" && !seen[p] {
-				seen[p] = true
-				out = append(out, p)
-			}
-		}
+		})
 	}
 	sort.Strings(out)
 	return out
 }
 
-func extractExpressResponseSchema(block string) *ir.Schema {
-	props := map[string]*ir.Schema{}
-	for _, m := range reResJSONObj.FindAllStringSubmatch(block, -1) {
-		for _, part := range strings.Split(m[1], ",") {
-			p := strings.TrimSpace(part)
-			if p == "" || strings.HasPrefix(p, "...") {
-				continue
-			}
-			if colon := strings.IndexByte(p, ':'); colon > 0 {
-				k := strings.Trim(strings.TrimSpace(p[:colon]), `"'`)
-				if isJSIdent(k) {
-					props[k] = &ir.Schema{Type: "any"}
-				}
-			} else if isJSIdent(p) {
-				// ES6 shorthand: res.json({ id, title })
-				props[p] = &ir.Schema{Type: "any"}
-			}
-		}
+// Keep punctuation inside string literals and nested calls out of field names.
+var jsKey = regexp.MustCompile(`^([a-zA-Z_$][\w$]*|'[^'\\]*'|"[^"\\]*")\s*([:=]|$)`)
+var jsNumber = regexp.MustCompile(`^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$`)
+var jsIdent = regexp.MustCompile(`^[a-zA-Z_$][\w$]*$`)
+
+func jsProperty(part string) (string, string) {
+	part = part[skipJSWhitespaceAndComments(part, 0):]
+	m := jsKey.FindStringSubmatch(part)
+	if m == nil {
+		return "", ""
 	}
-	if len(props) > 0 {
-		return &ir.Schema{Type: "object", Properties: props}
-	}
-	// Fallback to opaque "any" so documented response fields are not falsely reported as removed.
-	return &ir.Schema{Type: "any"}
+	return strings.Trim(m[1], `"'`), part[len(m[0]):]
 }
 
-func isJSIdent(s string) bool {
-	if s == "" {
-		return false
+// Only infer literal shapes. A variable, spread or function call does not
+// establish a response type and must not cause spurious type changes.
+func jsLiteral(raw string, depth int) *ir.Schema {
+	s := strings.TrimSpace(raw[skipJSWhitespaceAndComments(raw, 0):])
+	unknown := &ir.Schema{Type: "any"}
+	if s == "" || depth > 48 {
+		return unknown
 	}
-	for i, r := range s {
-		if i == 0 && !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_' || r == '$') {
-			return false
+	switch s[0] {
+	case '{':
+		props := map[string]*ir.Schema{}
+		end := scanJSList(s, 1, func(part string) {
+			if key, value := jsProperty(part); key != "" {
+				props[key] = jsLiteral(value, depth+1)
+			}
+		})
+		if end == len(s)-1 && len(props) > 0 {
+			return &ir.Schema{Type: "object", Properties: props, RequiredFieldsUnknown: true}
 		}
-		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '$') {
-			return false
+	case '[':
+		var items *ir.Schema
+		end := scanJSList(s, 1, func(part string) {
+			if strings.TrimSpace(part) == "" {
+				return
+			}
+			value := jsLiteral(part, depth+1)
+			if items == nil {
+				items = value
+			} else if items.Type != value.Type {
+				items = unknown
+			}
+		})
+		if end == len(s)-1 {
+			return &ir.Schema{Type: "array", Items: items}
+		}
+	case '"', '\'', '`':
+		if len(s) > 1 && s[len(s)-1] == s[0] && strings.IndexByte(s[1:len(s)-1], s[0]) < 0 {
+			return &ir.Schema{Type: "string"}
+		}
+	default:
+		if s == "true" || s == "false" {
+			return &ir.Schema{Type: "boolean"}
+		}
+		if jsNumber.MatchString(s) {
+			if strings.ContainsAny(s, ".eE") {
+				return &ir.Schema{Type: "number"}
+			}
+			return &ir.Schema{Type: "integer"}
 		}
 	}
-	return true
+	return unknown
 }
 
 const (
@@ -453,7 +472,7 @@ func bindResponses(ep *ir.Endpoint, block string) {
 		var schema *ir.Schema
 		if open := loc[1] - 1; block[open] == '(' {
 			if end := findMatchingParen(block, open); end >= 0 && end > open+1 {
-				schema = extractExpressResponseSchema(block[loc[0] : end+1])
+				schema = jsLiteral(block[open+1:end], 0)
 			}
 		}
 		httpstatus.Set(ep, code, schema)
@@ -551,7 +570,7 @@ func routerMounts(src string) []routerMount {
 			arg = strings.TrimSpace(arg[skipJSWhitespaceAndComments(arg, 0):])
 			if strings.HasPrefix(arg, "[") && strings.HasSuffix(arg, "]") {
 				scanJSList(arg, 1, collect)
-			} else if isJSIdent(arg) {
+			} else if jsIdent.MatchString(arg) {
 				out = append(out, routerMount{parent, prefix, arg})
 			}
 		}

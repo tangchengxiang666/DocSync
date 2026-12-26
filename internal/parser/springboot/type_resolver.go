@@ -298,6 +298,9 @@ func (r *Resolver) JavaTypeToSchema(jt JavaType, ctxPkg string, imports map[stri
 		return &ir.Schema{Type: "boolean"}
 	case "object":
 		if isMapOrObject(jt.Name) {
+			if len(jt.Args) == 2 {
+				return &ir.Schema{Type: "object", AdditionalProperties: r.JavaTypeToSchema(jt.Args[1], ctxPkg, imports, star, copyVisited(visited), depth+1)}
+			}
 			return &ir.Schema{Type: "object"}
 		}
 	}
@@ -354,7 +357,7 @@ func (r *Resolver) JavaTypeToSchema(jt JavaType, ctxPkg string, imports map[stri
 
 func isMapOrObject(name string) bool {
 	switch simpleTypeName(name) {
-	case "Map", "Object":
+	case "Map", "MutableMap", "Object":
 		return true
 	}
 	return name == "java.lang.Object"

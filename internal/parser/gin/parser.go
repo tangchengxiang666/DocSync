@@ -585,6 +585,11 @@ func schemaFromTypeName(idx *fileIndex, name string, visited map[string]bool, de
 		return nil
 	}
 	name = strings.TrimPrefix(name, "*")
+	if strings.HasPrefix(name, "map[") {
+		if _, value, ok := strings.Cut(name, "]"); ok {
+			return &ir.Schema{Type: "object", AdditionalProperties: schemaFromTypeName(idx, value, visited, depth+1)}
+		}
+	}
 	if strings.HasPrefix(name, "[]") {
 		inner := schemaFromTypeName(idx, strings.TrimPrefix(name, "[]"), visited, depth+1)
 		return &ir.Schema{Type: "array", Items: inner}
@@ -856,6 +861,10 @@ func typeString(e ast.Expr) string {
 		return "*" + typeString(v.X)
 	case *ast.ArrayType:
 		return "[]" + typeString(v.Elt)
+	case *ast.MapType:
+		// JSON encodes all map keys as strings. Keep the value expression
+		// intact even when it is an array, a nested map or a generic.
+		return "map[string]" + typeString(v.Value)
 	case *ast.SelectorExpr:
 		return typeString(v.X) + "." + v.Sel.Name
 	case *ast.IndexExpr:

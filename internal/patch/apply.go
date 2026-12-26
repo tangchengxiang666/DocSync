@@ -212,11 +212,16 @@ func deleteMapKeyNode(m *yaml.Node, key string) {
 
 // A loader can infer array/object from items/properties even without "type".
 // Keep documentation metadata, but discard constraints for the old shape.
-func obsoleteSchemaKeys(oldType, newType string, hasProps, hasItems bool) []string {
+func obsoleteSchemaKeys(oldType, newType string, hasProps, hasItems, union bool) []string {
+	if union {
+		// A union replaces the old shape. A stale type would also restrict
+		// alternatives of different types. Explicit overlay keys always win.
+		return []string{"type", "format", "properties", "required", "additionalProperties", "items", "anyOf", "oneOf", "nullable", "enum"}
+	}
 	if newType == "" {
 		return nil
 	}
-	var keys []string
+	keys := []string{"anyOf", "oneOf"}
 	if oldType != "" && oldType != newType {
 		keys = append(keys, "format")
 	}
@@ -242,14 +247,21 @@ func mergeYAMLMappingNodes(base, overlay *yaml.Node) *yaml.Node {
 		replaced.FootComment = base.FootComment
 		return replaced
 	}
-	if typ, _ := findMapValueNode(overlay, "type"); typ != nil && typ.Kind == yaml.ScalarNode {
+	choice, _ := findMapValueNode(overlay, "anyOf")
+	union := choice != nil && choice.Kind == yaml.SequenceNode
+	if typ, _ := findMapValueNode(overlay, "type"); union || (typ != nil && typ.Kind == yaml.ScalarNode) {
+		newType := ""
+		if typ != nil {
+			newType = typ.Value
+		}
 		oldType := ""
 		if prev, _ := findMapValueNode(base, "type"); prev != nil {
 			oldType = prev.Value
 		}
 		props, _ := findMapValueNode(base, "properties")
+		values, _ := findMapValueNode(base, "additionalProperties")
 		items, _ := findMapValueNode(base, "items")
-		for _, key := range obsoleteSchemaKeys(oldType, typ.Value, props != nil, items != nil) {
+		for _, key := range obsoleteSchemaKeys(oldType, newType, props != nil || values != nil, items != nil, union) {
 			if replacement, _ := findMapValueNode(overlay, key); replacement == nil {
 				deleteMapKeyNode(base, key)
 			}
@@ -465,7 +477,8 @@ func deepMergeMap(base, overlay map[string]any) map[string]any {
 	}
 	oldType, _ := base["type"].(string)
 	newType, _ := overlay["type"].(string)
-	for _, key := range obsoleteSchemaKeys(oldType, newType, base["properties"] != nil, base["items"] != nil) {
+	_, union := overlay["anyOf"].([]any)
+	for _, key := range obsoleteSchemaKeys(oldType, newType, base["properties"] != nil || base["additionalProperties"] != nil, base["items"] != nil, union) {
 		if _, supplied := overlay[key]; !supplied {
 			delete(out, key)
 		}

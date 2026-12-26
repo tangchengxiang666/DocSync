@@ -2,6 +2,18 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.7.10] - 2026-12-26
+
+### Fixed
+- NestJS resolves inline object types, type aliases, arrays, generics and mapped types in request bodies, queries and responses. Typed dictionaries use `additionalProperties`. Object unions use `anyOf` so a value may match multiple alternatives.
+- NestJS follows relative imports and named re-exports for incremental scans, keeps generic instantiations separate, and scopes response decorators to the method they annotate.
+- FastAPI infers list and dictionary request bodies while respecting explicit query bindings. It preserves concrete alternatives in Python unions. Gin and Spring retain nested map value types. Express parses nested literal responses and commas in quoted defaults.
+- OpenAPI reads preserve request body requiredness. Drift checks compare typed dictionary values, including query parameters, and distinguish mixed unions from unknown types. JSON and YAML patches remove stale shape constraints when replacing schemas.
+
+### Validation and limits
+- The accuracy benchmark covers 82 routes and 25 expected drifts in nine suites. The additional case catches an Express array response documented as an object. New regression tests cover type resolution, incremental scans and OpenAPI round trips.
+- Recursive types stop at an object placeholder. TypeScript conditional types and dynamically computed expressions may require manual review.
+
 ## [v0.7.9] - 2026-12-26
 
 ### Fixed

@@ -554,6 +554,23 @@ func schemaToOAS(s *ir.Schema, visited map[*ir.Schema]bool, components map[strin
 	visited[s] = true
 	defer delete(visited, s)
 
+	if len(s.AnyOf) > 0 {
+		parts := make([]any, 0, len(s.AnyOf))
+		for _, part := range s.AnyOf {
+			parts = append(parts, schemaToOAS(part, visited, components))
+		}
+		m := map[string]any{"anyOf": parts}
+		if s.Description != "" {
+			m["description"] = s.Description
+		}
+		if s.Type != "any" && s.Type != "" {
+			m["type"] = s.Type
+		}
+		if s.Nullable {
+			m["nullable"] = true
+		}
+		return m
+	}
 	if s.Type == "any" {
 		return map[string]any{}
 	}
@@ -610,7 +627,7 @@ func schemaToOAS(s *ir.Schema, visited map[*ir.Schema]bool, components map[strin
 			m["items"] = map[string]any{}
 		}
 	}
-	if s.AdditionalProperties != nil {
+	if s.AdditionalProperties != nil && len(s.Properties) == 0 {
 		m["additionalProperties"] = schemaToOAS(s.AdditionalProperties, visited, components)
 	}
 	if len(s.Properties) > 0 {
@@ -627,6 +644,9 @@ func schemaToOAS(s *ir.Schema, visited map[*ir.Schema]bool, components map[strin
 
 func buildObjectSchema(s *ir.Schema, visited map[*ir.Schema]bool, components map[string]map[string]any) map[string]any {
 	m := map[string]any{"type": "object"}
+	if s.AdditionalProperties != nil {
+		m["additionalProperties"] = schemaToOAS(s.AdditionalProperties, visited, components)
+	}
 	if s.Description != "" {
 		m["description"] = s.Description
 		if !strings.Contains(s.Description, "\n") && len([]rune(s.Description)) <= 24 {
