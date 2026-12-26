@@ -28,11 +28,12 @@ type tsField struct {
 }
 
 type tsType struct {
-	name   string
-	kind   string // class, interface
-	bases  []string
-	fields []tsField
-	file   string
+	name       string
+	kind       string // class, interface
+	bases      []string
+	transforms []dtoTransform
+	fields     []tsField
+	file       string
 }
 
 type methodRoute struct {
@@ -116,20 +117,25 @@ func skipDir(name string) bool {
 	return false
 }
 
-var typeRe = regexp.MustCompile(`export\s+(class|interface)\s+(\w+)(?:\s+extends\s+([\w<>,\s]+))?`)
+var typeRe = regexp.MustCompile(`\b(?:export\s+)?(?:abstract\s+)?(class|interface)\s+(\w+)(?:\s+extends\s+([\w<>,\s]+))?`)
 
 func parseTypes(src, file string, idx map[string]*tsType) {
-	for _, m := range typeRe.FindAllStringSubmatch(src, -1) {
-		tt := &tsType{name: m[2], kind: m[1], file: file}
-		if len(m) > 3 {
-			for _, b := range strings.Split(m[3], ",") {
-				b = strings.TrimSpace(strings.Split(b, "<")[0])
-				if b != "" {
-					tt.bases = append(tt.bases, b)
+	for _, m := range typeRe.FindAllStringSubmatchIndex(activeSource(src), -1) {
+		tt := &tsType{name: src[m[4]:m[5]], kind: src[m[2]:m[3]], file: file}
+		if m[6] >= 0 {
+			if base, ops := mappedBase(src[m[6]:], 0); len(ops) > 0 {
+				tt.bases = []string{base}
+				tt.transforms = ops
+			} else {
+				for _, b := range strings.Split(src[m[6]:m[7]], ",") {
+					b = strings.TrimSpace(strings.Split(b, "<")[0])
+					if b != "" {
+						tt.bases = append(tt.bases, b)
+					}
 				}
 			}
 		}
-		body := extractTypeBodyLex(src, m[0])
+		body := extractTypeBodyLex(src[m[0]:], src[m[0]:m[1]])
 		tt.fields = parseTSFields(body)
 		idx[tt.name] = tt
 	}
@@ -140,7 +146,7 @@ var tsFieldLine = regexp.MustCompile(`^(?:(?:public|private|protected|readonly)\
 func parseTSFields(body string) []tsField {
 	var out []tsField
 	var pending []string
-	for _, line := range strings.Split(body, "\n") {
+	for _, line := range strings.Split(strings.ReplaceAll(body, ";", ";\n"), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "//") || strings.HasPrefix(line, "/*") || strings.HasPrefix(line, "*") {
 			continue
@@ -445,25 +451,26 @@ func buildEndpoints(idx map[string]*tsType, routes []methodRoute) []ir.Endpoint 
 
 func parseMethodParams(idx map[string]*tsType, r methodRoute, ep *ir.Endpoint) {
 	line := r.params
-	if strings.Contains(line, "@Body()") || strings.Contains(line, "@Body(") {
-		if typ := paramType(line, "@Body()"); typ != "" {
-			if sch := typeSchema(idx, typ, map[string]bool{}, 0); sch != nil {
-				ep.RequestBody = sch
-			}
-		} else if typ := paramType(line, "@Body("); typ != "" {
-			if sch := typeSchema(idx, typ, map[string]bool{}, 0); sch != nil {
-				ep.RequestBody = sch
+	if fields := bodyFields.FindAllStringSubmatch(line, -1); len(fields) > 0 && !strings.Contains(line, "@Body()") {
+		ep.RequestBody = &ir.Schema{Type: "object", Properties: map[string]*ir.Schema{}}
+		for _, field := range fields {
+			// A property selector reads a key. Without a validation rule
+			// it does not establish that the key must be present.
+			if sch := typeSchema(idx, field[2], map[string]bool{}, 0); sch != nil {
+				ep.RequestBody.Properties[field[1]] = sch
 			}
 		}
+	} else if typ := paramType(line, "@Body()"); typ != "" {
+		ep.RequestBody = typeSchema(idx, typ, map[string]bool{}, 0)
+	} else if typ := paramType(line, "@Body("); typ != "" {
+		ep.RequestBody = typeSchema(idx, typ, map[string]bool{}, 0)
 	}
 	// A route parameter exists even when the handler never reads it with @Param.
 	pathnorm.BindPathParams(ep, r.patterns)
 	if strings.Contains(line, "@Query()") {
 		if typ := paramType(line, "@Query()"); typ != "" {
 			if sch := typeSchema(idx, typ, map[string]bool{}, 0); sch != nil && sch.Properties != nil {
-				for k, ps := range sch.Properties {
-					ep.Parameters = append(ep.Parameters, ir.Parameter{Name: k, In: "query", Required: ps.Required, Schema: ps})
-				}
+				ep.AppendQueryFields(sch.Properties)
 			}
 		}
 	}
@@ -512,6 +519,9 @@ func typeSchema(idx map[string]*tsType, name string, visited map[string]bool, de
 	sch := &ir.Schema{Name: tt.name, Type: "object", Properties: map[string]*ir.Schema{}}
 	for _, b := range tt.bases {
 		mergeProps(sch, typeSchema(idx, b, visited, depth+1))
+	}
+	for _, op := range tt.transforms {
+		op.apply(sch.Properties)
 	}
 	for _, f := range tt.fields {
 		key := f.name
@@ -708,6 +718,11 @@ func routeUsesDirtyTypes(r methodRoute, idx map[string]*tsType, dset map[string]
 	}
 	if typ := paramType(r.params, "@Body()"); typ != "" && check(typ) {
 		return true
+	}
+	for _, field := range bodyFields.FindAllStringSubmatch(r.params, -1) {
+		if check(field[2]) {
+			return true
+		}
 	}
 	if typ := paramType(r.params, "@Query()"); typ != "" && check(typ) {
 		return true

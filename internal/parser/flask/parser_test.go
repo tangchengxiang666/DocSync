@@ -215,3 +215,12 @@ app.register_blueprint(parent, url_prefix="/root")`), 0644); err != nil {
 		t.Fatalf("got %+v", c.Endpoints)
 	}
 }
+
+func TestParameterizedConverters(t *testing.T) {
+	for raw, want := range map[string]string{"string(length=2)": "string", "string(minlength=2)": "string", "string(maxlength=4)": "string", "any(a, b)": "string", "int(min=1)": "integer", "float(min=1.0)": "number"} {
+		path, ps := convertFlaskPath("/x/<" + raw + ":code>")
+		if path != "/x/{code}" || len(ps) != 1 || ps[0].Name != "code" || ps[0].In != "path" || !ps[0].Required || ps[0].Schema.Type != want {
+			t.Errorf("%s: %s %+v", raw, path, ps)
+		}
+	}
+}

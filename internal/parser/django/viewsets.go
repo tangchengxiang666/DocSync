@@ -174,18 +174,50 @@ type viewSet struct {
 	changed    bool
 }
 
-func (idx viewIndex) routes(file, ref string, dirty map[string]bool) viewSet {
-	var vs viewSet
+// GenericAPIView mixins provide actions, not HTTP handlers. Only the
+// concrete generic classes below wire those actions into the dispatcher.
+var genericHTTP = map[string][]string{
+	"APIView": {}, "GenericAPIView": {},
+	"CreateAPIView": {"post"}, "ListAPIView": {"get"}, "RetrieveAPIView": {"get"},
+	"DestroyAPIView": {"delete"}, "UpdateAPIView": {"put", "patch"},
+	"ListCreateAPIView":            {"get", "post"},
+	"RetrieveUpdateAPIView":        {"get", "put", "patch"},
+	"RetrieveDestroyAPIView":       {"get", "delete"},
+	"RetrieveUpdateDestroyAPIView": {"get", "put", "patch", "delete"},
+}
+
+type resolvedView struct {
+	methods            map[string][]viewAction
+	attrs              map[string]string
+	changed, api, list bool
+}
+
+func (idx viewIndex) inherited(file, ref string, dirty map[string]bool) resolvedView {
+	var v resolvedView
 	seen := map[mounts.Node]bool{}
 	methods := map[string][]viewAction{}
 	attrs := map[string]string{}
+	addGeneric := func(name string) bool {
+		handlers, ok := genericHTTP[name]
+		if !ok {
+			return false
+		}
+		v.api = true
+		v.list = v.list || name == "ListAPIView" || name == "ListCreateAPIView"
+		for _, method := range handlers {
+			if _, set := methods[method]; !set {
+				methods[method] = nil
+			}
+		}
+		return true
+	}
 	var visit func(mounts.Node)
 	visit = func(n mounts.Node) {
 		if seen[n] || n.File == "" {
 			return
 		}
 		seen[n] = true
-		vs.changed = vs.changed || dirty[n.File]
+		v.changed = v.changed || dirty[n.File]
 		cls := idx.classes[n]
 		for key, value := range cls.attributes {
 			if _, set := attrs[key]; !set {
@@ -200,6 +232,9 @@ func (idx viewIndex) routes(file, ref string, dirty map[string]bool) viewSet {
 		for _, base := range cls.bases {
 			qualified := idx.imports[n.File].Expand(base)
 			name := qualified[strings.LastIndexByte(qualified, '.')+1:]
+			if addGeneric(name) {
+				continue
+			}
 			if standard, ok := mixinMethods[name]; ok {
 				for _, method := range standard {
 					if _, set := methods[method]; !set {
@@ -211,8 +246,35 @@ func (idx viewIndex) routes(file, ref string, dirty map[string]bool) viewSet {
 			}
 		}
 	}
-	visit(idx.resolve(file, ref))
-	vs.serializer = attrs["serializer_class"]
+	root := idx.resolve(file, ref)
+	if root.File != "" {
+		visit(root)
+	} else {
+		name := idx.imports[file].Expand(ref)
+		addGeneric(name[strings.LastIndexByte(name, '.')+1:])
+	}
+	v.methods, v.attrs = methods, attrs
+	return v
+}
+
+func (v resolvedView) handlers() []string {
+	if !v.api {
+		return nil
+	}
+	allowed := allowedMethods(v.attrs["http_method_names"])
+	var out []string
+	for _, name := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+		if _, ok := v.methods[strings.ToLower(name)]; ok && (allowed == nil || allowed[name]) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func (idx viewIndex) routes(file, ref string, dirty map[string]bool) viewSet {
+	v := idx.inherited(file, ref, dirty)
+	methods, attrs := v.methods, v.attrs
+	vs := viewSet{serializer: attrs["serializer_class"], changed: v.changed}
 	lookup := cmp.Or(attrs["lookup_url_kwarg"], attrs["lookup_field"], "pk")
 	for _, action := range standardActions {
 		if _, ok := methods[action.action]; ok {

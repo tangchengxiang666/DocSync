@@ -260,3 +260,90 @@ export class CatsController {
 		}
 	}
 }
+
+func TestMappedDTOsAndFieldBodies(t *testing.T) {
+	dir := t.TempDir()
+	for f, src := range map[string]string{"base.ts": `export class BaseDto {
+ title!: string; page!: number; tag?: string;
+}`, "app.ts": `class Part extends PartialType(BaseDto) {}
+export class Pick extends PickType(BaseDto, ['title', 'tag'] as const) {}
+export class Omit extends OmitType(BaseDto, ["page"] as const) {}
+export class Nested extends PartialType(PickType(BaseDto, ['title'] as const)) {
+ extra!: string;
+}
+@Controller('books')
+export class BooksController {
+ @Post('part')
+ part(@Body() input: Part) {}
+ @Post('pick')
+ pick(@Body() input: Pick) {}
+ @Post('omit')
+ omit(@Body() input: Omit) {}
+ @Post('nested')
+ nested(@Body() input: Nested) {}
+ @Post('single')
+ single(@Body('title') value: string) {}
+ @Post('fields')
+ fields(@Body('title') value: string, @Body("payload") data: BaseDto) {}
+ @Get()
+ search(@Query() q: BaseDto) {}
+}`} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(src), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, inc := range []bool{false, true} {
+		c, err := New().Parse(dir)
+		if inc {
+			c, err = New().ParseChanged(dir, []string{filepath.Join(dir, "base.ts")})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]int{"/books": 3, "/books/part": 3, "/books/pick": 2, "/books/omit": 2, "/books/nested": 2, "/books/fields": 2}
+		if !inc {
+			want["/books/single"] = 1
+		}
+		for _, ep := range c.Endpoints {
+			n := want[ep.Path]
+			delete(want, ep.Path)
+			if ep.Path == "/books" {
+				ps := ep.Parameters
+				if len(ps) != 3 || ps[0].Name != "page" || ps[1].Name != "tag" || ps[2].Name != "title" || !ps[2].Required {
+					t.Errorf("query %+v", ps)
+				}
+				continue
+			}
+			if ep.RequestBody == nil || ep.RequestBody.Type != "object" || len(ep.RequestBody.Properties) != n {
+				t.Errorf("wrong body %s %+v", ep.Path, ep.RequestBody)
+				continue
+			}
+			p := ep.RequestBody.Properties
+			if p["title"] == nil || p["title"].Type != "string" {
+				t.Errorf("title %s %v", ep.Path, p)
+				continue
+			}
+			switch ep.Path {
+			case "/books/part":
+				if p["title"].Required || p["page"].Required {
+					t.Error("partial")
+				}
+			case "/books/nested":
+				if p["title"].Required || p["extra"] == nil || !p["extra"].Required {
+					t.Error("nested")
+				}
+			case "/books/pick", "/books/omit":
+				if !p["title"].Required || p["tag"] == nil || p["tag"].Required || p["page"] != nil {
+					t.Error("selection")
+				}
+			case "/books/fields":
+				if p["payload"] == nil || p["payload"].Properties["page"] == nil {
+					t.Error("named object")
+				}
+			}
+		}
+		if len(want) > 0 {
+			t.Errorf("incremental=%v missing %v", inc, want)
+		}
+	}
+}

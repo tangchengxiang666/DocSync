@@ -1,6 +1,7 @@
 package aspnet
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
@@ -11,6 +12,43 @@ type routeTemplate struct {
 	paths    []string
 	params   []ir.Parameter
 	patterns map[string]string
+}
+
+var routeToken = regexp.MustCompile(`(?i)\[\[|\]\]|\[(?:controller|action)\]`)
+
+// ActionName may appear before or after the HTTP attribute.
+func routeActionName(handler, sig string, preceding []string) string {
+	if m := reActionAlias.FindStringSubmatch(sig); m != nil {
+		return m[1]
+	}
+	for i := len(preceding) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(preceding[i])
+		if !strings.HasPrefix(line, "[") || !strings.HasSuffix(line, "]") {
+			break
+		}
+		if m := reActionAlias.FindStringSubmatch(line); m != nil {
+			return m[1]
+		}
+	}
+	return strings.TrimSuffix(handler, "Async")
+}
+
+func actionTemplate(prefix, route, controller, action string) routeTemplate {
+	if strings.HasPrefix(route, "/") || strings.HasPrefix(route, "~/") {
+		prefix = ""
+		route = strings.TrimPrefix(route, "~")
+	}
+	path := routeToken.ReplaceAllStringFunc(ir.JoinPaths(prefix, route), func(token string) string {
+		switch strings.ToLower(token) {
+		case "[controller]":
+			return strings.TrimSuffix(controller, "Controller")
+		case "[action]":
+			return action
+		default:
+			return token[:1]
+		}
+	})
+	return parseRouteTemplate(path)
 }
 
 // Parse the name and constraints together so a regex quantifier like {{3}}

@@ -559,3 +559,118 @@ router.register("mixed",views.Mixed)`)
 		t.Errorf("missing %v", want)
 	}
 }
+
+func TestGenericViewsAndSerializerDirections(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "urls.py", `from django.urls import path
+from . import views
+router.register("extra", views.Extra)
+urlpatterns = [
+ path("lib/", views.Books.as_view()),
+ path("lib/<int:pk>/", views.Book.as_view()),
+ path("only/", views.Only.as_view()),
+ path("none/", views.NoHandler.as_view()),
+ path("limited/", views.Limited.as_view())
+]`)
+	write(t, dir, "views.py", `from rest_framework import generics, mixins, viewsets
+from rest_framework.generics import ListCreateAPIView as Collection
+class Books(Collection):
+    serializer_class = BookSerializer
+    def get(self, request): pass
+class Book(generics.RetrieveUpdateDestroyAPIView):
+    serializer_class = serializers.BookSerializer
+class Only(generics.ListAPIView):
+    pass
+class Limited(Books):
+    http_method_names = ["post"]
+class NoHandler(mixins.ListModelMixin, generics.GenericAPIView):
+    pass
+class Extra(viewsets.ModelViewSet):
+    serializer_class = BookSerializer
+    http_method_names = ["get", "post"]`)
+	write(t, dir, "serializers.py", `class BookSerializer(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)
+    secret = serializers.CharField(
+        write_only = True,
+    )
+    title = serializers.CharField(required=True)`)
+	for _, inc := range []bool{false, true} {
+		c, err := New().Parse(dir)
+		if inc {
+			c, err = New().ParseChanged(dir, []string{filepath.Join(dir, "serializers.py")})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]bool{"GET /lib": true, "POST /lib": true, "GET /lib/{pk}": true, "PUT /lib/{pk}": true, "PATCH /lib/{pk}": true, "DELETE /lib/{pk}": true, "POST /limited": true, "GET /extra": true, "GET /extra/{pk}": true, "POST /extra": true}
+		if !inc {
+			want["GET /only"] = true
+		}
+		for _, ep := range c.Endpoints {
+			if !want[epKey(ep)] {
+				t.Errorf("unexpected %s", epKey(ep))
+			}
+			delete(want, epKey(ep))
+			if ep.Path == "/only" || ep.Method == "DELETE" {
+				continue
+			}
+			if ep.Method != "GET" {
+				b := ep.RequestBody
+				if b == nil || b.Properties["id"] != nil || b.Properties["secret"] == nil || b.Properties["title"] == nil {
+					t.Errorf("input %s %+v", epKey(ep), b)
+				}
+			}
+			code := "200"
+			if ep.Method == "POST" {
+				code = "201"
+			}
+			s := ep.Responses[code]
+			if ep.Method == "GET" && (ep.Path == "/lib" || ep.Path == "/extra") {
+				if s == nil || s.Type != "array" {
+					t.Errorf("expected list %s", epKey(ep))
+					continue
+				}
+				s = s.Items
+			}
+			if s == nil || s.Properties["id"] == nil || s.Properties["secret"] != nil || s.Properties["title"] == nil {
+				t.Errorf("response %s %+v", epKey(ep), s)
+			}
+		}
+		if len(want) > 0 {
+			t.Errorf("incremental=%v missing %v", inc, want)
+		}
+	}
+}
+
+func TestPositionalCaptures(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "urls.py", `@api_view(["GET"])
+def num(request, n, slug):
+    pass
+@api_view(["GET"])
+def other(request, *args): pass
+urlpatterns = [
+    re_path(r"^num/(\d+)/([a-z-]+)/$", num),
+    re_path(r"^other/(\d+)/$", other),
+    re_path(r"^named/(?P<year>\d{4})/$", other),
+]`)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"/num/{n}/{slug}": 2, "/other/{arg1}": 1, "/named/{year}": 1}
+	for _, ep := range c.Endpoints {
+		if want[ep.Path] == 0 || len(ep.Parameters) != want[ep.Path] {
+			t.Errorf("unexpected %+v", ep)
+		}
+		for _, p := range ep.Parameters {
+			if p.In != "path" || !p.Required || !strings.Contains(ep.Path, "{"+p.Name+"}") || (p.Name != "year" && p.Schema.Type != "string") {
+				t.Errorf("parameter %+v", p)
+			}
+		}
+		delete(want, ep.Path)
+	}
+	if len(want) > 0 {
+		t.Errorf("missing %v", want)
+	}
+}

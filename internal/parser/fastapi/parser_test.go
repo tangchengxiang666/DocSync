@@ -537,3 +537,72 @@ def old(f: Filter = Query()): pass`
 		}
 	}
 }
+
+func TestHTTPBindings(t *testing.T) {
+	dir := t.TempDir()
+	src := `from fastapi import FastAPI, Form, File, Header, UploadFile, Cookie
+from typing import Annotated
+app=FastAPI()
+@app.post("/form")
+def form(username: Annotated[str, Form()], age: int = Form(None)): pass
+@app.post("/files")
+def files(f: UploadFile = File(...), note: str = Form(...), blobs: Annotated[list[UploadFile], File(alias="images")] = None): pass
+@app.post("/single")
+def single(photo: UploadFile): pass
+@app.post("/bytes")
+def raw(data: bytes = File(None)): pass
+@app.get("/header")
+def hdr(x_token: Annotated[str, Header()], sid: Annotated[str | None, Cookie()], trace_id: str = Header(None, convert_underscores=False), q: str = Header(..., alias="X_Id"), token: str = Cookie(None, alias="alias")): pass`
+	if err := os.WriteFile(filepath.Join(dir, "api.py"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil || len(c.Endpoints) != 5 {
+		t.Fatalf("%v %+v", err, c)
+	}
+	for _, ep := range c.Endpoints {
+		if ep.Path == "/header" {
+			want := map[string]bool{"header.x-token": true, "cookie.sid": true, "header.trace_id": false, "header.X_Id": true, "cookie.alias": false}
+			for _, p := range ep.Parameters {
+				key := p.In + "." + p.Name
+				v, ok := want[key]
+				if !ok || v != p.Required {
+					t.Errorf("unexpected %+v", p)
+				}
+				delete(want, key)
+			}
+			if len(want) > 0 || ep.RequestBody != nil {
+				t.Errorf("missing %v", want)
+			}
+			continue
+		}
+		ct := "multipart/form-data"
+		if ep.Path == "/form" {
+			ct = "application/x-www-form-urlencoded"
+		}
+		if len(ep.Parameters) > 0 || ep.RequestContentType != ct || ep.RequestBody == nil || ep.RequestBodyRequired == nil || *ep.RequestBodyRequired != (ep.Path != "/bytes") {
+			t.Errorf("bad binding %+v", ep)
+			continue
+		}
+		f := ep.RequestBody.Properties
+		switch ep.Path {
+		case "/form":
+			if len(f) != 2 || f["username"] == nil || !f["username"].Required || f["age"] == nil || f["age"].Required || f["age"].Type != "integer" {
+				t.Errorf("form %v", f)
+			}
+		case "/files":
+			if len(f) != 3 || f["note"] == nil || f["f"] == nil || f["f"].Format != "binary" || f["images"] == nil || f["images"].Items == nil || f["images"].Items.Format != "binary" || f["images"].Required {
+				t.Errorf("files %v", f)
+			}
+		default:
+			if len(f) != 1 {
+				t.Errorf("missing wrapper %v", f)
+			}
+			for _, v := range f {
+				if v.Type != "string" || v.Format != "binary" {
+					t.Errorf("file type %+v", v)
+				}
+			}
+		}
+	}
+}
