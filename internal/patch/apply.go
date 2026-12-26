@@ -36,7 +36,7 @@ func ApplyToSpecFile(specPath string, patchJSON []byte) error {
 	return fileutil.Replace(specPath, merged)
 }
 
-// MergeSpecBytes merges patch paths (by HTTP method) and components.schemas into orig.
+// MergeSpecBytes merges affected operations, schemas and referenced security schemes.
 // For YAML targets, merges via yaml.Node AST so comments, key order, and 2-space indentation are preserved.
 func MergeSpecBytes(orig []byte, isJSON bool, patchJSON []byte) ([]byte, error) {
 	origDoc, err := parseSpecMap(orig)
@@ -46,16 +46,48 @@ func MergeSpecBytes(orig []byte, isJSON bool, patchJSON []byte) ([]byte, error) 
 	if _, swagger := origDoc["swagger"]; swagger {
 		return nil, ErrSwagger2Target
 	}
+	patchDoc, err := parseSpecMap(patchJSON)
+	if err != nil {
+		return nil, fmt.Errorf("parse patch: %w", err)
+	}
+	if err := validateSecuritySchemes(origDoc, patchDoc); err != nil {
+		return nil, err
+	}
 	if isJSON {
-		patchDoc, err := parseSpecMap(patchJSON)
-		if err != nil {
-			return nil, fmt.Errorf("parse patch: %w", err)
-		}
 		mergePaths(origDoc, patchDoc)
-		mergeComponentsSchemas(origDoc, patchDoc)
+		for _, key := range []string{"schemas", "securitySchemes"} {
+			mergeComponentSection(origDoc, patchDoc, key)
+		}
 		return json.MarshalIndent(origDoc, "", "  ")
 	}
 	return mergeSpecYAML(orig, patchJSON)
+}
+
+// Security schemes can be referenced by operations outside the patch.
+// Refuse a conflicting shared name rather than changing their authentication.
+func validateSecuritySchemes(orig, patch map[string]any) error {
+	schemes := func(doc map[string]any) map[string]any {
+		components, _ := doc["components"].(map[string]any)
+		keys, _ := components["securitySchemes"].(map[string]any)
+		return keys
+	}
+	existing := schemes(orig)
+	for name, value := range schemes(patch) {
+		before, exists := existing[name]
+		if !exists {
+			continue
+		}
+		a, _ := before.(map[string]any)
+		b, _ := value.(map[string]any)
+		for _, key := range []string{"type", "in", "name"} {
+			oldValue, _ := a[key].(string)
+			newValue, _ := b[key].(string)
+			if oldValue != newValue {
+				return fmt.Errorf("conflicting security scheme %q: %s differs", name, key)
+			}
+		}
+	}
+	return nil
 }
 
 func mergeSpecYAML(orig, patchJSON []byte) ([]byte, error) {
@@ -82,7 +114,9 @@ func mergeSpecYAML(orig, patchJSON []byte) ([]byte, error) {
 	}
 	clearFlowStyle(patchRoot)
 	mergeYAMLPaths(origRoot, patchRoot)
-	mergeYAMLComponentsSchemas(origRoot, patchRoot)
+	for _, key := range []string{"schemas", "securitySchemes"} {
+		mergeYAMLComponentSection(origRoot, patchRoot, key)
+	}
 
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
@@ -299,17 +333,17 @@ func mergeYAMLPaths(origRoot, patchRoot *yaml.Node) {
 	}
 }
 
-func mergeYAMLComponentsSchemas(origRoot, patchRoot *yaml.Node) {
+func mergeYAMLComponentSection(origRoot, patchRoot *yaml.Node, section string) {
 	patchComp, _ := findMapValueNode(patchRoot, "components")
 	if patchComp == nil || patchComp.Kind != yaml.MappingNode {
 		return
 	}
-	patchSchemas, _ := findMapValueNode(patchComp, "schemas")
+	patchSchemas, _ := findMapValueNode(patchComp, section)
 	if patchSchemas == nil || patchSchemas.Kind != yaml.MappingNode || len(patchSchemas.Content) == 0 {
 		return
 	}
 	origComp := ensureMappingKey(origRoot, "components")
-	origSchemas := ensureMappingKey(origComp, "schemas")
+	origSchemas := ensureMappingKey(origComp, section)
 	for i := 0; i+1 < len(patchSchemas.Content); i += 2 {
 		name := patchSchemas.Content[i].Value
 		pSch := patchSchemas.Content[i+1]
@@ -386,12 +420,12 @@ func isHTTPMethod(m string) bool {
 	}
 }
 
-func mergeComponentsSchemas(orig, patch map[string]any) {
+func mergeComponentSection(orig, patch map[string]any, section string) {
 	patchComp, _ := patch["components"].(map[string]any)
 	if patchComp == nil {
 		return
 	}
-	patchSchemas, _ := patchComp["schemas"].(map[string]any)
+	patchSchemas, _ := patchComp[section].(map[string]any)
 	if len(patchSchemas) == 0 {
 		return
 	}
@@ -400,10 +434,10 @@ func mergeComponentsSchemas(orig, patch map[string]any) {
 		origComp = map[string]any{}
 		orig["components"] = origComp
 	}
-	origSchemas, _ := origComp["schemas"].(map[string]any)
+	origSchemas, _ := origComp[section].(map[string]any)
 	if origSchemas == nil {
 		origSchemas = map[string]any{}
-		origComp["schemas"] = origSchemas
+		origComp[section] = origSchemas
 	}
 	for name, sch := range patchSchemas {
 		if existing, ok := origSchemas[name].(map[string]any); ok {

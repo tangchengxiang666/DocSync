@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/parser/httpstatus"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 )
 
@@ -201,8 +202,17 @@ func parseControllerFile(file, text string, models map[string]*ir.Schema, querie
 			if args != "" {
 				bindParameters(&ep, args, apiController, models, queries)
 			}
-			if resp := responseSchema(sigLine, models); resp != nil {
-				ep.Responses = map[string]*ir.Schema{"200": resp}
+			resp := responseSchema(sigLine, models)
+			codes := actionStatusCodes(lines, i)
+			if len(codes) == 0 {
+				httpstatus.Set(&ep, "", resp)
+			}
+			for _, code := range codes {
+				var body *ir.Schema
+				if code[0] == '2' {
+					body = resp
+				}
+				httpstatus.Set(&ep, code, body)
 			}
 			pathnorm.BindPathParams(&ep, template.patterns)
 			routes = append(routes, ep)
@@ -289,7 +299,13 @@ func csTypeSchema(raw string) *ir.Schema {
 		return &ir.Schema{Type: "number"}
 	case "bool", "boolean":
 		return &ir.Schema{Type: "boolean"}
-	case "string", "String":
+	case "Guid", "System.Guid":
+		return &ir.Schema{Type: "string", Format: "uuid", Nullable: nullable}
+	case "DateTime", "DateTimeOffset", "System.DateTime", "System.DateTimeOffset":
+		return &ir.Schema{Type: "string", Format: "date-time", Nullable: nullable}
+	case "DateOnly", "System.DateOnly":
+		return &ir.Schema{Type: "string", Format: "date", Nullable: nullable}
+	case "string", "String", "System.String", "char", "TimeSpan", "TimeOnly":
 		s := &ir.Schema{Type: "string"}
 		if nullable {
 			s.Nullable = true

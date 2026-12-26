@@ -29,6 +29,12 @@ func NormalizeHTTPPath(p string) string {
 	for strings.Contains(p, "//") {
 		p = strings.ReplaceAll(p, "//", "/")
 	}
+	return DocumentPath(p)
+}
+
+// DocumentPath preserves empty interior segments in an already assembled
+// route. Django can distinguish /a//b from /a/b when a capture is optional.
+func DocumentPath(p string) string {
 	if !strings.HasPrefix(p, "/") {
 		p = "/" + p
 	}

@@ -175,6 +175,7 @@ func compareInternal(code, doc *ir.Contract, opts CompareOptions) *Report {
 }
 
 func compareEndpoints(code, doc ir.Endpoint, opts CompareOptions) []DriftItem {
+	code = code.WithFormBindings(&doc)
 	var items []DriftItem
 	if opts.CheckDescriptions {
 		items = append(items, compareDescription("summary", code.Summary, doc.Summary, opts)...)
@@ -287,24 +288,24 @@ func compareRequiredChange(path string, codeReq, docReq bool, request bool) []Dr
 }
 
 func compareResponse(code, doc map[string]*ir.Schema, opts CompareOptions) []DriftItem {
-	cs := pickResponse(code)
-	ds := pickResponse(doc)
-	return compareSchema("response.200", cs, ds, false, opts)
+	codeStatus, cs := pickResponse(code)
+	docStatus, ds := pickResponse(doc)
+	status := codeStatus
+	if status == "" {
+		status = docStatus
+	}
+	return compareSchema("response."+status, cs, ds, false, opts)
 }
 
-func pickResponse(m map[string]*ir.Schema) *ir.Schema {
-	if m == nil {
-		return nil
-	}
-	if s := m["200"]; s != nil {
-		return s
-	}
-	for k, s := range m {
-		if strings.HasPrefix(k, "2") {
-			return s
+// Use a stable success code and label drift with the actual response selected.
+func pickResponse(m map[string]*ir.Schema) (string, *ir.Schema) {
+	var status string
+	for key, schema := range m {
+		if schema != nil && strings.HasPrefix(key, "2") && (status == "" || key < status) {
+			status = key
 		}
 	}
-	return nil
+	return status, m[status]
 }
 
 // BodyMatches lets sync adapters keep handwritten examples when only another

@@ -60,7 +60,7 @@ func bindParameters(idx map[string]*pyClass, params []string, ep *ir.Endpoint) {
 	ep.RequestBodyRequired = &required
 }
 
-var bindingCall = regexp.MustCompile(`\b(Body|Query|Path|Header|Cookie|Form|File|Depends)\s*\(`)
+var bindingCall = regexp.MustCompile(`\b(Body|Query|Path|Header|Cookie|Form|File|Depends|Security)\s*\(`)
 
 func keywordValue(args, key string) string {
 	for _, part := range splitParamsAware(args) {
@@ -86,7 +86,7 @@ func bindParameter(idx map[string]*pyClass, sig string, ep *ir.Endpoint) *bodyFi
 	var source, args string
 	if loc := bindingCall.FindStringSubmatchIndex(decl); loc != nil {
 		source = decl[loc[2]:loc[3]]
-		if source == "Depends" {
+		if source == "Depends" || source == "Security" {
 			return nil
 		}
 		if call, _ := readBalanced(decl, loc[1]-1); len(call) >= 2 && strings.HasSuffix(call, ")") {

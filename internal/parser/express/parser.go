@@ -152,6 +152,16 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 			if ignoreReceiver(recv) {
 				continue
 			}
+			// A route registration needs a handler after the path. A single
+			// argument is a getter, including req.get(header) and app.get(setting).
+			comma := skipJSWhitespaceAndComments(content, loc[1])
+			if comma >= len(content) || content[comma] != ',' {
+				continue
+			}
+			handler := skipJSWhitespaceAndComments(content, comma+1)
+			if handler >= len(content) || content[handler] == ')' {
+				continue
+			}
 			lineIdx += strings.Count(content[last:loc[0]], "\n")
 			last = loc[0]
 			open := loc[0] + strings.IndexByte(content[loc[0]:loc[1]], '(')

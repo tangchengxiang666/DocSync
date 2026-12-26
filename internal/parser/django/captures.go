@@ -75,23 +75,64 @@ func nameCaptures(raw string, args []string) string {
 	return b.String()
 }
 
-// Enumerate only finite literal segments. Limit combinations to keep scans
-// bounded even when the URL pattern comes from an untrusted source tree.
-var optionalSegment = regexp.MustCompile(`\(\?:([a-zA-Z0-9_/-]+)\)\?`)
+var literalGroup = regexp.MustCompile(`^[a-zA-Z0-9_/-]+(?:\|[a-zA-Z0-9_/-]+)*$`)
 
+// OpenAPI cannot enumerate unbounded repetitions. Keep zero (when allowed)
+// and one occurrence as representative paths. Never emit a regex quantifier.
 func expandOptionalGroups(raw string) []string {
-	groups := optionalSegment.FindAllStringSubmatchIndex(raw, 7)
-	if len(groups) == 0 || len(groups) > 6 {
-		return []string{raw}
-	}
+	const maxVariants = 64
 	paths := []string{""}
 	last := 0
-	for _, m := range groups {
-		for i, path := range paths {
-			paths[i] = path + raw[last:m[0]]
-			paths = append(paths, paths[i]+raw[m[2]:m[3]])
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '\\' {
+			i++
+			continue
 		}
-		last = m[1]
+		if raw[i] != '(' {
+			continue
+		}
+		end := pathnorm.ConstraintEnd(raw[i+1:], '(', ')')
+		if end < 0 {
+			break
+		}
+		end += i + 1
+		group := raw[i+1 : end]
+		next := end + 1
+		var quant byte
+		if next < len(raw) && strings.ContainsRune("?*+", rune(raw[next])) {
+			quant = raw[next]
+			next++
+		}
+		literal, nonCapturing := strings.CutPrefix(group, "?:")
+		var variants []string
+		if quant == '?' || quant == '*' {
+			variants = append(variants, "")
+		}
+		switch {
+		case literalGroup.MatchString(literal) && (nonCapturing || quant != 0 || strings.Contains(literal, "|")):
+			variants = append(variants, strings.Split(literal, "|")...)
+		case !nonCapturing:
+			// Leave the capture intact for nameCaptures and converter inference.
+			variants = append(variants, raw[i:end+1])
+		default:
+			// A complex non-capturing group cannot be used as a path literal.
+			if len(variants) == 0 {
+				return nil
+			}
+		}
+		var expanded []string
+		for _, base := range paths {
+			prefix := base + raw[last:i]
+			for _, v := range variants {
+				if len(expanded) == maxVariants {
+					break
+				}
+				expanded = append(expanded, prefix+v)
+			}
+		}
+		paths = expanded
+		last = next
+		i = next - 1
 	}
 	for i := range paths {
 		paths[i] += raw[last:]

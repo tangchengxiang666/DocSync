@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/parser/httpstatus"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 )
 
@@ -287,6 +288,9 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 					continue
 				}
 				if par := paramToIR(p, td.Package, resolver, imports, star); par != nil {
+					if par.Style == "matrix" {
+						ep.Path = matrixPath(ep.Path, p, par.Name)
+					}
 					ep.Parameters = append(ep.Parameters, *par)
 					continue
 				}
@@ -311,18 +315,55 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 				pathnorm.BindPathParams(&ep, patterns)
 			}
 			bindFormOrQuery(&ep, modelFields, multipartProps, consumes)
-			rt := m.ReturnType
-			if !isVoid(rt) {
-				sch := resolver.JavaTypeToSchema(rt, td.Package, imports, star, nil, 0)
-				if ep.Responses == nil {
-					ep.Responses = map[string]*ir.Schema{}
-				}
-				ep.Responses["200"] = sch
+			var response *ir.Schema
+			if !isVoid(m.ReturnType) {
+				response = resolver.JavaTypeToSchema(m.ReturnType, td.Package, imports, star, nil, 0)
 			}
+			httpstatus.Set(&ep, responseStatus(m.Anns, td.Anns), response)
 			eps = append(eps, ep)
 		}
 	}
 	return eps
+}
+
+func responseStatus(groups ...[]Annotation) string {
+	for _, anns := range groups {
+		for _, a := range anns {
+			if a.Name == "ResponseStatus" {
+				for _, k := range []string{"code", "value", ""} {
+					if status := httpstatus.Resolve(a.Args[k]); status != "" {
+						return status
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// Matrix values are appended to a segment. OpenAPI style=matrix supplies
+// the semicolon and key; the template itself needs only the placeholder.
+func matrixPath(path string, p ParamDecl, name string) string {
+	placeholder := "{" + name + "}"
+	if strings.Contains(path, placeholder) {
+		return path
+	}
+	for _, a := range p.Anns {
+		if a.Name != "MatrixVariable" {
+			continue
+		}
+		if v := trimQuotes(a.Args["pathVar"]); v != "" {
+			anchor := "{" + v + "}"
+			if before, after, ok := strings.Cut(path, anchor); ok {
+				end := strings.IndexByte(after, '/')
+				if end < 0 {
+					end = len(after)
+				}
+				return before + anchor + after[:end] + placeholder + after[end:]
+			}
+		}
+	}
+	return path + placeholder
 }
 
 func mappingHTTPMethods(annName string, args map[string]string) []string {
@@ -378,12 +419,15 @@ func skipParam(p ParamDecl) bool {
 }
 
 func paramToIR(p ParamDecl, pkg string, resolver *Resolver, imports map[string]string, star []string) *ir.Parameter {
-	var in string
+	var in, style string
 	var name string
 	required := true
 	for _, ann := range p.Anns {
 		switch ann.Name {
-		case "PathVariable":
+		case "PathVariable", "MatrixVariable":
+			if ann.Name == "MatrixVariable" {
+				style = "matrix"
+			}
 			in = "path"
 			name = annParamName(ann, p.Name)
 		case "RequestParam", "RequestHeader", "CookieValue":
@@ -410,7 +454,7 @@ func paramToIR(p ParamDecl, pkg string, resolver *Resolver, imports map[string]s
 	}
 	sch := resolver.JavaTypeToSchema(p.Type, pkg, imports, star, nil, 0)
 	desc := paramDescription(p.Anns)
-	return &ir.Parameter{Name: name, In: in, Required: required, Schema: sch, Description: desc}
+	return &ir.Parameter{Name: name, In: in, Style: style, Required: required, Schema: sch, Description: desc}
 }
 
 func annParamName(ann Annotation, fallback string) string {
