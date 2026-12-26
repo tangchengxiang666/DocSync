@@ -70,6 +70,8 @@ func lex(src string) reader {
 			for i < len(src) && (identByte(src[i]) || src[i] >= 128) {
 				i++
 			}
+		case strings.HasPrefix(src[i:], "..."):
+			i += 3
 		case strings.HasPrefix(src[i:], "=>"):
 			i += 2
 		default:

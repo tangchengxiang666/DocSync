@@ -162,13 +162,10 @@ func (r *Resolver) ScanDir(srcDir string) error {
 			Types:           types,
 		}
 		for _, td := range types {
-			fqcn := td.Package + "." + td.Name
-			if td.Package == "" {
-				fqcn = td.Name
-			}
+			fqcn := typeFQCN(td)
 			ti := &TypeInfo{Decl: td, File: fm.path, FQCN: fqcn}
 			r.byFQCN[fqcn] = ti
-			r.bySimple[td.Name] = append(r.bySimple[td.Name], ti)
+			r.bySimple[td.localName()] = append(r.bySimple[td.localName()], ti)
 			r.pkgByFile[fm.path] = td.Package
 		}
 	}
@@ -220,32 +217,29 @@ func (r *Resolver) TypesForFile(path string) ([]*TypeDecl, error) {
 }
 
 func (r *Resolver) ResolveSimple(name string, ctxPkg string, imports map[string]string, star []string) *TypeInfo {
-	base := simpleTypeName(name)
-	if imp, ok := imports[base]; ok {
-		if ti := r.byFQCN[imp]; ti != nil {
-			return ti
-		}
+	outer, _, qualified := strings.Cut(name, ".")
+	if qualified && r.byFQCN[name] != nil {
+		return r.byFQCN[name]
+	}
+	if imp, ok := imports[outer]; ok {
+		// Both "import pkg.Outer" + Outer.Inner and direct imports of
+		// Inner must resolve within the declaring package.
+		return r.byFQCN[imp+name[len(outer):]]
+	}
+	local := name
+	if ctxPkg != "" {
+		local = ctxPkg + "." + name
+	}
+	if ti := r.byFQCN[local]; ti != nil {
+		return ti
 	}
 	for _, pkg := range star {
-		if ti := r.byFQCN[pkg+"."+base]; ti != nil {
+		if ti := r.byFQCN[pkg+"."+name]; ti != nil {
 			return ti
 		}
 	}
-	if ctxPkg != "" {
-		if ti := r.byFQCN[ctxPkg+"."+base]; ti != nil {
-			return ti
-		}
-	}
-	if list := r.bySimple[base]; len(list) == 1 {
+	if list := r.bySimple[name]; !qualified && len(list) == 1 {
 		return list[0]
-	}
-	for _, ti := range r.bySimple[base] {
-		if ti.Decl.Package == ctxPkg {
-			return ti
-		}
-	}
-	if len(r.bySimple[base]) > 0 {
-		return r.bySimple[base][0]
 	}
 	return nil
 }
@@ -309,8 +303,15 @@ func (r *Resolver) JavaTypeToSchema(jt JavaType, ctxPkg string, imports map[stri
 		return &ir.Schema{Type: "object", Description: jt.Raw}
 	}
 	key := ti.FQCN
+	schemaName := ""
+	if len(ti.Decl.TypeParams) == 0 {
+		schemaName = ti.Decl.localName()
+		if len(r.bySimple[schemaName]) > 1 {
+			schemaName = ti.FQCN
+		}
+	}
 	if visited[key] {
-		return &ir.Schema{Type: "object", Description: ti.FQCN}
+		return &ir.Schema{Name: schemaName, Type: "object", Description: ti.FQCN}
 	}
 	visited[key] = true
 	defer delete(visited, key)
@@ -347,10 +348,6 @@ func (r *Resolver) JavaTypeToSchema(jt JavaType, ctxPkg string, imports map[stri
 		if p, ok := props[n]; ok {
 			p.Required = true
 		}
-	}
-	schemaName := ""
-	if len(ti.Decl.TypeParams) == 0 {
-		schemaName = ti.Decl.Name
 	}
 	return &ir.Schema{Name: schemaName, Type: "object", Properties: props}
 }

@@ -11,10 +11,13 @@ type typeExpr struct {
 }
 
 type tsField struct {
-	name     string
-	typ      *typeExpr
-	required bool
-	index    bool
+	name             string
+	typ              *typeExpr
+	required         bool
+	index            bool
+	rest             bool
+	keys             *typeExpr
+	optionalModifier string
 }
 
 type tsType struct {
@@ -40,9 +43,20 @@ func (p *reader) readType(depth int) *typeExpr {
 			if t == nil {
 				break
 			}
-			for p.peek() == "[" && p.tokens[p.i].close == p.i+1 {
-				p.group()
-				t = expr("Array", t)
+			for p.peek() == "[" && p.tokens[p.i].close > p.i {
+				save := p.i
+				key := p.group()
+				if key.peek() == "" {
+					t = expr("Array", t)
+					continue
+				}
+				arg := key.readType(depth + 1)
+				if arg == nil || key.peek() != "" {
+					// A following index signature belongs to the next member.
+					p.i = save
+					break
+				}
+				t = expr("[K]", t, arg)
 			}
 			terms = append(terms, t)
 			if !p.take("&") {
@@ -72,8 +86,20 @@ func (p *reader) readType(depth int) *typeExpr {
 }
 
 func (p *reader) atom(depth int) *typeExpr {
+	if depth > maxDepth {
+		return nil
+	}
 	p.take("readonly")
 	switch p.peek() {
+	case "keyof":
+		p.next()
+		if base := p.atom(depth + 1); base != nil {
+			return expr("keyof", base)
+		}
+		return nil
+	case "[":
+		inner := p.group()
+		return inner.tuple(depth + 1)
 	case "{":
 		inner := p.group()
 		return inner.members(depth+1, nil)
@@ -158,11 +184,8 @@ func (p *reader) members(depth int, method func(string, decorators, reader, *typ
 		ds := p.decorators()
 		static := p.modifiers()
 		if p.peek() == "[" {
-			key := p.group()
-			if key.next() != "" && key.take(":") && p.take(":") {
-				if t := p.readType(depth); t != nil {
-					obj.fields = append(obj.fields, tsField{index: true, typ: t})
-				}
+			if f := p.indexField(depth); f.typ != nil {
+				obj.fields = append(obj.fields, f)
 			}
 			continue
 		}

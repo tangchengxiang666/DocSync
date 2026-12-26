@@ -62,9 +62,7 @@ func ParseKotlinFile(src, defaultPkg string) []*TypeDecl {
 		}
 		td := kp.parseTopLevel(pkg)
 		if td != nil {
-			td.Imports = cloneImports(imports)
-			td.StarImports = append([]string(nil), starImports...)
-			types = append(types, *td)
+			types = appendDeclarations(types, td, "", imports, starImports)
 		}
 	}
 	if len(types) == 0 {
@@ -80,8 +78,9 @@ func ParseKotlinFile(src, defaultPkg string) []*TypeDecl {
 }
 
 type ktParser struct {
-	toks []Token
-	pos  int
+	toks  []Token
+	pos   int
+	depth int
 }
 
 func (p *ktParser) peek() Token {
@@ -379,6 +378,18 @@ func (p *ktParser) parseClassBody(td *TypeDecl) {
 			mods = append(mods, p.next().Lex)
 		}
 		switch {
+		case p.startsType():
+			if p.depth >= maxNestedDepth {
+				p.next()
+				continue
+			}
+			p.pos = prev
+			p.depth++
+			child := p.parseTopLevel(td.Package)
+			p.depth--
+			if child != nil {
+				td.nested = append(td.nested, child)
+			}
 		case p.matchIdent("fun"):
 			if m := p.parseFun(anns, mods); m != nil {
 				td.Methods = append(td.Methods, *m)
@@ -633,12 +644,16 @@ func (p *ktParser) skipExprUntilCommaOrRParen() {
 	}
 }
 
+func (p *ktParser) startsType() bool {
+	return p.matchIdent("class") || p.matchIdent("object") || p.matchIdent("interface") || p.matchIdent("enum") || p.matchIdent("annotation")
+}
+
 func (p *ktParser) skipSingleExprBody() {
 	startLine := p.peek().Line
 	depth := 0
 	for p.peek().Kind != TokenEOF {
 		k := p.peek().Kind
-		if depth == 0 && p.peek().Line > startLine && (k == TokenAt || k == TokenRBrace || p.matchIdent("fun") || p.matchIdent("val") || p.matchIdent("var")) {
+		if depth == 0 && p.peek().Line > startLine && (k == TokenAt || k == TokenRBrace || p.matchIdent("fun") || p.matchIdent("val") || p.matchIdent("var") || p.startsType() || p.matchIdent("data") || p.matchIdent("inner")) {
 			return
 		}
 		if k == TokenLParen || k == TokenLBrace || k == TokenLBracket {

@@ -44,6 +44,8 @@ type TypeDecl struct {
 	Kind          string
 	Package       string
 	Name          string
+	Owner         string      // enclosing type path within Package
+	nested        []*TypeDecl // temporary, flattened before caching
 	Modifiers     []string
 	Anns          []Annotation
 	Extends       JavaType
@@ -92,9 +94,7 @@ func ParseFile(src, defaultPkg string) (*TypeDecl, []TypeDecl, error) {
 			return nil, nil, err
 		}
 		if td != nil {
-			td.Imports = cloneImports(fileImports)
-			td.StarImports = append([]string(nil), starImports...)
-			types = append(types, *td)
+			types = appendDeclarations(types, td, "", fileImports, starImports)
 		}
 	}
 	if len(types) == 0 {
@@ -103,6 +103,33 @@ func ParseFile(src, defaultPkg string) (*TypeDecl, []TypeDecl, error) {
 	attachComments(src, types)
 	main := types[0]
 	return &main, types[1:], nil
+}
+
+const maxNestedDepth = 64
+
+func (td *TypeDecl) localName() string {
+	if td.Owner != "" {
+		return td.Owner + "." + td.Name
+	}
+	return td.Name
+}
+
+// Bind all sibling names before visiting their bodies. A member type can be
+// referenced before its declaration and can shadow an outer type or import.
+func appendDeclarations(types []TypeDecl, td *TypeDecl, owner string, imports map[string]string, star []string) []TypeDecl {
+	td.Owner = owner
+	td.Imports = cloneImports(imports)
+	td.StarImports = append([]string(nil), star...)
+	children := td.nested
+	td.nested = nil
+	for _, child := range children {
+		td.Imports[child.Name] = typeFQCN(td) + "." + child.Name
+	}
+	types = append(types, *td)
+	for _, child := range children {
+		types = appendDeclarations(types, child, td.localName(), td.Imports, star)
+	}
+	return types
 }
 
 func cloneImports(m map[string]string) map[string]string {
@@ -114,8 +141,9 @@ func cloneImports(m map[string]string) map[string]string {
 }
 
 type astParser struct {
-	toks []Token
-	pos  int
+	toks  []Token
+	pos   int
+	depth int
 }
 
 func (p *astParser) peek() Token {
@@ -145,17 +173,12 @@ func (p *astParser) matchIdent(s string) bool {
 }
 
 func (p *astParser) parsePackage() string {
-	t := p.next()
-	if t.Kind == TokenIdent {
-		pkg := t.Lex
-		for p.peek().Kind == TokenDot {
-			p.next()
-			pkg += "." + p.next().Lex
-		}
-		_ = p.next()
-		return pkg
+	p.next() // package
+	pkg := p.readQualifiedName()
+	if p.peek().Kind == TokenSemi {
+		p.next()
 	}
-	return ""
+	return pkg
 }
 
 func (p *astParser) parseImport(imports map[string]string, star *[]string) {
@@ -201,18 +224,29 @@ func (p *astParser) isAtInterface() bool {
 	return p.peek().Kind == TokenAt && p.peek().Lex == "@interface"
 }
 
-func (p *astParser) parseTopLevel(pkg string) (*TypeDecl, error) {
-	var classAnns []Annotation
-	for p.peek().Kind == TokenAt && !p.isAtInterface() {
-		ann, err := p.parseAnnotation()
-		if err == nil {
-			classAnns = append(classAnns, ann)
+func (p *astParser) declarationPrefix() ([]Annotation, []string) {
+	var anns []Annotation
+	var modifiers []string
+	for {
+		switch {
+		case p.peek().Kind == TokenAt && !p.isAtInterface():
+			if ann, err := p.parseAnnotation(); err == nil {
+				anns = append(anns, ann)
+			}
+		case p.peek().Kind == TokenIdent && isModifier(p.peek().Lex):
+			modifiers = append(modifiers, p.next().Lex)
+		default:
+			return anns, modifiers
 		}
 	}
-	var modifiers []string
-	for p.peek().Kind == TokenIdent && isModifier(p.peek().Lex) {
-		modifiers = append(modifiers, p.next().Lex)
-	}
+}
+
+func (p *astParser) parseTopLevel(pkg string) (*TypeDecl, error) {
+	anns, mods := p.declarationPrefix()
+	return p.parseTypeDeclaration(pkg, anns, mods)
+}
+
+func (p *astParser) parseTypeDeclaration(pkg string, classAnns []Annotation, modifiers []string) (*TypeDecl, error) {
 	kind := ""
 	switch {
 	case p.isAtInterface():
@@ -336,20 +370,18 @@ type memberResult struct {
 
 func (p *astParser) tryParseMember(td *TypeDecl) (memberResult, bool) {
 	start := p.pos
-	var anns []Annotation
-	for p.peek().Kind == TokenAt {
-		ann, err := p.parseAnnotation()
-		if err == nil {
-			anns = append(anns, ann)
+	anns, mods := p.declarationPrefix()
+	if p.matchIdent("class") || p.matchIdent("interface") || p.matchIdent("enum") || p.matchIdent("record") || p.isAtInterface() {
+		if p.depth >= maxNestedDepth {
+			p.skipNestedType()
+			return memberResult{}, true
 		}
-	}
-	var mods []string
-	for p.peek().Kind == TokenIdent && isModifier(p.peek().Lex) {
-		mods = append(mods, p.next().Lex)
-	}
-	if p.matchIdent("class") || p.matchIdent("interface") || p.matchIdent("enum") || p.matchIdent("record") {
-		p.pos = start
-		p.skipNestedType()
+		p.depth++
+		child, _ := p.parseTypeDeclaration(td.Package, anns, mods)
+		p.depth--
+		if child != nil {
+			td.nested = append(td.nested, child)
+		}
 		return memberResult{}, true
 	}
 	if p.peek().Kind == TokenLT {

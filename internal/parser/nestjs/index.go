@@ -45,13 +45,19 @@ func (idx *typeIndex) parseFile(src, file string) []methodRoute {
 		case "import":
 			p.next()
 			f.readImport(&p)
-		case "type", "interface", "class":
+		case "type", "interface", "class", "enum":
 			kind := p.next()
 			if !identifier(p.peek()) {
 				continue
 			}
 			t := &tsType{name: p.next(), file: file, params: p.typeParams(0), alias: kind == "type"}
-			if t.alias {
+			if kind == "enum" {
+				if p.peek() != "{" {
+					continue
+				}
+				body := p.group()
+				t.body = body.enumMembers(t.name)
+			} else if t.alias {
 				if !p.take("=") {
 					continue
 				}
