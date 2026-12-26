@@ -336,25 +336,11 @@ func (l *Loader) resolveResponses(responses any, visited map[string]bool) map[st
 		return nil
 	}
 	out := map[string]*ir.Schema{}
-	codes := []string{"200", "201", "2XX"}
-	for _, code := range codes {
-		if r, ok := rm[code]; ok {
-			if sch := l.responseSchema(r, visited); sch != nil {
-				out[code] = sch
-				if code != "200" && out["200"] == nil {
-					out["200"] = sch
-				}
-			}
-		}
-	}
-	if out["200"] == nil {
-		for _, code := range sortedMapKeys(rm) {
-			if strings.HasPrefix(code, "2") {
-				if sch := l.responseSchema(rm[code], copyRefVisited(visited)); sch != nil {
-					out["200"] = sch
-					break
-				}
-			}
+	// Selection of a preferred success response belongs to the diff engine.
+	// Preserve each actual code, including bodyless responses such as 204.
+	for code, r := range rm {
+		if strings.HasPrefix(code, "2") {
+			out[code] = l.responseSchema(r, copyRefVisited(visited))
 		}
 	}
 	return out

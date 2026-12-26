@@ -1,6 +1,7 @@
 package express
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/parser/httpstatus"
 	"github.com/tangchengxiang666/DocSync/internal/parser/mounts"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 )
@@ -19,16 +21,17 @@ var skipDirs = map[string]bool{
 
 var (
 	reNamedHandler = regexp.MustCompile(`(?:^|,)\s*(?:([a-zA-Z_$][\w$]*)\.)?([a-zA-Z_$][\w$]*)\s*$`)
-	reRouteCall    = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(get|post|put|delete|patch|head|options|all)\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]`)
-	reChainRoute   = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*route\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*\)`)
-	reUseMount     = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*use\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*,`)
-	reImportDef    = regexp.MustCompile(`import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+['"]([^'"]+)['"]`)
-	reRequireDef   = regexp.MustCompile(`(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)`)
-	reQueryDot     = regexp.MustCompile(`\breq\.query(?:\.([A-Za-z_$][A-Za-z0-9_$]*)|\[\s*['"\x60]([^'"\x60$]+)['"\x60]\s*\])`)
-	reQueryDestr   = regexp.MustCompile(`(?:const|let|var)\s*\{\s*([^}]+)\}\s*=\s*req\.query`)
-	reBodyDot      = regexp.MustCompile(`\breq\.body\.([A-Za-z_$][A-Za-z0-9_$]*)`)
-	reBodyDestr    = regexp.MustCompile(`(?:const|let|var)\s*\{\s*([^}]+)\}\s*=\s*req\.body`)
-	reResJSONObj   = regexp.MustCompile(`\bres\.(?:status\([^)]*\)\.)?(?:json|send)\s*\(\s*\{([^}]+)\}\s*\)`)
+	reRouteCall    = codePattern(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(get|post|put|delete|patch|head|options|trace|all)\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]`)
+	reChainRoute   = codePattern(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*route\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*\)`)
+	reUseMount     = codePattern(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*use\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*,`)
+	reImportDef    = codePattern(`import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+['"]([^'"]+)['"]`)
+	reRequireDef   = codePattern(`(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)`)
+	reQueryDot     = codePattern(`\breq\.query` + propertyRead)
+	reQueryDestr   = codePattern(`(?:const|let|var)\s*\{\s*([^}]+)\}\s*=\s*req\.query`)
+	reBodyDot      = codePattern(`\breq\.body` + propertyRead)
+	reBodyDestr    = codePattern(`(?:const|let|var)\s*\{\s*([^}]+)\}\s*=\s*req\.body`)
+	reResponse     = codePattern(`\bres\s*\.\s*(?:(?:status|sendStatus)\s*\(\s*([1-5]\d\d)\s*\)\s*(?:\.\s*(?:json|send|end)\s*\()?|(?:json|send|end)\s*\()`)
+	reResJSONObj   = regexp.MustCompile(`\.\s*(?:json|send)\s*\(\s*\{([^}]+)\}\s*\)`)
 	reLineComment  = regexp.MustCompile(`^\s*//\s*(.+)$`)
 )
 
@@ -109,8 +112,8 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 	for _, f := range files {
 		content := fileContents[f]
 		imports := map[string]string{}
-		for _, re := range []*regexp.Regexp{reImportDef, reRequireDef} {
-			for _, m := range re.FindAllStringSubmatch(content, -1) {
+		for _, re := range []jsPattern{reImportDef, reRequireDef} {
+			for _, m := range re.matches(content) {
 				imports[m[1]] = m[2]
 			}
 		}
@@ -147,7 +150,7 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 			return cache[node]
 		}
 		last, lineIdx := 0, 0
-		for _, loc := range reRouteCall.FindAllStringSubmatchIndex(content, -1) {
+		for _, loc := range reRouteCall.indices(content) {
 			recv := content[loc[2]:loc[3]]
 			if ignoreReceiver(recv) {
 				continue
@@ -282,20 +285,17 @@ func ignoreReceiver(name string) bool {
 	return false
 }
 
-func extractReqFields(block string, reDot, reDestr *regexp.Regexp) []string {
+func extractReqFields(block string, reDot, reDestr jsPattern) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, m := range reDot.FindAllStringSubmatch(block, -1) {
-		name := m[1]
-		if name == "" && len(m) > 2 {
-			name = m[2]
-		}
+	for _, m := range reDot.matches(block) {
+		name := cmp.Or(m[1], m[2])
 		if name != "" && !seen[name] {
 			seen[name] = true
 			out = append(out, name)
 		}
 	}
-	for _, m := range reDestr.FindAllStringSubmatch(block, -1) {
+	for _, m := range reDestr.matches(block) {
 		for _, part := range strings.Split(m[1], ",") {
 			p := strings.TrimSpace(part)
 			if colon := strings.IndexByte(p, ':'); colon > 0 {
@@ -355,6 +355,60 @@ func isJSIdent(s string) bool {
 	return true
 }
 
+const (
+	jsText       = `//[^\n]*|(?s:/\*.*?\*/)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60`
+	propertyRead = `(?:\.([A-Za-z_$][A-Za-z0-9_$]*)|\[\s*['"\x60]([^'"\x60$]+)['"\x60]\s*\])`
+	headerKey    = `['"\x60]([!#$%&*+.^_|~0-9a-zA-Z-]+)['"\x60]`
+)
+
+// Match source expressions while consuming comments and strings as opaque
+// tokens. The extra capture distinguishes skipped text from actual code.
+type jsPattern struct{ re *regexp.Regexp }
+
+func codePattern(pattern string) jsPattern {
+	return jsPattern{regexp.MustCompile(jsText + "|(" + pattern + ")")}
+}
+
+func (p jsPattern) indices(src string) [][]int {
+	var out [][]int
+	for _, m := range p.re.FindAllStringSubmatchIndex(src, -1) {
+		if m[2] >= 0 {
+			out = append(out, m[2:])
+		}
+	}
+	return out
+}
+
+func (p jsPattern) matches(src string) [][]string {
+	var out [][]string
+	for _, m := range p.re.FindAllStringSubmatch(src, -1) {
+		if m[1] != "" {
+			out = append(out, m[1:])
+		}
+	}
+	return out
+}
+
+var headerRead = codePattern(`\breq\s*\.\s*(?:` +
+	`(?:get|header)\s*\(\s*` + headerKey + `\s*,?\s*\)` +
+	`|headers\s*\[\s*` + headerKey + `\s*\]` +
+	`|headers\s*\.\s*([a-zA-Z_$][\w$]*))`)
+
+func bindHeaders(ep *ir.Endpoint, block string) {
+	seen := map[string]bool{}
+	for _, m := range headerRead.matches(block) {
+		name := cmp.Or(m[1], m[2], m[3])
+		if name == "" || ir.IsReservedHeader(name) {
+			continue
+		}
+		p := ir.Parameter{In: "header", Name: name, Schema: &ir.Schema{Type: "string"}}
+		if !seen[p.Key()] {
+			ep.Parameters = append(ep.Parameters, p)
+			seen[p.Key()] = true
+		}
+	}
+}
+
 func buildExpressEndpoint(file, method, rawPath, bodyBlock string, lines []string, lineIdx int) ir.Endpoint {
 	ep := ir.Endpoint{
 		Method: method, Path: rawPath,
@@ -364,18 +418,12 @@ func buildExpressEndpoint(file, method, rawPath, bodyBlock string, lines []strin
 	if match := reNamedHandler.FindStringSubmatch(bodyBlock); match != nil {
 		ep.Controller, ep.MethodName = match[1], match[2]
 	}
-	seenQ := map[string]bool{}
 	for _, qName := range extractReqFields(bodyBlock, reQueryDot, reQueryDestr) {
-		if !seenQ[qName] {
-			seenQ[qName] = true
-			ep.Parameters = append(ep.Parameters, ir.Parameter{
-				Name:     qName,
-				In:       "query",
-				Required: false,
-				Schema:   &ir.Schema{Type: "string"},
-			})
-		}
+		ep.Parameters = append(ep.Parameters, ir.Parameter{
+			Name: qName, In: "query", Schema: &ir.Schema{Type: "string"},
+		})
 	}
+	bindHeaders(&ep, bodyBlock)
 	bodyFields := extractReqFields(bodyBlock, reBodyDot, reBodyDestr)
 	if len(bodyFields) > 0 {
 		props := map[string]*ir.Schema{}
@@ -384,18 +432,48 @@ func buildExpressEndpoint(file, method, rawPath, bodyBlock string, lines []strin
 		}
 		ep.RequestBody = &ir.Schema{Type: "object", Properties: props}
 	}
-	ep.Responses = map[string]*ir.Schema{"200": extractExpressResponseSchema(bodyBlock)}
+	bindResponses(&ep, bodyBlock)
 	return ep
+}
+
+func bindResponses(ep *ir.Endpoint, block string) {
+	pending := ""
+	for _, loc := range reResponse.indices(block) {
+		code := cmp.Or(pending, "200")
+		pending = ""
+		if loc[2] >= 0 {
+			code = block[loc[2]:loc[3]]
+			// status() sets a code without sending a response. A separate
+			// res.json(...) statement should use it, not invent another 200.
+			if block[loc[1]-1] != '(' && !strings.Contains(block[loc[0]:loc[1]], "sendStatus") {
+				pending = code
+				continue
+			}
+		}
+		var schema *ir.Schema
+		if open := loc[1] - 1; block[open] == '(' {
+			if end := findMatchingParen(block, open); end >= 0 && end > open+1 {
+				schema = extractExpressResponseSchema(block[loc[0] : end+1])
+			}
+		}
+		httpstatus.Set(ep, code, schema)
+	}
+	if pending != "" {
+		httpstatus.Set(ep, pending, nil)
+	}
+	if len(ep.Responses) == 0 {
+		httpstatus.Set(ep, "200", &ir.Schema{Type: "any"})
+	}
 }
 
 var validExpressChainMethods = map[string]string{
 	"get": "GET", "post": "POST", "put": "PUT", "delete": "DELETE",
-	"patch": "PATCH", "head": "HEAD", "options": "OPTIONS", "all": "ALL",
+	"patch": "PATCH", "head": "HEAD", "options": "OPTIONS", "trace": "TRACE", "all": "ALL",
 }
 
 func extractChainedRoutes(file, content string, lines []string, prefixes func(string) []string) []ir.Endpoint {
 	var out []ir.Endpoint
-	matches := reChainRoute.FindAllStringSubmatchIndex(content, -1)
+	matches := reChainRoute.indices(content)
 	for _, loc := range matches {
 		recv := content[loc[2]:loc[3]]
 		if ignoreReceiver(recv) {
@@ -464,7 +542,7 @@ type routerMount struct{ receiver, prefix, child string }
 
 func routerMounts(src string) []routerMount {
 	var out []routerMount
-	for _, m := range reUseMount.FindAllStringSubmatchIndex(src, -1) {
+	for _, m := range reUseMount.indices(src) {
 		parent, prefix := src[m[2]:m[3]], src[m[4]:m[5]]
 		// Scan the arguments after the literal mount prefix. Ignore inline
 		// middleware, including identifiers inside nested calls and callbacks.

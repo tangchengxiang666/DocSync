@@ -62,7 +62,7 @@ func (c *Client) normalized() (*Client, error) {
 	out.BaseURL = strings.TrimRight(out.BaseURL, "/")
 	bu, err := url.Parse(out.BaseURL)
 	if err != nil || (bu.Scheme != "http" && bu.Scheme != "https") || bu.Host == "" {
-		return nil, fmt.Errorf("invalid apifox base url %q", out.BaseURL)
+		return nil, fmt.Errorf("invalid apifox base URL")
 	}
 	if out.APIVersion == "" {
 		out.APIVersion = "2024-03-28"
@@ -181,7 +181,7 @@ func (c *Client) Sync(ctx context.Context, patchOAS []byte, opts adapter.SyncOpt
 func (c *Client) doRequest(ctx context.Context, method, reqURL string, body []byte) (json.RawMessage, error) {
 	req, err := http.NewRequestWithContext(ctx, method, reqURL, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid apifox request URL")
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("X-Apifox-Api-Version", c.APIVersion)

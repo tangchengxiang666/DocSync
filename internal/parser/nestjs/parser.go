@@ -205,7 +205,7 @@ func parseController(src, file string) []methodRoute {
 	ctrlPaths := []string{""}
 	controller := ""
 	var routes []methodRoute
-	methodRe := regexp.MustCompile(`@(Get|Post|Put|Delete|Patch)\s*\(`)
+	methodRe := regexp.MustCompile(`@(Get|Post|Put|Delete|Patch|Head|Options)\s*\(`)
 	lines := strings.Split(scan, "\n")
 
 	for i, line := range lines {
@@ -625,44 +625,6 @@ func primitive(t string) *ir.Schema {
 	default:
 		return &ir.Schema{Type: "object"}
 	}
-}
-
-func extractTypeBody(src, decl string) string {
-	i := strings.Index(src, decl)
-	if i < 0 {
-		return ""
-	}
-	rest := src[i+len(decl):]
-	j := strings.Index(rest, "{")
-	if j < 0 {
-		return ""
-	}
-	depth := 0
-	for k := j; k < len(rest); k++ {
-		switch rest[k] {
-		case '{':
-			depth++
-		case '}':
-			depth--
-			if depth == 0 {
-				return rest[j+1 : k]
-			}
-		}
-	}
-	return ""
-}
-
-func between(s, a, b string) string {
-	i := strings.Index(s, a)
-	if i < 0 {
-		return ""
-	}
-	s = s[i+len(a):]
-	j := strings.Index(s, b)
-	if j < 0 {
-		return ""
-	}
-	return s[:j]
 }
 
 func paramType(line, deco string) string {

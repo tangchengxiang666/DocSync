@@ -13,15 +13,6 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/parser"
 )
 
-type evalCase struct {
-	name           string
-	lang           string
-	files          map[string]string
-	spec           string
-	expectedRoutes []string // "METHOD /path"
-	expectedDrifts []string // "METHOD /path:changeType:path"
-}
-
 type metrics struct {
 	tp, fp, fn int
 }

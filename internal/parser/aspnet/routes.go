@@ -16,6 +16,31 @@ type routeTemplate struct {
 
 var routeToken = regexp.MustCompile(`(?i)\[\[|\]\]|\[(?:controller|action)\]`)
 
+func declarationAttributes(lines []string, index int) string {
+	start := index
+	for start > 0 {
+		line := strings.TrimSpace(lines[start-1])
+		if line != "" && !strings.HasPrefix(line, "//") && !(strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]")) {
+			break
+		}
+		start--
+	}
+	var attrs []string
+	for _, line := range lines[start : index+1] {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "[") {
+			attrs = append(attrs, line)
+		}
+	}
+	return strings.Join(attrs, " ")
+}
+
+func routeAttribute(attrs string) string {
+	if m := reClassRoute.FindStringSubmatch(attrs); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 // ActionName may appear before or after the HTTP attribute.
 func routeActionName(handler, sig string, preceding []string) string {
 	if m := reActionAlias.FindStringSubmatch(sig); m != nil {

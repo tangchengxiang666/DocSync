@@ -192,9 +192,9 @@ var genericHTTP = map[string][]string{
 }
 
 type resolvedView struct {
-	methods            map[string][]viewAction
-	attrs              map[string]string
-	changed, api, list bool
+	methods                     map[string][]viewAction
+	attrs                       map[string]string
+	changed, api, list, partial bool
 }
 
 func (idx viewIndex) inherited(file, ref string, dirty map[string]bool) resolvedView {
@@ -212,6 +212,9 @@ func (idx viewIndex) inherited(file, ref string, dirty map[string]bool) resolved
 		for _, method := range handlers {
 			if _, set := methods[method]; !set {
 				methods[method] = nil
+				if method == "patch" {
+					v.partial = true
+				}
 			}
 		}
 		return true
@@ -268,7 +271,7 @@ func (v resolvedView) handlers() []string {
 	}
 	allowed := allowedMethods(v.attrs["http_method_names"])
 	var out []string
-	for _, name := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+	for _, name := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"} {
 		if _, ok := v.methods[strings.ToLower(name)]; ok && (allowed == nil || allowed[name]) {
 			out = append(out, name)
 		}

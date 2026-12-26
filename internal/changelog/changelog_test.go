@@ -11,12 +11,26 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/diff"
 )
 
+func TestWebhookErrorsOmitEndpointAndResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "fixture", http.StatusForbidden)
+	}))
+	defer srv.Close()
+	err := PostWebhook(srv.URL+"/fixture?key=fixture", WebhookGeneric, "example", srv.Client())
+	if err == nil || !strings.Contains(err.Error(), "403") || strings.Contains(err.Error(), "fixture") {
+		t.Fatalf("unsafe response error: %v", err)
+	}
+	if err := PostWebhook("https://example.invalid/%zz?key=fixture", WebhookGeneric, "example", nil); err == nil || strings.Contains(err.Error(), "fixture") {
+		t.Fatalf("unsafe URL error: %v", err)
+	}
+}
+
 func sampleReport() *diff.Report {
 	return &diff.Report{
 		DriftedEndpoints: 3,
-		BreakingCount:      1,
-		WarningCount:       1,
-		ZombieCount:        1,
+		BreakingCount:    1,
+		WarningCount:     1,
+		ZombieCount:      1,
 		Endpoints: []diff.EndpointDrift{
 			{
 				Method: "POST", Path: "/api/items", Severity: diff.SeverityBreaking,

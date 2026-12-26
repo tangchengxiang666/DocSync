@@ -126,6 +126,32 @@ detail.route('/photos/:id').delete(remove);`,
 	}
 }
 
+func TestResponseStatusBelongsToItsOwnPayload(t *testing.T) {
+	dir := t.TempDir()
+	src := `app.post('/create', (req,res) => {
+  if (!req.body['title']) return res.status(400).json({error:true});
+  // res.status(404).json({removed:true});
+  res.status(201);
+  return res.json({id:1});
+});`
+	if err := os.WriteFile(filepath.Join(dir, "api.js"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil || len(c.Endpoints) != 1 {
+		t.Fatalf("routes: %+v, error: %v", c, err)
+	}
+	responses := c.Endpoints[0].Responses
+	if len(responses) != 2 {
+		t.Fatalf("unexpected statuses: %v", responses)
+	}
+	for code, key := range map[string]string{"400": "error", "201": "id"} {
+		if s := responses[code]; s == nil || len(s.Properties) != 1 || s.Properties[key] == nil {
+			t.Errorf("wrong schema for %s: %+v", code, s)
+		}
+	}
+}
+
 func TestExpressHandlerBoundaries(t *testing.T) {
 	dir := t.TempDir()
 	src := `app.get('/first', getFirst);

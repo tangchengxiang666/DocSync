@@ -129,7 +129,7 @@ docsync patch --src ./src/main/java --apifox-project 7319597 --sync-apifox
 - [GitHub Actions / GitLab CI 开箱模板](https://docsync.tangchengxiang.win:8443/#docs/ci)
 - [MCP Server 接入（Cursor / Claude / Codex）](https://docsync.tangchengxiang.win:8443/#docs/mcp)
 - [JetBrains 全家桶插件指南](https://docsync.tangchengxiang.win:8443/#plugin)
-- [准确度评测集（`eval/` 66 路由基准）](./eval/README.md)
+- [准确度评测集（`eval/` 82 路由基准）](./eval/README.md)
 
 ---
 

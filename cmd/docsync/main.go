@@ -15,11 +15,11 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/adapter/postman"
 	"github.com/tangchengxiang666/DocSync/internal/config"
 	"github.com/tangchengxiang666/DocSync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/fileutil"
 	"github.com/tangchengxiang666/DocSync/internal/i18n"
 	"github.com/tangchengxiang666/DocSync/internal/mcp"
 	"github.com/tangchengxiang666/DocSync/internal/patch"
 	"github.com/tangchengxiang666/DocSync/internal/progress"
-	"github.com/tangchengxiang666/DocSync/internal/reporter"
 	"github.com/tangchengxiang666/DocSync/internal/runner"
 )
 
@@ -252,10 +252,9 @@ func compareDocSource(src runner.DocSource) runner.DocSource {
 }
 
 type checkOpts struct {
-	lang       string
-	configPath string
-	uiLang     string
-	rules      diff.FilterRules
+	lang   string
+	uiLang string
+	rules  diff.FilterRules
 }
 
 func newCheck() *cobra.Command {
@@ -341,15 +340,8 @@ func runCheck(sf sourceFlags, co checkOpts, format, failOn string, noColor bool,
 	}, co.rules)
 	bar.Done()
 
-	switch format {
-	case "text":
-		reporter.WriteTextLocalized(out, report, noColor, uiLang)
-	case "markdown":
-		reporter.WriteMarkdownLocalized(out, report, uiLang)
-	case "json":
-		if err := reporter.WriteJSON(out, report); err != nil {
-			return 2, err
-		}
+	if err := writeDiffReport(out, diffRunOpts{format: format, noColor: noColor}, report, uiLang); err != nil {
+		return 2, err
 	}
 
 	if shouldFail(report, failOn) {
@@ -444,14 +436,8 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 		return err
 	}
 	// Check before any sync or in-place merge. --output contains only the patch.
-	if output != "" {
-		if dst, err := os.Stat(output); err == nil {
-			for _, path := range []string{sf.spec, sf.postmanCollection} {
-				if src, err := os.Stat(path); err == nil && os.SameFile(src, dst) {
-					return fmt.Errorf("--output must differ from the source document %q; use --apply for an in-place merge", path)
-				}
-			}
-		}
+	if err := fileutil.CheckOutput(output, sf.spec, sf.postmanCollection); err != nil {
+		return err
 	}
 	if applySpec && sf.spec == "" && !(sf.postmanCollection != "" && postman.IsLocalCollectionPath(sf.postmanCollection, "")) {
 		return fmt.Errorf("--apply requires a local --spec file or local --postman-collection .json file")
@@ -564,25 +550,10 @@ func runPatch(sf sourceFlags, co checkOpts, output, format string, endpoints []s
 	if applySpec && !dryRun && output == "" {
 		return nil
 	}
-	w := out
-	var f *os.File
-	if output != "" && !dryRun {
-		f, err = os.Create(output)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			if cerr := f.Close(); cerr != nil && err == nil {
-				err = cerr
-			}
-		}()
-		w = f
+	if dryRun {
+		output = ""
 	}
-	_, err = w.Write(b)
-	if err != nil {
-		return err
-	}
-	return nil
+	return writeBytes(output, out, b)
 }
 
 func newMCP() *cobra.Command {

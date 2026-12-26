@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/tangchengxiang666/DocSync/internal/adapter/httputil"
 	"github.com/tangchengxiang666/DocSync/internal/diff"
 )
 
@@ -209,17 +209,16 @@ func PostWebhook(url string, hookType WebhookType, markdown string, client *http
 	}
 	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return fmt.Errorf("invalid webhook URL")
 	}
 	req.Header.Set("Content-Type", contentType)
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return httputil.RequestError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		slip, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("webhook HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(slip)))
+		return fmt.Errorf("webhook HTTP %d", resp.StatusCode)
 	}
 	return nil
 }

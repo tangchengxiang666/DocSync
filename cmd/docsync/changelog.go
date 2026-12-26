@@ -10,6 +10,7 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/changelog"
 	"github.com/tangchengxiang666/DocSync/internal/config"
 	"github.com/tangchengxiang666/DocSync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/fileutil"
 	"github.com/tangchengxiang666/DocSync/internal/i18n"
 	"github.com/tangchengxiang666/DocSync/internal/runner"
 )
@@ -92,6 +93,16 @@ func mergeChangelogOptions(cmd *cobra.Command, sf *sourceFlags, configPath, lang
 
 func runChangelog(sf sourceFlags, co checkOpts, output, format, webhook, webhookType, baseRef, headRef, ignoreFile string, out, errOut io.Writer) (err error) {
 	_ = ignoreFile
+	if err := fileutil.CheckOutput(output, sf.spec, sf.postmanCollection); err != nil {
+		return err
+	}
+	if err := validateChangelogFormat(format); err != nil {
+		return err
+	}
+	uiLang, err := i18n.Resolve(co.uiLang)
+	if err != nil {
+		return err
+	}
 	switch strings.ToLower(strings.TrimSpace(webhookType)) {
 	case "", "generic", "feishu", "dingtalk", "wecom":
 	default:
@@ -128,33 +139,12 @@ func runChangelog(sf sourceFlags, co checkOpts, output, format, webhook, webhook
 			Scoped: scoped, CheckDescriptions: sf.checkDescriptions,
 		}, co.rules)
 	}
-	if err = validateChangelogFormat(format); err != nil {
-		return err
-	}
-	uiLang, err := i18n.Resolve(co.uiLang)
-	if err != nil {
-		return err
-	}
 	chOpts := changelog.Options{Format: format, UILang: string(uiLang)}
 	b, err := changelog.Generate(rep, chOpts)
 	if err != nil {
 		return err
 	}
-	w := out
-	var f *os.File
-	if output != "" {
-		f, err = os.Create(output)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			if cerr := f.Close(); cerr != nil && err == nil {
-				err = cerr
-			}
-		}()
-		w = f
-	}
-	if _, err = w.Write(b); err != nil {
+	if err := writeBytes(output, out, b); err != nil {
 		return err
 	}
 	if webhook != "" {

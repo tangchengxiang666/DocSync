@@ -50,6 +50,32 @@ func sampleModel(t *testing.T) Model {
 	})
 }
 
+func TestTUIRefusesPatchOverSourceDocument(t *testing.T) {
+	for _, source := range []string{"spec", "postman"} {
+		t.Run(source, func(t *testing.T) {
+			m := sampleModel(t)
+			if source == "spec" {
+				m.opts.SpecPath = m.opts.ExportPath
+			} else {
+				m.opts.PostmanCollection = m.opts.ExportPath
+			}
+			if err := os.WriteFile(m.opts.ExportPath, []byte("original"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range "aw" {
+				next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{key}})
+				m = next.(Model)
+			}
+			if !m.statusIsError || !strings.Contains(m.statusMsg, "source document") {
+				t.Fatalf("missing conflict warning: %s", m.statusMsg)
+			}
+			if b, err := os.ReadFile(m.opts.ExportPath); err != nil || string(b) != "original" {
+				t.Fatalf("source changed: %q %v", b, err)
+			}
+		})
+	}
+}
+
 func TestTUINavigationFilterSelectAndExport(t *testing.T) {
 	m := sampleModel(t)
 

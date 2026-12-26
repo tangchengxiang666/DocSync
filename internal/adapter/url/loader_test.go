@@ -3,9 +3,21 @@ package url
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestSpecErrorOmitsURL(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	for _, raw := range []string{srv.URL + "/fixture?custom=fixture", "https://example.invalid/%zz?key=fixture"} {
+		_, err := (&URLAdapter{URL: raw}).Load()
+		if err == nil || strings.Contains(err.Error(), "fixture") {
+			t.Fatalf("unexpected diagnostic: %v", err)
+		}
+	}
+}
 
 func TestURLAdapterJSON(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

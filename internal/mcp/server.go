@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/adapter/apifox"
@@ -21,7 +20,6 @@ import (
 
 // Server implements MCP over stdio JSON-RPC.
 type Server struct {
-	log           io.Writer
 	version       string
 	legacyResults bool
 }
@@ -33,9 +31,9 @@ func NewServer() *Server {
 func NewServerWithVersion(ver string) *Server {
 	v := strings.TrimSpace(strings.TrimPrefix(ver, "v"))
 	if v == "" || v == "dev" {
-		v = "0.7.8"
+		v = "0.7.9"
 	}
-	return &Server{log: os.Stderr, version: v}
+	return &Server{version: v}
 }
 
 func (s *Server) Serve(in io.Reader, out io.Writer) error {
@@ -53,49 +51,61 @@ func (s *Server) Serve(in io.Reader, out io.Writer) error {
 			continue
 		}
 		var req jsonRPCRequest
-		if err := json.Unmarshal(line, &req); err != nil {
-			s.writeResponse(out, nil, nil, &jsonRPCError{Code: -32700, Message: "Parse error"})
+		var resp any
+		var rpcErr *jsonRPCError
+		switch err := json.Unmarshal(line, &req); {
+		case err != nil && !json.Valid(line):
+			req.ID = nil
+			rpcErr = &jsonRPCError{Code: -32700, Message: "Parse error"}
+		case err != nil || req.Method == "" || (req.JSONRPC != "" && req.JSONRPC != "2.0"):
+			rpcErr = &jsonRPCError{Code: -32600, Message: "Invalid Request"}
+		case strings.HasPrefix(req.Method, "notifications/") || len(req.ID) == 0:
 			continue
+		default:
+			resp, rpcErr = s.dispatch(req)
 		}
-		if req.JSONRPC != "" && req.JSONRPC != "2.0" {
-			s.writeResponse(out, req.ID, nil, &jsonRPCError{Code: -32600, Message: "Invalid Request"})
-			continue
+		if err := writeResponse(out, req.ID, resp, rpcErr); err != nil {
+			return err
 		}
-		if strings.HasPrefix(req.Method, "notifications/") || (req.Method != "" && len(req.ID) == 0) {
-			continue
-		}
-		resp, rpcErr := s.dispatch(req)
-		if len(req.ID) == 0 {
-			continue
-		}
-		s.writeResponse(out, req.ID, resp, rpcErr)
 	}
 }
 
 func readMessage(r *bufio.Reader) ([]byte, error) {
+	var line []byte
 	for {
-		line, err := r.ReadBytes('\n')
-		if len(line) > maxMessageSize {
+		part, err := r.ReadSlice('\n')
+		if len(part) > maxMessageSize-len(line) {
 			return nil, fmt.Errorf("message exceeds %d bytes", maxMessageSize)
 		}
-		if len(line) > 0 {
-			return line, nil
+		// A single fragment remains valid until the next read in Serve.
+		if len(line) == 0 && err == nil {
+			return part, nil
 		}
-		if err != nil {
+		line = append(line, part...)
+		switch {
+		case err == nil, err == io.EOF && len(line) > 0:
+			return line, nil
+		case err != bufio.ErrBufferFull:
 			return nil, err
 		}
 	}
 }
 
-func (s *Server) writeResponse(out io.Writer, id json.RawMessage, result any, rpcErr *jsonRPCError) {
+func writeResponse(out io.Writer, id json.RawMessage, result any, rpcErr *jsonRPCError) error {
 	resp := jsonRPCResponse{JSONRPC: "2.0", ID: id, Result: result, Error: rpcErr}
 	b, err := json.Marshal(resp)
 	if err != nil {
-		fmt.Fprintf(s.log, "marshal response: %v\n", err)
-		return
+		return fmt.Errorf("marshal response: %w", err)
 	}
 	b = append(b, '\n')
-	_, _ = out.Write(b)
+	n, err := out.Write(b)
+	if err == nil && n != len(b) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		return fmt.Errorf("write response: %w", err)
+	}
+	return nil
 }
 
 func (s *Server) dispatch(req jsonRPCRequest) (any, *jsonRPCError) {

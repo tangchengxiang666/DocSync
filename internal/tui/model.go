@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -15,8 +16,8 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/adapter/apipost"
 	"github.com/tangchengxiang666/DocSync/internal/adapter/postman"
 	"github.com/tangchengxiang666/DocSync/internal/adapter/yapi"
-	"unicode"
 	"github.com/tangchengxiang666/DocSync/internal/diff"
+	"github.com/tangchengxiang666/DocSync/internal/fileutil"
 	"github.com/tangchengxiang666/DocSync/internal/i18n"
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 	"github.com/tangchengxiang666/DocSync/internal/patch"
@@ -25,31 +26,32 @@ import (
 
 // Options configures the interactive TUI session.
 type Options struct {
-	Version            string
-	Code               *ir.Contract
-	Doc                *ir.Contract
-	Report             *diff.Report
-	Lang          i18n.Lang
-	ApifoxProject      string
-	ApifoxModuleID     int
-	ApifoxTargetFolder int
-	ApifoxToken        string
-	ApifoxBaseURL      string
-	SyncPlatform       string
-	PostmanCollection  string
-	PostmanAPIKey      string
-	PostmanBaseURL     string
+	Version             string
+	Code                *ir.Contract
+	Doc                 *ir.Contract
+	Report              *diff.Report
+	Lang                i18n.Lang
+	ApifoxProject       string
+	ApifoxModuleID      int
+	ApifoxTargetFolder  int
+	ApifoxToken         string
+	ApifoxBaseURL       string
+	SyncPlatform        string
+	PostmanCollection   string
+	PostmanAPIKey       string
+	PostmanBaseURL      string
 	PostmanTargetFolder string
-	YApiURL            string
-	YApiToken          string
-	YApiProject        int
-	YApiCat            string
-	YApiMerge          string
-	ApiPostProject     string
-	ApiPostToken       string
-	ApiPostURL         string
+	YApiURL             string
+	YApiToken           string
+	YApiProject         int
+	YApiCat             string
+	YApiMerge           string
+	ApiPostProject      string
+	ApiPostToken        string
+	ApiPostURL          string
 	ApiPostTargetFolder string
-	ExportPath         string
+	ExportPath          string
+	SpecPath            string
 }
 
 type filterMode int
@@ -438,7 +440,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.statusIsError = true
 				return m, nil
 			}
-			if err := os.WriteFile(m.opts.ExportPath, raw, 0o644); err != nil {
+			err = fileutil.CheckOutput(m.opts.ExportPath, m.opts.SpecPath, m.opts.PostmanCollection)
+			if err == nil {
+				err = fileutil.WriteFile(m.opts.ExportPath, raw)
+			}
+			if err != nil {
 				m.statusMsg = err.Error()
 				m.statusIsError = true
 				return m, nil

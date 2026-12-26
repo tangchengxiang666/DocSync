@@ -190,11 +190,43 @@ func TestBindingFlask(t *testing.T) {
 	}
 	assertParams(t, operation(t, c, "GET", "/search"), "query.q", "query.sort", "query.tags")
 	assertStatus(t, operation(t, c, "DELETE", "/remove"), "204")
+	assertParams(t, operation(t, c, "GET", "/headers"), "header.x-token")
+	assertParams(t, operation(t, c, "GET", "/cookies"), "cookie.sid")
+	for _, tc := range []struct{ path, media, field string }{
+		{"/form", "application/x-www-form-urlencoded", "tags"},
+		{"/files", "multipart/form-data", "file"},
+	} {
+		t.Run(strings.TrimPrefix(tc.path, "/"), func(t *testing.T) {
+			ep := operation(t, c, "POST", tc.path)
+			assertParams(t, ep)
+			if ep.RequestBody == nil || ep.RequestContentType != tc.media || ep.RequestBody.Type != "object" {
+				t.Fatalf("expected %s object, got %q %+v", tc.media, ep.RequestContentType, ep.RequestBody)
+			}
+			if ep.RequestBodyRequired == nil || *ep.RequestBodyRequired {
+				t.Error("get/getlist alone do not require a request body")
+			}
+			props := ep.RequestBody.Properties
+			if len(props) != 2 || props["title"] == nil || props["title"].Type != "string" {
+				t.Fatalf("missing title or extra fields: %v", props)
+			}
+			field := props[tc.field]
+			if tc.field == "tags" {
+				if field == nil || field.Type != "array" || field.Items == nil || field.Items.Type != "string" {
+					t.Errorf("expected string array: %+v", field)
+				}
+			} else if field == nil || field.Type != "string" || field.Format != "binary" {
+				t.Errorf("expected binary upload: %+v", field)
+			}
+		})
+	}
 }
 
 func TestBindingExpress(t *testing.T) {
 	c := bindings(t, "express", "express")
 	assertParams(t, operation(t, c, "GET", "/q"), "query.page", "query.filter")
+	assertParams(t, operation(t, c, "GET", "/hdr"), "header.x-token")
+	assertParams(t, operation(t, c, "GET", "/get"), "header.x-other")
+	assertParams(t, operation(t, c, "GET", "/users/{id}"), "path.id", "header.x-token")
 }
 
 func TestBindingContractRoundTrips(t *testing.T) {
@@ -203,7 +235,7 @@ func TestBindingContractRoundTrips(t *testing.T) {
 		count        int
 	}{
 		{"django", "django", 24}, {"fastapi", "fastapi", 5}, {"spring", "spring-boot", 10}, {"asp", "aspnet", 10},
-		{"nest", "nestjs", 3}, {"gin", "gin", 3}, {"flask", "flask", 3}, {"express", "express", 1},
+		{"nest", "nestjs", 3}, {"gin", "gin", 3}, {"flask", "flask", 7}, {"express", "express", 4},
 	} {
 		t.Run(tc.lang, func(t *testing.T) {
 			code := bindings(t, tc.lang, tc.folder)

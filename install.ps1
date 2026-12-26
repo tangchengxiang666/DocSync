@@ -24,6 +24,7 @@ if ($Version -eq "latest") {
     }
 }
 
+if ($Version -notmatch '^[a-zA-Z0-9._+-]+\z') { throw "Invalid release version" }
 $Archive = "docsync_${Version}_windows_${Arch}.zip"
 $BaseUrl = "https://github.com/$Repo/releases/download/$Version"
 $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("docsync-install-" + [System.Guid]::NewGuid().ToString("N"))
@@ -36,13 +37,14 @@ try {
     Invoke-WebRequest -Uri "$BaseUrl/$Archive" -OutFile $ArchivePath
     Invoke-WebRequest -Uri "$BaseUrl/checksums.txt" -OutFile $ChecksumsPath
 
-    $ExpectedLine = Select-String -Path $ChecksumsPath -Pattern ([regex]::Escape($Archive) + "$") | Select-Object -First 1
-    if ($ExpectedLine) {
-        $Expected = ($ExpectedLine.Line -split "\s+")[0].ToLowerInvariant()
-        $Actual = (Get-FileHash -Path $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($Actual -ne $Expected) {
-            throw "Checksum verification failed for $Archive"
-        }
+    $Pattern = '^(\S+)\s+\*?' + [regex]::Escape($Archive) + '$'
+    $Entries = @(Select-String -LiteralPath $ChecksumsPath -CaseSensitive -Pattern $Pattern)
+    if ($Entries.Count -ne 1) {
+        throw "Missing or ambiguous checksum for $Archive"
+    }
+    $Expected = $Entries[0].Matches[0].Groups[1].Value
+    if ((Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash -ne $Expected) {
+        throw "Checksum verification failed for $Archive"
     }
 
     Expand-Archive -Path $ArchivePath -DestinationPath $TmpDir -Force

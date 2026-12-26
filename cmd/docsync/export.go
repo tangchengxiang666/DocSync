@@ -66,6 +66,15 @@ func runExport(sf sourceFlags, co checkOpts, output, format string, endpoints []
 	if sf.src == "" {
 		return fmt.Errorf("src is required (flag --src or .docsyncrc.yaml)")
 	}
+	uiLang, err := i18n.Resolve(co.uiLang)
+	if err != nil {
+		return err
+	}
+	switch format {
+	case "json", "yaml", "yml":
+	default:
+		return fmt.Errorf("unknown format %q", format)
+	}
 	lang := co.lang
 	if lang == "" {
 		lang = "auto"
@@ -76,34 +85,16 @@ func runExport(sf sourceFlags, co checkOpts, output, format string, endpoints []
 	if err != nil {
 		return err
 	}
-	switch format {
-	case "json", "yaml", "yml":
-	default:
-		return fmt.Errorf("unknown format %q", format)
-	}
 	b, sum, err := patch.Export(code, patch.Options{Format: format, Endpoints: endpoints})
 	if err != nil {
 		return err
 	}
-	w := out
-	if output != "" {
-		f, err := os.Create(output)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		w = f
-	}
-	if _, err := w.Write(b); err != nil {
-		return err
-	}
-	uiLang, err := i18n.Resolve(co.uiLang)
-	if err != nil {
+	if err := writeBytes(output, out, b); err != nil {
 		return err
 	}
 	warnApproximateRoutes(errOut, uiLang, code)
-	if sum != nil && output != "" {
-		fmt.Fprintf(os.Stderr, "%s\n", i18n.T(uiLang, "export.done", sum.Count))
+	if sum != nil && output != "" && errOut != nil {
+		fmt.Fprintln(errOut, i18n.T(uiLang, "export.done", sum.Count))
 	}
 	return nil
 }

@@ -260,8 +260,83 @@ app.get('env')
 	if len(c.Endpoints) != 2 {
 		t.Errorf("false routes: %+v", c.Endpoints)
 	}
-	operation(t, c, "GET", "/users/{id}")
+	assertParams(t, operation(t, c, "GET", "/users/{id}"), "path.id", "header.x-token")
 	operation(t, c, "POST", "/other")
+}
+
+func TestExpressHeaderReadBoundaries(t *testing.T) {
+	c := scanFixture(t, "express", map[string]string{"index.js": `
+app.route('/items').get((req,res)=>{
+  // req.get('X-Comment')
+  /* req.headers['x-example'] */
+  const help = "req.header('X-Text')";
+  req.get('X-' + suffix);
+  req.headers[key];
+  req.headers.authorization;
+  req.header('Content-Type');
+  req.get('X-Token');
+  req.headers['x-token'];
+  req.header("X-TOKEN");
+  res.json([req.query["x-token"], req.headers.host]);
+}).post((req,res)=>res.json(req.body.item))
+`})
+	if len(c.Endpoints) != 2 {
+		t.Fatalf("unexpected routes: %+v", c.Endpoints)
+	}
+	get := operation(t, c, "GET", "/items")
+	assertParams(t, get, "header.x-token", "header.host", "query.x-token")
+	for _, p := range get.Parameters {
+		if p.Required || p.Schema == nil || p.Schema.Type != "string" {
+			t.Errorf("expected optional string: %+v", p)
+		}
+	}
+	assertParams(t, operation(t, c, "POST", "/items"))
+}
+
+func TestFlaskRequestReadBoundaries(t *testing.T) {
+	c := scanFixture(t, "flask", map[string]string{"app.py": `
+class Upload(MethodView):
+    def get(self): return request.cookies.get('sid')
+    def post(self):
+        """Example: request.headers.get('X-Example')"""
+        # request.files.get('fake')
+        request.form.get("dynamic" + suffix)
+        request.headers.get('X-Token')
+        request.headers["x-token"]
+        request.headers.get('accept')
+        request.headers.get('AUTHORIZATION')
+        request.headers['Content-Type']
+        request.files.getlist('attachments')
+        request.files.get('attachments')
+        request.form.get('title')
+        request.form['title']
+        return request.args.get("title")
+app.add_url_rule("/upload", view_func=Upload.as_view("upload"))
+def save():
+    request.form.getlist("tags")
+    return request.form.get("tags")
+app.add_url_rule("/save", view_func=save, methods=["GET", "PATCH"])
+`})
+	assertParams(t, operation(t, c, "GET", "/upload"), "cookie.sid")
+	up := operation(t, c, "POST", "/upload")
+	assertParams(t, up, "query.title", "header.x-token")
+	if up.RequestContentType != "multipart/form-data" || up.RequestBody == nil || len(up.RequestBody.Properties) != 2 {
+		t.Fatalf("unexpected multipart body: %+v", up.RequestBody)
+	}
+	files := up.RequestBody.Properties["attachments"]
+	if files == nil || files.Type != "array" || files.Items == nil || files.Items.Format != "binary" {
+		t.Errorf("expected binary array: %+v", files)
+	}
+	if title := up.RequestBody.Properties["title"]; title == nil || !title.Required || up.RequestBodyRequired == nil || !*up.RequestBodyRequired {
+		t.Error("indexed form field should make the body required")
+	}
+	if operation(t, c, "GET", "/save").RequestBody != nil {
+		t.Error("form body leaked to GET")
+	}
+	save := operation(t, c, "PATCH", "/save")
+	if save.RequestBody == nil || save.RequestBody.Properties["tags"] == nil || save.RequestBody.Properties["tags"].Type != "array" {
+		t.Error("lost multi-valued field in add_url_rule view")
+	}
 }
 
 func TestNestHttpCode(t *testing.T) {

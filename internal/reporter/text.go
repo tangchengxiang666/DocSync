@@ -52,10 +52,6 @@ func WriteTextLocalized(w io.Writer, report *diff.Report, noColor bool, lang i18
 	}
 }
 
-func formatItem(it diff.DriftItem) string {
-	return FormatItemLocalized(it, i18n.LangEN)
-}
-
 // FormatItemLocalized formats a single DriftItem in the requested language.
 func FormatItemLocalized(it diff.DriftItem, lang i18n.Lang) string {
 	switch it.ChangeType {

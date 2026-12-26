@@ -26,12 +26,29 @@ func Resolve(value string) string {
 		return value
 	}
 	if i := strings.LastIndexByte(value, '.'); i >= 0 {
-		if !strings.HasSuffix(value[:i], "HttpStatus") {
+		if !strings.HasSuffix(value[:i], "HttpStatus") && !strings.HasSuffix(value[:i], "HTTPStatus") {
 			return ""
 		}
 		value = value[i+1:]
 	}
 	return codes[value]
+}
+
+// Go's net/http uses StatusNoContent where other frameworks use NO_CONTENT.
+var goCodes = func() map[string]string {
+	out := map[string]string{"NONAUTHORITATIVEINFO": "203"}
+	for name, code := range codes {
+		out[strings.ReplaceAll(name, "_", "")] = code
+	}
+	return out
+}()
+
+func GoConstant(name string) string {
+	suffix, ok := strings.CutPrefix(name, "Status")
+	if !ok {
+		return ""
+	}
+	return goCodes[strings.ToUpper(suffix)]
 }
 
 // Set preserves an explicitly declared bodyless response instead of falling

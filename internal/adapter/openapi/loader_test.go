@@ -6,6 +6,23 @@ import (
 	"testing"
 )
 
+func TestPreserveSuccessfulStatusCodes(t *testing.T) {
+	c, err := LoadBytes([]byte(`{"openapi":"3.0.3","paths":{"/x":{"post":{"responses":{
+		"201":{"description":"Created","content":{"application/json":{"schema":{"type":"string"}}}},
+		"202":{"description":"Accepted","content":{"application/json":{"schema":{"type":"integer"}}}},
+		"204":{"description":"No content"}
+	}}}}}`), true)
+	if err != nil || len(c.Endpoints) != 1 {
+		t.Fatalf("contract: %+v, error: %v", c, err)
+	}
+	responses := c.Endpoints[0].Responses
+	empty, ok := responses["204"]
+	if len(responses) != 3 || !ok || empty != nil || responses["201"] == nil || responses["201"].Type != "string" ||
+		responses["202"] == nil || responses["202"].Type != "integer" {
+		t.Errorf("wrong response codes or schemas: %+v", responses)
+	}
+}
+
 func TestYAMLIntegerStatusCodeKey(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "spec.yaml")

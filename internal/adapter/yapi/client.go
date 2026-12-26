@@ -144,7 +144,7 @@ func (c *Client) Sync(ctx context.Context, patchOAS []byte, opts adapter.SyncOpt
 	reqURL := nc.BaseURL + "/api/open/import_data"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid yapi request URL")
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	data, err := nc.doRequest(req)
@@ -172,8 +172,7 @@ func (c *Client) catNameForID(catID int) (string, error) {
 		}
 	}
 	reqURL := fmt.Sprintf("%s/api/interface/list_menu?token=%s&project_id=%d", c.BaseURL, url.QueryEscape(c.Token), pid)
-	req, _ := http.NewRequest(http.MethodGet, reqURL, nil)
-	raw, err := c.doRequest(req)
+	raw, err := c.get(reqURL)
 	if err != nil {
 		return "", err
 	}
@@ -194,11 +193,7 @@ func (c *Client) catNameForID(catID int) (string, error) {
 
 func (c *Client) fetchProject() (projectID int, basepath string, err error) {
 	reqURL := fmt.Sprintf("%s/api/project/get?token=%s", c.BaseURL, url.QueryEscape(c.Token))
-	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
-	if err != nil {
-		return 0, "", err
-	}
-	raw, err := c.doRequest(req)
+	raw, err := c.get(reqURL)
 	if err != nil {
 		return 0, "", err
 	}
@@ -220,8 +215,7 @@ func (c *Client) listInterfaceIDs() ([]int, error) {
 		return c.listByCatName(c.Cat)
 	}
 	reqURL := fmt.Sprintf("%s/api/interface/list?token=%s&project_id=%d&limit=10000", c.BaseURL, url.QueryEscape(c.Token), c.ProjectID)
-	req, _ := http.NewRequest(http.MethodGet, reqURL, nil)
-	raw, err := c.doRequest(req)
+	raw, err := c.get(reqURL)
 	if err != nil {
 		return nil, err
 	}
@@ -230,8 +224,7 @@ func (c *Client) listInterfaceIDs() ([]int, error) {
 
 func (c *Client) listByCatID(catID int) ([]int, error) {
 	reqURL := fmt.Sprintf("%s/api/interface/list_cat?token=%s&catid=%d&page=1&limit=10000", c.BaseURL, url.QueryEscape(c.Token), catID)
-	req, _ := http.NewRequest(http.MethodGet, reqURL, nil)
-	raw, err := c.doRequest(req)
+	raw, err := c.get(reqURL)
 	if err != nil {
 		return nil, err
 	}
@@ -240,8 +233,7 @@ func (c *Client) listByCatID(catID int) ([]int, error) {
 
 func (c *Client) listByCatName(name string) ([]int, error) {
 	reqURL := fmt.Sprintf("%s/api/interface/list_menu?token=%s&project_id=%d", c.BaseURL, url.QueryEscape(c.Token), c.ProjectID)
-	req, _ := http.NewRequest(http.MethodGet, reqURL, nil)
-	raw, err := c.doRequest(req)
+	raw, err := c.get(reqURL)
 	if err != nil {
 		return nil, err
 	}
@@ -308,9 +300,9 @@ func parseIDList(raw json.RawMessage) ([]int, error) {
 func (c *Client) fetchInterfacesConcurrent(ids []int, basepath string) ([]ir.Endpoint, error) {
 	sem := make(chan struct{}, defaultConcurrency)
 	var (
-		mu  sync.Mutex
-		eps []ir.Endpoint
-		wg  sync.WaitGroup
+		mu   sync.Mutex
+		eps  []ir.Endpoint
+		wg   sync.WaitGroup
 		errs []error
 	)
 	for _, id := range ids {
@@ -342,12 +334,19 @@ func (c *Client) fetchInterfacesConcurrent(ids []int, basepath string) ([]ir.End
 
 func (c *Client) fetchInterface(id int, basepath string) (*ir.Endpoint, error) {
 	reqURL := fmt.Sprintf("%s/api/interface/get?token=%s&id=%d", c.BaseURL, url.QueryEscape(c.Token), id)
-	req, _ := http.NewRequest(http.MethodGet, reqURL, nil)
-	raw, err := c.doRequest(req)
+	raw, err := c.get(reqURL)
 	if err != nil {
 		return nil, err
 	}
 	return parseYApiInterface(raw, basepath)
+}
+
+func (c *Client) get(reqURL string) (json.RawMessage, error) {
+	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("invalid YApi URL")
+	}
+	return c.doRequest(req)
 }
 
 func (c *Client) doRequest(req *http.Request) (json.RawMessage, error) {

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/tangchengxiang666/DocSync/internal/parser/source"
 )
 
 type pyFile struct {
@@ -28,7 +30,7 @@ func collectPyFiles(srcDir string) ([]pyFile, error) {
 		if err != nil {
 			return nil
 		}
-		files = append(files, pyFile{path: pathnormFile(path), src: string(data)})
+		files = append(files, pyFile{path: pathnormFile(path), src: source.Python(string(data))})
 		return nil
 	})
 	return files, err
@@ -99,71 +101,56 @@ func isDirectModel(bases []string) bool {
 	return false
 }
 
-var decoStart = regexp.MustCompile(`@(\w+)\.(get|post|put|delete|patch)\s*\(`)
+var decoStart = regexp.MustCompile(`(?m)^[ \t]*@(\w+)\.(get|post|put|delete|patch|head|options|trace|api_route)\s*\(`)
+var decoratedDef = regexp.MustCompile(`(?m)^[ \t]*(?:async[ \t]+)?(def[ \t]+\w+[ \t]*\()`)
 
 var statusLiteral = regexp.MustCompile(`^(?:(?:\w+\.)*HTTP_)?([1-5][0-9]{2})(?:_[A-Z][A-Z0-9_]*)?$`)
 
 func parseRoutesAdvanced(src, file string) []routeInfo {
 	var out []routeInfo
 	src = strings.ReplaceAll(src, "\r\n", "\n")
-	pos := 0
-	for {
-		loc := decoStart.FindStringSubmatchIndex(src[pos:])
-		if loc == nil {
-			break
-		}
-		start := pos + loc[0]
-		routerVar := src[pos+loc[2] : pos+loc[3]]
-		method := strings.ToUpper(src[pos+loc[4] : pos+loc[5]])
-		decoEnd := start + strings.Index(src[start:], "(") + 1
-		decoText, end := readBalanced(src, decoEnd-1)
-		decoEnd = end
-		sigStart := strings.Index(src[decoEnd:], "def ")
-		if sigStart < 0 {
-			sigStart = strings.Index(src[decoEnd:], "async def ")
-		}
-		if sigStart < 0 {
-			pos = decoEnd
+	// Each decorator registers a route. Several decorators may share the
+	// same handler, so consuming its signature must not skip its siblings.
+	for _, loc := range decoStart.FindAllStringSubmatchIndex(src, -1) {
+		start := loc[0]
+		routerVar := src[loc[2]:loc[3]]
+		method := strings.ToUpper(src[loc[4]:loc[5]])
+		decoText, end := readBalanced(src, loc[1]-1)
+		def := decoratedDef.FindStringSubmatchIndex(src[end:])
+		if def == nil || !strings.HasSuffix(decoText, ")") {
 			continue
 		}
-		sigStart += decoEnd
+		sigStart, popen := end+def[2], end+def[3]-1
 		sigLine := strings.Count(src[:sigStart], "\n") + 1
-		openRel := strings.Index(src[sigStart:], "(")
-		if openRel < 0 {
-			pos = decoEnd
-			continue
-		}
-		popen := openRel + sigStart
 		_, sigEnd := readBalanced(src, popen)
 		if sigEnd <= sigStart {
-			pos = decoEnd
 			continue
 		}
 		sig := src[sigStart:sigEnd]
-		if tail := src[sigEnd:]; strings.Contains(tail, "->") {
+		if tail := strings.TrimLeft(src[sigEnd:], " \t"); strings.HasPrefix(tail, "->") {
 			if j := strings.Index(tail, ":"); j > 0 {
 				sig += tail[:j]
 			}
 		}
 		r := routeInfo{
 			method: method, routerVar: routerVar, file: file,
-			handler: strings.TrimSpace(strings.TrimPrefix(src[sigStart:popen], "def ")),
+			handler: strings.TrimSpace(src[sigStart+3 : popen]),
 			line:    strings.Count(src[:start], "\n") + 1, funcLine: sigLine,
 		}
-		if len(decoText) >= 2 {
-			args := decoText[1 : len(decoText)-1]
-			r.responseModel = keywordValue(args, "response_model")
-			if m := statusLiteral.FindStringSubmatch(keywordValue(args, "status_code")); m != nil {
-				r.statusCode = m[1]
-			}
-			deps := keywordValue(args, "dependencies")
-			if strings.HasPrefix(deps, "[") && strings.HasSuffix(deps, "]") {
-				r.dependencies = splitParamsAware(deps[1 : len(deps)-1])
-			}
+		args := decoText[1 : len(decoText)-1]
+		r.responseModel = keywordValue(args, "response_model")
+		if m := statusLiteral.FindStringSubmatch(keywordValue(args, "status_code")); m != nil {
+			r.statusCode = m[1]
 		}
-		if p := extractRoutePath(decoText); p != "" {
-			r.path = p
+		deps := keywordValue(args, "dependencies")
+		if strings.HasPrefix(deps, "[") && strings.HasSuffix(deps, "]") {
+			r.dependencies = splitParamsAware(deps[1 : len(deps)-1])
 		}
+		path, ok := routePath(args)
+		if !ok {
+			continue
+		}
+		r.path = path
 		if r.responseModel == "" {
 			if rt := extractReturnType(sig); rt != "" {
 				r.responseModel = rt
@@ -174,8 +161,10 @@ func parseRoutesAdvanced(src, file string) []routeInfo {
 				r.params = splitParamsAware(sig[i+1 : j])
 			}
 		}
-		out = append(out, r)
-		pos = sigEnd
+		for _, verb := range routeMethods(method, args) {
+			r.method = verb
+			out = append(out, r)
+		}
 	}
 	return out
 }
@@ -235,12 +224,40 @@ func lastCloseParen(s string, from int) int {
 	return -1
 }
 
-func extractRoutePath(deco string) string {
-	re := regexp.MustCompile(`['"]([^'"]+)['"]`)
-	if m := re.FindStringSubmatch(deco); len(m) > 1 {
-		return m[1]
+func routePath(args string) (string, bool) {
+	for i, arg := range splitParamsAware(args) {
+		key, value, named := cutTopLevel(arg, '=')
+		if !named && i == 0 {
+			value = arg
+		} else if !named || strings.TrimSpace(key) != "path" {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		path := quotedLiteral(value)
+		return path, path != "" || value == `""` || value == `''`
 	}
-	return ""
+	return "", false
+}
+
+func routeMethods(method, args string) []string {
+	if method != "API_ROUTE" {
+		return []string{method}
+	}
+	raw := keywordValue(args, "methods")
+	if raw == "" || raw == "None" {
+		return []string{"GET"}
+	}
+	if len(raw) < 2 || !strings.ContainsAny(raw[:1], "[({") {
+		return nil
+	}
+	var methods []string
+	for _, part := range splitParamsAware(raw[1 : len(raw)-1]) {
+		switch verb := strings.ToUpper(quotedLiteral(part)); verb {
+		case "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE":
+			methods = append(methods, verb)
+		}
+	}
+	return methods
 }
 
 func extractReturnType(sig string) string {

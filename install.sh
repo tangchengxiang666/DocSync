@@ -33,6 +33,9 @@ if [ "$VERSION" = "latest" ]; then
   fi
 fi
 
+case "$VERSION" in
+  ""|*[!a-zA-Z0-9._+-]*) echo "Invalid release version" >&2; exit 1 ;;
+esac
 ARCHIVE="docsync_${VERSION}_${OS}_${ARCH}.tar.gz"
 BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
 
@@ -43,19 +46,18 @@ echo "Downloading DocSync ${VERSION} (${OS}/${ARCH})..."
 curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${TMP_DIR}/${ARCHIVE}"
 curl -fsSL "${BASE_URL}/checksums.txt" -o "${TMP_DIR}/checksums.txt"
 
-EXPECTED="$(grep "  ${ARCHIVE}\$" "${TMP_DIR}/checksums.txt" | awk '{print $1}')"
-if [ -n "$EXPECTED" ]; then
-  if command -v sha256sum >/dev/null 2>&1; then
-    ACTUAL="$(sha256sum "${TMP_DIR}/${ARCHIVE}" | awk '{print $1}')"
-  elif command -v shasum >/dev/null 2>&1; then
-    ACTUAL="$(shasum -a 256 "${TMP_DIR}/${ARCHIVE}" | awk '{print $1}')"
-  else
-    ACTUAL=""
-  fi
-  if [ -n "$ACTUAL" ] && [ "$ACTUAL" != "$EXPECTED" ]; then
-    echo "Checksum verification failed for ${ARCHIVE}" >&2
-    exit 1
-  fi
+EXPECTED="$(awk -v file="$ARCHIVE" '{sub(/\r$/, "")} NF == 2 && ($2 == file || $2 == "*" file) {print tolower($1)}' "$TMP_DIR/checksums.txt")"
+if command -v sha256sum >/dev/null 2>&1; then
+  ACTUAL="$(sha256sum < "$TMP_DIR/$ARCHIVE")"
+elif command -v shasum >/dev/null 2>&1; then
+  ACTUAL="$(shasum -a 256 < "$TMP_DIR/$ARCHIVE")"
+else
+  echo "SHA-256 verification requires sha256sum or shasum" >&2
+  exit 1
+fi
+if [ "${#EXPECTED}" -ne 64 ] || [ "${ACTUAL%% *}" != "$EXPECTED" ]; then
+  echo "Missing, ambiguous or incorrect checksum for $ARCHIVE" >&2
+  exit 1
 fi
 
 tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}"

@@ -12,6 +12,7 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/parser/mounts"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pymounts"
+	"github.com/tangchengxiang666/DocSync/internal/parser/source"
 )
 
 var skipDirs = map[string]bool{
@@ -31,8 +32,6 @@ var (
 	reMethodsArg    = regexp.MustCompile(`\bmethods\s*=\s*[\[\({]([^\]\)}]*)[\]\)}]`)
 	reStringLit     = regexp.MustCompile(`['"]([A-Za-z]+)['"]`)
 	reFlaskParam    = regexp.MustCompile(`<(?:[A-Za-z_]\w*(?:\([^<>]*\))?:)?[A-Za-z_]\w*>`)
-	reArgsGet       = regexp.MustCompile(`request\.args(?:\.get(?:list)?\s*\(\s*['"]([^'"]+)['"]|\[\s*['"]([^'"]+)['"]\s*\])`)
-	reJSONGet       = regexp.MustCompile(`(?:request\.(?:get_json\(\)|json)|data)(?:\.get\s*\(\s*['"]([^'"]+)['"]|\[\s*['"]([^'"]+)['"]\s*\])`)
 	reJsonifyCall   = regexp.MustCompile(`jsonify\s*\(([^)]+)\)`)
 	reReturnDict    = regexp.MustCompile(`return\s+\{([^}]+)\}`)
 	reDictKeyVal    = regexp.MustCompile(`['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*:`)
@@ -87,6 +86,7 @@ func collectFiles(srcDir string) ([]string, error) {
 
 func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contract, error) {
 	contents := make(map[string]string, len(files))
+	original := make(map[string][]string, len(files))
 
 	funcBlocks := map[string]flaskBlock{}
 	methodViews := map[string]*methodView{}
@@ -97,9 +97,10 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 		if err != nil {
 			continue
 		}
-		s := string(b)
-		contents[f] = s
-		scanFlaskSymbols(s, funcBlocks, methodViews, asViewVars)
+		s := strings.ReplaceAll(string(b), "\r\n", "\n")
+		original[f] = strings.Split(s, "\n")
+		contents[f] = source.Python(s)
+		scanFlaskSymbols(contents[f], original[f], funcBlocks, methodViews, asViewVars)
 	}
 
 	graph := pymounts.Flask(files, contents)
@@ -127,26 +128,10 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 					continue
 				}
 				methods := extractFlaskMethods(deco, restArgs)
-				bodyBlock, summary, handler := extractDefBlock(lines, end+1)
-
-				queryParams := extractQueryParams(bodyBlock)
-				bodyProps := extractBodyProps(bodyBlock)
-				responses := responseSchemas(bodyBlock)
-
+				body, summary, handler := extractDefBlock(lines, original[f], end+1)
+				blk := flaskBlock{body: body, summary: summary}
 				for _, method := range methods {
-					ep := ir.Endpoint{
-						Method:     method,
-						Summary:    summary,
-						MethodName: handler,
-						Parameters: queryParams,
-						Responses:  responses,
-						SourceFile: f,
-						Line:       idx + 1,
-					}
-					if len(bodyProps) > 0 && (method == "POST" || method == "PUT" || method == "PATCH") {
-						ep.RequestBody = &ir.Schema{Type: "object", Properties: bodyProps}
-					}
-					emit(owner, rawPath, ep)
+					emit(owner, rawPath, blk.endpoint(f, idx+1, method, handler))
 				}
 				continue
 			}
@@ -184,21 +169,8 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 						if !implemented {
 							continue
 						}
-						queryParams := extractQueryParams(blk.body)
-						bodyProps := extractBodyProps(blk.body)
-						responses := responseSchemas(blk.body)
-						ep := ir.Endpoint{
-							Method:     method,
-							Controller: viewClass, MethodName: strings.ToLower(method),
-							Summary:    blk.summary,
-							Parameters: queryParams,
-							Responses:  responses,
-							SourceFile: f,
-							Line:       idx + 1,
-						}
-						if len(bodyProps) > 0 && (method == "POST" || method == "PUT" || method == "PATCH") {
-							ep.RequestBody = &ir.Schema{Type: "object", Properties: bodyProps}
-						}
+						ep := blk.endpoint(f, idx+1, method, strings.ToLower(method))
+						ep.Controller = viewClass
 						emit(owner, rawPath, ep)
 					}
 					continue
@@ -209,23 +181,8 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 					methods = []string{"GET"}
 				}
 				blk := funcBlocks[viewFunc]
-				queryParams := extractQueryParams(blk.body)
-				bodyProps := extractBodyProps(blk.body)
-				responses := responseSchemas(blk.body)
 				for _, method := range methods {
-					ep := ir.Endpoint{
-						Method:     method,
-						MethodName: viewFunc,
-						Summary:    blk.summary,
-						Parameters: queryParams,
-						Responses:  responses,
-						SourceFile: f,
-						Line:       idx + 1,
-					}
-					if len(bodyProps) > 0 && (method == "POST" || method == "PUT" || method == "PATCH") {
-						ep.RequestBody = &ir.Schema{Type: "object", Properties: bodyProps}
-					}
-					emit(owner, rawPath, ep)
+					emit(owner, rawPath, blk.endpoint(f, idx+1, method, viewFunc))
 				}
 			}
 		}
@@ -294,10 +251,10 @@ func convertFlaskPath(raw string) (string, []ir.Parameter) {
 	return oas, params
 }
 
-func extractDefBlock(lines []string, startIdx int) (string, string, string) {
+func extractDefBlock(lines, original []string, startIdx int) (string, string, string) {
 	// Skip stacked decorators until def
 	i := startIdx
-	for i < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i]), "@") {
+	for i < len(lines) && (strings.TrimSpace(lines[i]) == "" || strings.HasPrefix(strings.TrimSpace(lines[i]), "@")) {
 		i++
 	}
 	if i >= len(lines) {
@@ -310,12 +267,18 @@ func extractDefBlock(lines []string, startIdx int) (string, string, string) {
 	}
 	baseIndent := len(defLine) - len(strings.TrimLeft(defLine, " \t"))
 	var b strings.Builder
-	summary := ""
-	limit := i + 50
-	if limit > len(lines) {
-		limit = len(lines)
+	// A one-line view can read the request in the definition itself.
+	if _, inline, ok := strings.Cut(defLine, "):"); ok {
+		b.WriteString(strings.TrimSpace(inline))
+		b.WriteByte('\n')
 	}
-	for j := i + 1; j < limit; j++ {
+	summary := ""
+	for j := i + 1; j < len(lines); j++ {
+		if summary == "" && strings.TrimSpace(lines[j]) == "" {
+			if dm := reDocstring.FindStringSubmatch(original[j]); dm != nil && len(original[j])-len(strings.TrimLeft(original[j], " \t")) > baseIndent {
+				summary = strings.TrimSpace(dm[1])
+			}
+		}
 		trimmed := strings.TrimSpace(lines[j])
 		if trimmed == "" {
 			continue
@@ -324,62 +287,14 @@ func extractDefBlock(lines []string, startIdx int) (string, string, string) {
 		if indent <= baseIndent {
 			break
 		}
-		if summary == "" {
-			if dm := reDocstring.FindStringSubmatch(lines[j]); dm != nil {
-				summary = strings.TrimSpace(dm[1])
-			}
-		}
 		b.WriteString(lines[j])
 		b.WriteByte('\n')
 	}
 	return b.String(), summary, handler
 }
 
-func extractQueryParams(block string) []ir.Parameter {
-	array := map[string]bool{}
-	seen := map[string]bool{}
-	var names []string
-	for _, m := range reArgsGet.FindAllStringSubmatch(block, -1) {
-		name := m[1]
-		if name == "" {
-			name = m[2]
-		}
-		if strings.HasPrefix(m[0], "request.args.getlist") {
-			array[name] = true
-		}
-		if name != "" && !seen[name] {
-			seen[name] = true
-			names = append(names, name)
-		}
-	}
-	sort.Strings(names)
-	var out []ir.Parameter
-	for _, n := range names {
-		schema := &ir.Schema{Type: "string"}
-		if array[n] {
-			schema = &ir.Schema{Type: "array", Items: schema}
-		}
-		out = append(out, ir.Parameter{Name: n, In: "query", Schema: schema})
-	}
-	return out
-}
-
-func extractBodyProps(block string) map[string]*ir.Schema {
-	props := map[string]*ir.Schema{}
-	for _, m := range reJSONGet.FindAllStringSubmatch(block, -1) {
-		name := m[1]
-		if name == "" {
-			name = m[2]
-		}
-		if name != "" {
-			props[name] = &ir.Schema{Type: "string"}
-		}
-	}
-	return props
-}
-
 var returnLine = regexp.MustCompile(`(?m)^\s*return\b([^\n]*)`)
-var tupleStatus = regexp.MustCompile(`^([1-5]\d\d)\s*(?:,|$|#)`)
+var tupleStatus = regexp.MustCompile(`^([1-5]\d\d|(?:http\.)?HTTPStatus\.[A-Z_0-9]+)\s*(?:,|$|#)`)
 
 // Only a top-level tuple's second element is the response code. A comma
 // inside jsonify(), a dictionary or a string does not delimit the status.
@@ -409,7 +324,9 @@ func responseSchemas(block string) map[string]*ir.Schema {
 			}
 			if c == ',' && depth == 0 {
 				if m := tupleStatus.FindStringSubmatch(strings.TrimSpace(expr[i+1:])); m != nil {
-					code = m[1]
+					if resolved := httpstatus.Resolve(m[1]); resolved != "" {
+						code = resolved
+					}
 				}
 				break
 			}
@@ -463,13 +380,22 @@ type flaskBlock struct {
 	summary string
 }
 
+func (b flaskBlock) endpoint(file string, line int, method, handler string) ir.Endpoint {
+	ep := ir.Endpoint{
+		SourceFile: file, Line: line, Method: method, MethodName: handler,
+		Summary: b.summary, Responses: responseSchemas(b.body),
+	}
+	bindRequest(&ep, b.body)
+	return ep
+}
+
 type methodView struct {
 	handlers map[string]flaskBlock
 	methods  []string
 }
 
-func scanFlaskSymbols(src string, funcBlocks map[string]flaskBlock, methodViews map[string]*methodView, asViewVars map[string]string) {
-	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
+func scanFlaskSymbols(src string, original []string, funcBlocks map[string]flaskBlock, methodViews map[string]*methodView, asViewVars map[string]string) {
+	lines := strings.Split(src, "\n")
 	curClass := ""
 	classIndent, memberIndent := -1, -1
 	for i, line := range lines {
@@ -508,14 +434,14 @@ func scanFlaskSymbols(src string, funcBlocks map[string]flaskBlock, methodViews 
 			}
 			if dm := reClassHTTPDef.FindStringSubmatch(line); dm != nil {
 				method := strings.ToUpper(dm[1])
-				body, summary, _ := extractDefBlock(lines, i)
+				body, summary, _ := extractDefBlock(lines, original, i)
 				methodViews[curClass].handlers[method] = flaskBlock{body: body, summary: summary}
 			}
 			continue
 		}
 		if indent == 0 {
 			if fm := reTopDef.FindStringSubmatch(line); fm != nil {
-				body, summary, _ := extractDefBlock(lines, i)
+				body, summary, _ := extractDefBlock(lines, original, i)
 				funcBlocks[fm[1]] = flaskBlock{body: body, summary: summary}
 			}
 		}

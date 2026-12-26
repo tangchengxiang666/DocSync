@@ -133,7 +133,7 @@ func (c *Client) Sync(ctx context.Context, patchOAS []byte, opts adapter.SyncOpt
 func (c *Client) doJSON(ctx context.Context, method, reqURL string, body []byte) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, reqURL, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid apipost request URL")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.Token)
@@ -266,7 +266,7 @@ func ParseBaseURL(raw string) (string, error) {
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" || u.Host == "" {
-		return "", fmt.Errorf("invalid apipost url %q", raw)
+		return "", fmt.Errorf("invalid apipost URL")
 	}
 	return strings.TrimRight(raw, "/"), nil
 }

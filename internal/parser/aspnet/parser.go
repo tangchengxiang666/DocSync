@@ -10,6 +10,7 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 	"github.com/tangchengxiang666/DocSync/internal/parser/httpstatus"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
+	"github.com/tangchengxiang666/DocSync/internal/parser/source"
 )
 
 func filterByDirty(eps []ir.Endpoint, dirty map[string]bool) []ir.Endpoint {
@@ -34,7 +35,7 @@ var (
 	reActionName    = regexp.MustCompile(`\bpublic\s+[^(){};=\[\]]+?\s+([A-Za-z_]\w*)\s*\(`)
 	reApiController = regexp.MustCompile(`\[ApiController\]`)
 	reClassRoute    = regexp.MustCompile(`\[Route\s*\(\s*@?"([^"]+)"\s*\)\]`)
-	reHttpVerb      = regexp.MustCompile(`\[(HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch)(?:\(\s*@?"([^"]*)"\s*\))?\]`)
+	reHttpVerb      = regexp.MustCompile(`\[(HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch|HttpHead|HttpOptions)(?:\(\s*@?"([^"]*)"\s*\))?\]`)
 	reClassDecl     = regexp.MustCompile(`(?:public|internal)\s+(?:(?:static|abstract|partial|sealed)\s+)*class\s+([A-Za-z_][A-Za-z0-9_]*)`)
 	reRecordDecl    = regexp.MustCompile(`(?:public|internal)\s+(?:(?:partial|sealed|abstract)\s+)*record\s+(?:class\s+)?([A-Za-z_][A-Za-z0-9_]*)`)
 	reActionResult  = regexp.MustCompile(`ActionResult\s*<\s*([A-Za-z_][A-Za-z0-9_?<>\[\]]+)\s*>`)
@@ -104,7 +105,7 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 		if err != nil {
 			return nil, err
 		}
-		sources[f] = string(b)
+		sources[f] = source.CSharp(string(b))
 		queries.collectEnums(sources[f])
 	}
 	for _, f := range files {
@@ -185,20 +186,16 @@ func parseControllerFile(file, text string, models map[string]*ir.Schema, querie
 	lines := strings.Split(text, "\n")
 	classRoute := ""
 	controller := ""
-	apiController, pendingAPI := false, false
+	apiController := false
 	var routes, optional []ir.Endpoint
 	for i, line := range lines {
 		ln := i + 1
 		trim := strings.TrimSpace(line)
-		if reApiController.MatchString(trim) {
-			pendingAPI = true
-		}
-		if m := reClassRoute.FindStringSubmatch(trim); m != nil {
-			classRoute = m[1]
-		}
 		if m := reClassDecl.FindStringSubmatch(trim); m != nil {
 			controller = m[1]
-			apiController, pendingAPI = pendingAPI, false
+			attrs := declarationAttributes(lines, i)
+			apiController = reApiController.MatchString(attrs)
+			classRoute = routeAttribute(attrs)
 		}
 		if m := reHttpVerb.FindStringSubmatch(trim); m != nil {
 			method := strings.ToUpper(strings.TrimPrefix(m[1], "Http"))
@@ -209,7 +206,13 @@ func parseControllerFile(file, text string, models map[string]*ir.Schema, querie
 				args, _ = parameterList(sigLine[match[1]-1:])
 			}
 			action := routeActionName(handler, sigLine, lines[:i])
-			template := actionTemplate(classRoute, m[2], controller, action)
+			route := m[2]
+			if route == "" {
+				// An action's [Route] may precede or follow a bare HTTP
+				// attribute, and never changes the next action's prefix.
+				route = routeAttribute(declarationAttributes(lines, i) + sigLine)
+			}
+			template := actionTemplate(classRoute, route, controller, action)
 			ep := ir.Endpoint{Method: method, Path: template.paths[0], Parameters: template.params, Controller: controller, MethodName: handler, SourceFile: file, Line: ln}
 			if args != "" {
 				bindParameters(&ep, args, apiController, models, queries)
