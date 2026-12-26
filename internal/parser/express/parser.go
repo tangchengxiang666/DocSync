@@ -24,7 +24,7 @@ var (
 	reUseMount     = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*use\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*,`)
 	reImportDef    = regexp.MustCompile(`import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+['"]([^'"]+)['"]`)
 	reRequireDef   = regexp.MustCompile(`(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)`)
-	reQueryDot     = regexp.MustCompile(`\breq\.query\.([A-Za-z_$][A-Za-z0-9_$]*)`)
+	reQueryDot     = regexp.MustCompile(`\breq\.query(?:\.([A-Za-z_$][A-Za-z0-9_$]*)|\[\s*['"\x60]([^'"\x60$]+)['"\x60]\s*\])`)
 	reQueryDestr   = regexp.MustCompile(`(?:const|let|var)\s*\{\s*([^}]+)\}\s*=\s*req\.query`)
 	reBodyDot      = regexp.MustCompile(`\breq\.body\.([A-Za-z_$][A-Za-z0-9_$]*)`)
 	reBodyDestr    = regexp.MustCompile(`(?:const|let|var)\s*\{\s*([^}]+)\}\s*=\s*req\.body`)
@@ -286,9 +286,13 @@ func extractReqFields(block string, reDot, reDestr *regexp.Regexp) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, m := range reDot.FindAllStringSubmatch(block, -1) {
-		if !seen[m[1]] {
-			seen[m[1]] = true
-			out = append(out, m[1])
+		name := m[1]
+		if name == "" && len(m) > 2 {
+			name = m[2]
+		}
+		if name != "" && !seen[name] {
+			seen[name] = true
+			out = append(out, name)
 		}
 	}
 	for _, m := range reDestr.FindAllStringSubmatch(block, -1) {

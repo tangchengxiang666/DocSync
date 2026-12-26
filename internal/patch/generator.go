@@ -3,6 +3,8 @@ package patch
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -354,25 +356,32 @@ func attachComponents(doc map[string]any, selected []ir.Endpoint, schemas map[st
 	schemes := map[string]any{}
 	paths := doc["paths"].(map[string]any)
 	for _, ep := range selected {
-		if len(ep.APIKeyHeaders) == 0 {
+		if len(ep.Security) == 0 {
 			continue
 		}
 		requirements := map[string][]string{}
 		optional := true
-		for _, key := range ep.APIKeyHeaders {
-			base := sanitizeSchemaName(key.Scheme)
+		for _, key := range ep.Security {
+			base := sanitizeSchemaName(key.ID)
 			if base == "" {
-				base = "APIKeyHeader"
+				base = key.Definition.Type
 			}
 			name := base
 			for n := 2; schemes[name] != nil; n++ {
-				if schemes[name].(map[string]any)["name"] == key.Name {
+				if reflect.DeepEqual(schemes[name], key.Definition) {
 					break
 				}
 				name = fmt.Sprintf("%s_%d", base, n)
 			}
-			schemes[name] = map[string]any{"type": "apiKey", "in": "header", "name": key.Name}
-			requirements[name] = []string{}
+			schemes[name] = key.Definition
+			if _, ok := requirements[name]; !ok {
+				requirements[name] = []string{}
+			}
+			for _, scope := range key.Scopes {
+				if !slices.Contains(requirements[name], scope) {
+					requirements[name] = append(requirements[name], scope)
+				}
+			}
 			optional = optional && key.Optional
 		}
 		security := []map[string][]string{requirements}
@@ -401,6 +410,9 @@ func writeEndpointOperation(paths map[string]any, ep ir.Endpoint, componentsSche
 	op := map[string]any{}
 	if deprecated {
 		op["deprecated"] = true
+	}
+	if ep.RouteApproximate {
+		op["x-docsync-approximate-route"] = true
 	}
 	if ep.Summary != "" {
 		op["summary"] = ep.Summary

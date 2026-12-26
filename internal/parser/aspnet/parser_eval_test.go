@@ -32,7 +32,7 @@ public class CreateOrderDto {
 		t.Fatal(err)
 	}
 	models := map[string]*ir.Schema{}
-	queries := queryModels{}
+	queries := newBindingIndex()
 	parseModels(dtos, models, queries)
 	if models["CreateOrderDto"] == nil || len(models["CreateOrderDto"].Properties) == 0 {
 		t.Fatalf("CreateOrderDto=%+v", models["CreateOrderDto"])

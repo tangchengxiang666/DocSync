@@ -517,6 +517,7 @@ func (p *ktParser) parseFun(anns []Annotation, mods []string) *MethodDecl {
 		p.next()
 		retType = p.parseKtType()
 	}
+	bodyStart := p.pos
 	if p.peek().Kind == TokenLBrace {
 		p.skipBalanced(TokenLBrace, TokenRBrace)
 	} else if p.peek().Kind == TokenEq {
@@ -524,12 +525,13 @@ func (p *ktParser) parseFun(anns []Annotation, mods []string) *MethodDecl {
 		p.skipSingleExprBody()
 	}
 	return &MethodDecl{
-		Modifiers:  mods,
-		Anns:       anns,
-		ReturnType: retType,
-		Name:       nameTok.Lex,
-		Params:     params,
-		Line:       funTok.Line,
+		ResponseCodes: responseEntityCodes(p.toks[bodyStart:p.pos]),
+		Modifiers:     mods,
+		Anns:          anns,
+		ReturnType:    retType,
+		Name:          nameTok.Lex,
+		Params:        params,
+		Line:          funTok.Line,
 	}
 }
 

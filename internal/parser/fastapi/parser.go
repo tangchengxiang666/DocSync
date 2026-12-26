@@ -42,7 +42,7 @@ type routeInfo struct {
 	responseModel string
 	statusCode    string
 	dependencies  []string
-	keys          []ir.APIKeyHeader
+	keys          []ir.SecurityRequirement
 	file          string
 	line          int
 	params        []string
@@ -248,12 +248,12 @@ func buildEndpoints(idx map[string]*pyClass, routes []routeInfo) []ir.Endpoint {
 		}
 		seen[key] = true
 		ep := ir.Endpoint{
-			Method:        r.method,
-			Path:          ir.NormalizeHTTPPath(full),
-			SourceFile:    r.file,
-			MethodName:    r.handler,
-			APIKeyHeaders: r.keys,
-			Line:          r.line,
+			Method:     r.method,
+			Path:       ir.NormalizeHTTPPath(full),
+			SourceFile: r.file,
+			MethodName: r.handler,
+			Security:   r.keys,
+			Line:       r.line,
 		}
 		response := &ir.Schema{Type: "object"}
 		if r.responseModel != "" {

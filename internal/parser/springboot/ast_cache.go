@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const astCacheVersion = 4
+const astCacheVersion = 5
 
 type astCacheEntry struct {
 	ModTimeUnixNano int64

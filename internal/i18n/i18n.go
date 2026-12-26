@@ -112,6 +112,7 @@ var messages = map[Lang]map[string]string{
 		"progress.parse":            "Scanning source code...",
 		"progress.load":             "Loading OpenAPI / Apifox spec...",
 		"progress.diff":             "Comparing API contracts...",
+		"route.approx":                "Approximate route at %s:%d. Check the path and parameter names before syncing.",
 		"patch.no_matching_endpoints": "--endpoints filter (%s) matched 0 drifted endpoints (check path/method spelling or endpoint may have no drift)",
 	},
 	LangZH: {
@@ -186,6 +187,7 @@ var messages = map[Lang]map[string]string{
 		"progress.parse":            "正在静态扫描源码...",
 		"progress.load":             "正在加载 OpenAPI / Apifox 文档...",
 		"progress.diff":             "正在对比接口契约漂移...",
+		"route.approx":                "路由 %s:%d 使用了近似路径，同步前请核对路径和参数名。",
 		"patch.no_matching_endpoints": "--endpoints 筛选条件 (%s) 未匹配到任何漂移端点（请检查请求方法/路径拼写，或该端点当前无漂移）",
 	},
 }

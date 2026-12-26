@@ -9,21 +9,20 @@ import (
 
 // Only plain model arguments and validation annotations allow implicit
 // binding. In particular a principal or a request attribute is not a DTO.
-func bindsModel(p ParamDecl, method string) bool {
-	explicit := false
+func bindsModel(p ParamDecl) bool {
+
 	for _, ann := range p.Anns {
 		switch ann.Name {
 		case "ModelAttribute":
 			if strings.EqualFold(trimQuotes(ann.Args["binding"]), "false") {
 				return false
 			}
-			explicit = true
 		case "Valid", "Validated", "Nullable", "NotNull", "Parameter", "NonNull":
 		default:
 			return false
 		}
 	}
-	return explicit || method == "GET" || method == "HEAD" || method == "POST" || method == "PUT" || method == "PATCH"
+	return true
 }
 
 func bindFormOrQuery(ep *ir.Endpoint, fields, parts map[string]*ir.Schema, consumes string) {

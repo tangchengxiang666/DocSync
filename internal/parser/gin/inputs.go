@@ -3,6 +3,7 @@ package gin
 import (
 	"go/ast"
 	"maps"
+	"net/textproto"
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
@@ -95,6 +96,8 @@ func (f *formInputs) bind(idx *fileIndex, call *ast.CallExpr, fn *ast.FuncDecl, 
 	}
 	kind := "JSON"
 	switch method {
+	case "ShouldBindHeader", "BindHeader":
+		kind = "Header"
 	case "ShouldBindQuery", "BindQuery":
 		kind = "Query"
 	case "Bind", "ShouldBind":
@@ -117,6 +120,10 @@ func (f *formInputs) bind(idx *fileIndex, call *ast.CallExpr, fn *ast.FuncDecl, 
 		}
 	}
 	if tn == "" {
+		return
+	}
+	if kind == "Header" {
+		bindHeaders(ep, idx, tn, map[string]bool{})
 		return
 	}
 	sch := schemaFromTypeName(idx, tn, map[string]bool{}, 0)
@@ -160,5 +167,52 @@ func (f *formInputs) bind(idx *fileIndex, call *ast.CallExpr, fn *ast.FuncDecl, 
 		for name, prop := range sch.Properties {
 			ep.Parameters = append(ep.Parameters, ir.Parameter{Name: name, In: "header", Required: prop.Required, Schema: prop})
 		}
+	}
+}
+
+func addHeader(ep *ir.Endpoint, p ir.Parameter) {
+	if p.Name == "" {
+		return
+	}
+	for i, old := range ep.Parameters {
+		if old.Key() == p.Key() {
+			if p.Required || old.Schema == nil || old.Schema.Type == "string" && !old.Required {
+				ep.Parameters[i] = p
+			}
+			return
+		}
+	}
+	ep.Parameters = append(ep.Parameters, p)
+}
+
+func bindHeaders(ep *ir.Endpoint, idx *fileIndex, name string, seen map[string]bool) {
+	if seen[name] {
+		return
+	}
+	seen[name] = true
+	ti, _ := idx.lookupType(name)
+	if ti == nil {
+		return
+	}
+	for _, field := range ti.fields {
+		if field.headerTag == "-" {
+			continue
+		}
+		if field.embed {
+			bindHeaders(ep, idx, strings.TrimPrefix(field.typ, "*"), seen)
+			continue
+		}
+		if !ast.IsExported(field.name) {
+			continue
+		}
+		key := field.headerTag
+		if key == "" {
+			key = field.name
+		}
+		schema := schemaFromTypeName(idx, field.typ, map[string]bool{}, 0)
+		if schema == nil {
+			continue
+		}
+		addHeader(ep, ir.Parameter{Name: textproto.CanonicalMIMEHeaderKey(key), In: "header", Schema: schema, Required: field.required, Description: field.doc})
 	}
 }

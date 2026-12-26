@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/fileutil"
@@ -79,10 +80,8 @@ func validateSecuritySchemes(orig, patch map[string]any) error {
 		}
 		a, _ := before.(map[string]any)
 		b, _ := value.(map[string]any)
-		for _, key := range []string{"type", "in", "name"} {
-			oldValue, _ := a[key].(string)
-			newValue, _ := b[key].(string)
-			if oldValue != newValue {
+		for _, key := range []string{"type", "in", "name", "scheme", "flows", "openIdConnectUrl"} {
+			if !reflect.DeepEqual(a[key], b[key]) {
 				return fmt.Errorf("conflicting security scheme %q: %s differs", name, key)
 			}
 		}

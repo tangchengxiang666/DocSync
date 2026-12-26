@@ -13,7 +13,7 @@ import (
 // 2) existing doc descriptions from ExistingDoc (never wipe manual Apifox descriptions)
 // 3) AI/user-supplied FieldDescriptions map (exact path, endpoint key, or bare field name)
 func enrichEndpoint(ep ir.Endpoint, existing *ir.Endpoint, overrides map[string]string) ir.Endpoint {
-	out := cloneEndpoint(ep.WithFormBindings(existing))
+	out := cloneEndpoint(ep.WithDocumentNames(existing).WithFormBindings(existing))
 	epKey := endpointKey(out.Method, out.Path)
 
 	if out.Summary == "" && existing != nil && existing.Summary != "" {

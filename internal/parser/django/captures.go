@@ -2,10 +2,9 @@ package django
 
 import (
 	"regexp"
+	"regexp/syntax"
 	"strconv"
 	"strings"
-
-	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 )
 
 var argName = regexp.MustCompile(`^[a-zA-Z_]\w*$`)
@@ -30,112 +29,189 @@ func positionalArgs(line string) []string {
 	return names
 }
 
-// Unnamed regex captures are positional. Prefer the view signature and
-// use stable synthetic names for *args or other unresolved parameters.
-func nameCaptures(raw string, args []string) string {
-	var b strings.Builder
-	index := 0
-	inClass := false
-	for i := 0; i < len(raw); i++ {
-		ch := raw[i]
-		if ch == '\\' && i+1 < len(raw) {
-			b.WriteString(raw[i : i+2])
-			i++
-			continue
-		}
-		if ch == '[' {
-			inClass = true
-		}
-		if ch == ']' {
-			inClass = false
-		}
-		if inClass || ch != '(' {
-			b.WriteByte(ch)
-			continue
-		}
-		rest := raw[i+1:]
-		end := pathnorm.ConstraintEnd(rest, '(', ')')
-		if end < 0 {
-			b.WriteString(raw[i:])
-			break
-		}
-		if strings.HasPrefix(rest, "?") {
-			b.WriteString(raw[i : i+end+2])
-		} else {
-			name := "arg" + strconv.Itoa(index+1)
-			if index < len(args) {
-				name = args[index]
-			}
-			// Unlike <int:id>, a positional regex capture is passed as a string.
-			b.WriteString("{" + name + "}")
-			index++
-		}
-		i += end + 1
-	}
-	return b.String()
+// Compile regex routes into a bounded set of templates. Ordinary path()
+// literals must never be interpreted as regexes (notably dots and '+').
+const maxVariants = 64
+
+type pathExpansion struct {
+	args        []string
+	synthetic   map[string]bool
+	reserved    map[string]bool
+	next        int
+	approximate bool
+	budget      int
 }
 
-var literalGroup = regexp.MustCompile(`^[a-zA-Z0-9_/-]+(?:\|[a-zA-Z0-9_/-]+)*$`)
+func expandRoute(raw string, regex bool, args []string) ([]string, pathExpansion) {
+	if !regex {
+		return []string{raw}, pathExpansion{}
+	}
+	x := pathExpansion{args: args, budget: 4096, reserved: map[string]bool{}}
+	tree, err := syntax.Parse(raw, syntax.Perl)
+	if err == nil {
+		for _, name := range tree.CapNames() {
+			x.reserved[name] = true
+		}
+		for _, name := range args {
+			x.reserved[name] = true
+		}
+		if paths := x.expand(tree); len(paths) > 0 {
+			return paths, x
+		}
+	}
+	// For Python-only constructs such as lookarounds, retain stable literal
+	// segments. Flag the fallback instead of discarding an entire operation.
+	x.next = 0
+	x.synthetic = nil
+	x.approximate = true
+	parts := strings.Split(raw, "/")
+	for i, v := range parts {
+		if strings.ContainsAny(v, `\()[]|?+*{}^$`) {
+			parts[i] = x.placeholder()
+		}
+	}
+	return []string{strings.Join(parts, "/")}, x
+}
 
-// OpenAPI cannot enumerate unbounded repetitions. Keep zero (when allowed)
-// and one occurrence as representative paths. Never emit a regex quantifier.
-func expandOptionalGroups(raw string) []string {
-	const maxVariants = 64
-	paths := []string{""}
-	last := 0
-	for i := 0; i < len(raw); i++ {
-		if raw[i] == '\\' {
-			i++
-			continue
+func (x *pathExpansion) placeholder() string {
+	x.next++
+	x.approximate = true
+	if x.synthetic == nil {
+		x.synthetic = map[string]bool{}
+	}
+	name := "arg" + strconv.Itoa(x.next)
+	for x.reserved[name] {
+		x.next++
+		name = "arg" + strconv.Itoa(x.next)
+	}
+	x.synthetic[name] = true
+	return "{" + name + "}"
+}
+
+func product(left, right []string) []string {
+	if len(right) == 0 || len(left) > maxVariants/len(right) {
+		return nil
+	}
+	out := make([]string, 0, len(left)*len(right))
+	for _, a := range left {
+		for _, b := range right {
+			if len(a)+len(b) > 8192 {
+				return nil
+			}
+			out = append(out, a+b)
 		}
-		if raw[i] != '(' {
-			continue
+	}
+	return out
+}
+
+func (x *pathExpansion) expand(r *syntax.Regexp) []string {
+	x.budget--
+	if x.budget < 0 {
+		return nil
+	}
+	switch r.Op {
+	case syntax.OpBeginLine, syntax.OpBeginText, syntax.OpEndLine, syntax.OpEndText, syntax.OpEmptyMatch:
+		return []string{""}
+	case syntax.OpLiteral:
+		return []string{string(r.Rune)}
+	case syntax.OpCapture:
+		if r.Name != "" {
+			if isDjangoIntRegex(r.Sub[0].String()) {
+				return []string{"<int:" + r.Name + ">"}
+			}
+			return []string{"{" + r.Name + "}"}
 		}
-		end := pathnorm.ConstraintEnd(raw[i+1:], '(', ')')
-		if end < 0 {
-			break
+		x.next++
+		name := "arg" + strconv.Itoa(x.next)
+		if r.Cap > 0 && r.Cap <= len(x.args) {
+			name = x.args[r.Cap-1]
 		}
-		end += i + 1
-		group := raw[i+1 : end]
-		next := end + 1
-		var quant byte
-		if next < len(raw) && strings.ContainsRune("?*+", rune(raw[next])) {
-			quant = raw[next]
-			next++
+		return []string{"{" + name + "}"}
+	case syntax.OpCharClass:
+		var values []string
+		for i := 0; i < len(r.Rune); i += 2 {
+			lo, hi := r.Rune[i], r.Rune[i+1]
+			if int(hi-lo)+1 > maxVariants-len(values) {
+				return []string{x.placeholder()}
+			}
+			for c := lo; c <= hi; c++ {
+				values = append(values, string(c))
+			}
 		}
-		literal, nonCapturing := strings.CutPrefix(group, "?:")
-		var variants []string
-		if quant == '?' || quant == '*' {
-			variants = append(variants, "")
+		return values
+	case syntax.OpAlternate:
+		var out []string
+		for _, child := range r.Sub {
+			v := x.expand(child)
+			if len(v) == 0 || len(out)+len(v) > maxVariants {
+				return nil
+			}
+			out = append(out, v...)
 		}
-		switch {
-		case literalGroup.MatchString(literal) && (nonCapturing || quant != 0 || strings.Contains(literal, "|")):
-			variants = append(variants, strings.Split(literal, "|")...)
-		case !nonCapturing:
-			// Leave the capture intact for nameCaptures and converter inference.
-			variants = append(variants, raw[i:end+1])
-		default:
-			// A complex non-capturing group cannot be used as a path literal.
-			if len(variants) == 0 {
+		return out
+	case syntax.OpConcat:
+		out := []string{""}
+		for _, child := range r.Sub {
+			out = product(out, x.expand(child))
+			if len(out) == 0 {
 				return nil
 			}
 		}
-		var expanded []string
-		for _, base := range paths {
-			prefix := base + raw[last:i]
-			for _, v := range variants {
-				if len(expanded) == maxVariants {
-					break
-				}
-				expanded = append(expanded, prefix+v)
+		return out
+	case syntax.OpQuest, syntax.OpStar, syntax.OpPlus, syntax.OpRepeat:
+		child := r.Sub[0]
+		if child.Op == syntax.OpCapture && child.Name == "" && child.Sub[0].Op == syntax.OpLiteral {
+			child = child.Sub[0]
+		}
+		min, max := r.Min, r.Max
+		switch r.Op {
+		case syntax.OpQuest:
+			min, max = 0, 1
+		case syntax.OpStar:
+			min, max = 0, -1
+		case syntax.OpPlus:
+			min, max = 1, -1
+		}
+		// A variable-width run is one path parameter, not an array of
+		// independently named characters. Keep the empty case when optional.
+		if max < 0 && child.Op != syntax.OpLiteral && child.Op != syntax.OpCapture {
+			v := x.placeholder()
+			if min == 0 {
+				return []string{"", v}
+			}
+			return []string{v}
+		}
+		if max < 0 {
+			x.approximate = true
+			max = 1
+			if min > 1 {
+				max = min
 			}
 		}
-		paths = expanded
-		last = next
-		i = next - 1
+		part := x.expand(child)
+		if len(part) == 0 {
+			return nil
+		}
+		if max > 64 || max > 1 && strings.Contains(part[0], "{") {
+			return []string{x.placeholder()}
+		}
+		var out []string
+		values := []string{""}
+		for i := 0; i <= max; i++ {
+			if i >= min {
+				if len(out)+len(values) > maxVariants {
+					return []string{x.placeholder()}
+				}
+				out = append(out, values...)
+			}
+			if i < max {
+				values = product(values, part)
+				if len(values) == 0 {
+					return []string{x.placeholder()}
+				}
+			}
+		}
+		return out
 	}
-	for i := range paths {
-		paths[i] += raw[last:]
-	}
-	return paths
+	return []string{x.placeholder()}
 }

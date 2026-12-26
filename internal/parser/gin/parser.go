@@ -25,14 +25,14 @@ type Parser struct{}
 func New() *Parser { return &Parser{} }
 
 type structField struct {
-	name             string
-	jsonName         string
-	jsonTag, formTag string
-	omit             bool
-	required         bool
-	typ              string
-	doc              string
-	embed            bool
+	name                        string
+	jsonName                    string
+	jsonTag, formTag, headerTag string
+	omit                        bool
+	required                    bool
+	typ                         string
+	doc                         string
+	embed                       bool
 }
 
 type typeInfo struct {
@@ -441,7 +441,7 @@ func extractHandlerContract(idx *fileIndex, fn *ast.FuncDecl, ep *ir.Endpoint) {
 			return true
 		}
 		switch sel.Sel.Name {
-		case "ShouldBindJSON", "BindJSON", "ShouldBind", "Bind", "ShouldBindWith", "MustBindWith", "ShouldBindQuery", "BindQuery":
+		case "ShouldBindJSON", "BindJSON", "ShouldBind", "Bind", "ShouldBindWith", "MustBindWith", "ShouldBindQuery", "BindQuery", "BindHeader", "ShouldBindHeader":
 			forms.bind(idx, call, fn, ep, sel.Sel.Name)
 		case "FormFile", "MultipartForm", "PostForm", "DefaultPostForm", "GetPostForm", "PostFormArray", "GetPostFormArray", "PostFormMap", "GetPostFormMap":
 			forms.read(sel.Sel.Name, call)
@@ -466,7 +466,7 @@ func extractHandlerContract(idx *fileIndex, fn *ast.FuncDecl, ep *ir.Endpoint) {
 		case "GetHeader":
 			if len(call.Args) > 0 {
 				name := stringLit(call.Args[0])
-				ep.Parameters = append(ep.Parameters, ir.Parameter{Name: name, In: "header", Schema: &ir.Schema{Type: "string"}})
+				addHeader(ep, ir.Parameter{Name: name, In: "header", Schema: &ir.Schema{Type: "string"}})
 			}
 		case "JSON":
 			if len(call.Args) >= 2 {
@@ -550,6 +550,7 @@ func collectTypes(f *ast.File, path string, pi *pkgIndex) {
 					tag := strings.Trim(fld.Tag.Value, "`")
 					sf.jsonName, sf.omit, sf.required = parseStructTag(tag, sf.name)
 					sf.jsonTag, _, _ = strings.Cut(reflect.StructTag(tag).Get("json"), ",")
+					sf.headerTag, _, _ = strings.Cut(reflect.StructTag(tag).Get("header"), ",")
 					sf.formTag, _, _ = strings.Cut(reflect.StructTag(tag).Get("form"), ",")
 				} else {
 					sf.jsonName = sf.name

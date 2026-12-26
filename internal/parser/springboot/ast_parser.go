@@ -30,13 +30,14 @@ type ParamDecl struct {
 }
 
 type MethodDecl struct {
-	Modifiers  []string
-	Anns       []Annotation
-	ReturnType JavaType
-	Name       string
-	Params     []ParamDecl
-	Doc        string
-	Line       int
+	ResponseCodes []string
+	Modifiers     []string
+	Anns          []Annotation
+	ReturnType    JavaType
+	Name          string
+	Params        []ParamDecl
+	Doc           string
+	Line          int
 }
 
 type TypeDecl struct {
@@ -371,7 +372,9 @@ func (p *astParser) tryParseMember(td *TypeDecl) (memberResult, bool) {
 				md := &MethodDecl{Modifiers: mods, Anns: anns, ReturnType: jt, Name: name, Line: line}
 				p.next()
 				md.Params = p.parseParams()
+				bodyStart := p.pos
 				p.skipMethodBody()
+				md.ResponseCodes = responseEntityCodes(p.toks[bodyStart:p.pos])
 				return memberResult{method: md}, true
 			case TokenSemi, TokenEq, TokenComma:
 				fd := &FieldDecl{Modifiers: mods, Type: jt, Name: name, Anns: anns, Line: p.toks[start].Line}
