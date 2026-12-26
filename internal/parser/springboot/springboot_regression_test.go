@@ -387,3 +387,69 @@ public class FileController {
 		}
 	}
 }
+
+func TestModelAttributeBinding(t *testing.T) {
+	dir := t.TempDir()
+	src := `package demo;
+@RestController
+public class SearchController {
+ @GetMapping("/model")
+ public void model(@ModelAttribute SearchQuery search) {}
+ @GetMapping("/plain")
+ public void plain(SearchQuery search, @RequestParam String sort) {}
+ @PostMapping("/post")
+ public void post(@ModelAttribute SearchQuery search) {}
+ @PostMapping(value="/multi", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+ public void multi(@ModelAttribute SearchQuery search, @RequestPart MultipartFile file) {}
+ @PostMapping("/json")
+ public void json(@RequestBody SearchQuery search) {}
+ @GetMapping("/ignore")
+ public void ignore(@AuthenticationPrincipal SearchQuery user) {}
+}
+class SearchQuery {
+ @NotBlank private String keyword;
+ private Integer page;
+}`
+	if err := os.WriteFile(filepath.Join(dir, "SearchController.java"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New().Parse(dir)
+	if err != nil || len(c.Endpoints) != 6 {
+		t.Fatalf("%v %+v", err, c)
+	}
+	for _, ep := range c.Endpoints {
+		switch ep.Path {
+		case "/model", "/plain":
+			ps := ep.Parameters
+			if ep.Path == "/plain" {
+				if len(ps) != 3 || ps[0].Name != "sort" {
+					t.Errorf("explicit parameter: %+v", ps)
+					continue
+				}
+				ps = ps[1:]
+			}
+			if len(ps) != 2 || ps[0].Name != "keyword" || ps[0].In != "query" || !ps[0].Required || ps[1].Name != "page" || ps[1].Required || ps[1].Schema.Type != "integer" || ep.RequestBody != nil {
+				t.Errorf("query %+v", ep)
+			}
+		case "/post", "/multi":
+			if ep.RequestBody == nil || ep.RequestBody.Properties["keyword"] == nil || len(ep.Parameters) > 0 {
+				t.Errorf("form %+v", ep)
+				continue
+			}
+			if ep.Path == "/multi" && (ep.RequestContentType != "multipart/form-data" || ep.RequestBody.Properties["file"] == nil) {
+				t.Error("multipart")
+			}
+			if ep.Path == "/post" && ep.RequestContentType != "application/x-www-form-urlencoded" {
+				t.Error("form encoding")
+			}
+		case "/json":
+			if ep.RequestBody == nil || ep.RequestContentType != "" || len(ep.Parameters) != 0 {
+				t.Errorf("JSON %+v", ep)
+			}
+		case "/ignore":
+			if len(ep.Parameters) != 0 {
+				t.Error("principal exposed")
+			}
+		}
+	}
+}

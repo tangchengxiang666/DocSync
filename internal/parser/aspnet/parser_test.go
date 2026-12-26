@@ -302,3 +302,35 @@ public class FController : ControllerBase {
 		t.Errorf("missing %v", want)
 	}
 }
+
+func TestActionAndAbsoluteRoutes(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, dir, "UsersController.cs", `[Route("api/[controller]/[action]")]
+public class UsersController : ControllerBase {
+ [HttpGet]
+ public IActionResult List() => Ok();
+ [HttpPost]
+ public IActionResult Create() => Ok();
+ [HttpGet("~/root/{id:int}")]
+ public IActionResult Root(int id) => Ok();
+ [HttpGet("/[controller]/[action]/{slug}")]
+ public IActionResult ReadAsync(string slug) => Ok();
+ [ActionName("lookup")]
+ [HttpGet("item")]
+ public IActionResult Find() => Ok();
+}`)
+	c, err := New().Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"/api/Users/List": "List", "/api/Users/Create": "Create", "/root/{id}": "Root", "/Users/Read/{slug}": "ReadAsync", "/api/Users/lookup/item": "Find"}
+	for _, ep := range c.Endpoints {
+		if want[ep.Path] != ep.MethodName || ep.MethodName == "" || len(ir.PathParamNames(ep.Path)) != len(ep.Parameters) {
+			t.Errorf("unexpected %+v", ep)
+		}
+		delete(want, ep.Path)
+	}
+	if len(want) > 0 {
+		t.Errorf("missing %v", want)
+	}
+}

@@ -1,6 +1,10 @@
 package ir
 
-import "strings"
+import (
+	"maps"
+	"slices"
+	"strings"
+)
 
 // Contract is the unified intermediate representation of API surface.
 type Contract struct {
@@ -24,13 +28,23 @@ type Endpoint struct {
 	Line                int
 }
 
-// Parameter is a path, query, or header parameter.
+// Parameter is a path, query, header, or cookie parameter.
 type Parameter struct {
 	Name        string
-	In          string // path, query, header
+	In          string // path, query, header, cookie
 	Required    bool
 	Schema      *Schema
 	Description string
+}
+
+// AppendQueryFields keeps flattened DTO parameters stable across exports.
+func (ep *Endpoint) AppendQueryFields(properties map[string]*Schema) {
+	for _, name := range slices.Sorted(maps.Keys(properties)) {
+		prop := properties[name]
+		if prop != nil {
+			ep.Parameters = append(ep.Parameters, Parameter{Name: name, In: "query", Required: prop.Required, Schema: prop, Description: prop.Description})
+		}
+	}
 }
 
 // Key identifies a parameter by location and name. HTTP header names are

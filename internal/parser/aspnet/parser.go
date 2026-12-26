@@ -29,6 +29,7 @@ var skipDirs = map[string]bool{
 }
 
 var (
+	reActionAlias   = regexp.MustCompile(`\[ActionName\s*\(\s*"([^"]+)"\s*\)\]`)
 	reActionName    = regexp.MustCompile(`\bpublic\s+[^(){};=\[\]]+?\s+([A-Za-z_]\w*)\s*\(`)
 	reApiController = regexp.MustCompile(`\[ApiController\]`)
 	reClassRoute    = regexp.MustCompile(`\[Route\s*\(\s*@?"([^"]+)"\s*\)\]`)
@@ -188,15 +189,17 @@ func parseControllerFile(file, text string, models map[string]*ir.Schema, querie
 		}
 		if m := reHttpVerb.FindStringSubmatch(trim); m != nil {
 			method := strings.ToUpper(strings.TrimPrefix(m[1], "Http"))
-			prefix := strings.ReplaceAll(classRoute, "[controller]", strings.TrimSuffix(controller, "Controller"))
-			template := parseRouteTemplate(ir.JoinPaths(prefix, m[2]))
-			ep := ir.Endpoint{Method: method, Path: template.paths[0], Parameters: template.params, Controller: controller, SourceFile: file, Line: ln}
 			sigLine := joinMethodSignature(lines, i)
-			if m := reActionName.FindStringSubmatchIndex(sigLine); m != nil {
-				ep.MethodName = sigLine[m[2]:m[3]]
-				if args, ok := parameterList(sigLine[m[1]-1:]); ok {
-					bindParameters(&ep, args, apiController, models, queries)
-				}
+			var handler, args string
+			if match := reActionName.FindStringSubmatchIndex(sigLine); match != nil {
+				handler = sigLine[match[2]:match[3]]
+				args, _ = parameterList(sigLine[match[1]-1:])
+			}
+			action := routeActionName(handler, sigLine, lines[:i])
+			template := actionTemplate(classRoute, m[2], controller, action)
+			ep := ir.Endpoint{Method: method, Path: template.paths[0], Parameters: template.params, Controller: controller, MethodName: handler, SourceFile: file, Line: ln}
+			if args != "" {
+				bindParameters(&ep, args, apiController, models, queries)
 			}
 			if resp := responseSchema(sigLine, models); resp != nil {
 				ep.Responses = map[string]*ir.Schema{"200": resp}

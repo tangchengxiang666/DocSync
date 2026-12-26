@@ -22,11 +22,9 @@ var (
 	reIncludeRouter    = regexp.MustCompile(`(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*include\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\.urls\s*\)`)
 	rePath             = regexp.MustCompile(`\b(?:re_)?path\s*\(\s*r?['"]([^'"]*)['"]\s*,\s*([\w.]+)`)
 	reApiView          = regexp.MustCompile(`@api_view\s*\(\s*\[([^\]]+)\]`)
-	reClassView        = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*APIView`)
-	reDefHTTPInClass   = regexp.MustCompile(`def\s+(get|post|put|patch|delete)\s*\(`)
-	reSerializer       = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*serializers\.(?:Serializer|ModelSerializer)`)
-	reSerField         = regexp.MustCompile(`^\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*serializers\.([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)`)
-	reSerClass         = regexp.MustCompile(`serializer_class\s*=\s*([A-Za-z_][A-Za-z0-9_]*)`)
+	reSerializer       = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*(?:serializers\.)?(?:Serializer|ModelSerializer)\b`)
+	reSerField         = regexp.MustCompile(`^\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:serializers\.)?(\w*Field)\s*(\(.*)$`)
+	reSerClass         = regexp.MustCompile(`^serializer_class\s*=\s*(?:\w+\.)*(\w+)`)
 	reFuncName         = regexp.MustCompile(`^def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
 	reQuotedHTTP       = regexp.MustCompile(`['"](GET|POST|PUT|PATCH|DELETE)['"]`)
 	reDjangoParam      = regexp.MustCompile(`<(?:([a-z_]+):)?([^>]+)>`)
@@ -100,9 +98,9 @@ func methodAllowsBody(method string) bool {
 func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, error) {
 	contents := map[string]string{}
 	graph := mounts.Graph{}
-	serializers := map[string]*ir.Schema{}
+	serializers := map[string]*serializer{}
 	viewHTTP := map[string][]string{}
-	viewSerializer := map[string]string{}
+	viewArgs := map[string][]string{}
 	changedViews := map[string]bool{}
 	changedSerializers := map[string]bool{}
 
@@ -120,36 +118,33 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 				graph.Add(mounts.Node{File: f}, mounts.Node{File: target}, stripAnchors(m[1]))
 			}
 		}
-		for view, methods := range collectAPIViewMethods(text) {
-			viewHTTP[view] = methods
-		}
 		var pendingAPI []string
-		var inSer, inView string
-		for _, line := range strings.Split(text, "\n") {
+		var inSer string
+		for body := text; body != ""; {
+			var line string
+			line, body, _ = strings.Cut(body, "\n")
 			trim := strings.TrimSpace(line)
-			if strings.HasPrefix(trim, "class ") {
-				inSer, inView = "", ""
+			if trim != "" && !strings.HasPrefix(trim, "#") && (len(line) == len(strings.TrimLeft(line, " \t")) || strings.HasPrefix(trim, "class ")) {
+				inSer = ""
 			}
 			if m := reSerializer.FindStringSubmatch(trim); m != nil {
 				inSer = m[1]
-				serializers[inSer] = &ir.Schema{Type: "object", Name: inSer, Properties: map[string]*ir.Schema{}}
+				serializers[inSer] = newSerializer(inSer)
 				changedSerializers[inSer] = dirty[f]
 			}
-			if fm := reSerField.FindStringSubmatch(line); fm != nil && inSer != "" {
-				serializers[inSer].Properties[fm[1]] = fieldSchema(fm[2], fm[3])
-			}
-			if m := reClassView.FindStringSubmatch(trim); m != nil {
-				inView = m[1]
-				changedViews[inView] = dirty[f]
-			}
-			if m := reSerClass.FindStringSubmatch(trim); m != nil && inView != "" {
-				viewSerializer[inView] = m[1]
+			if inSer != "" {
+				if fm := reSerField.FindStringSubmatch(line); fm != nil {
+					args, rest := viewDeclaration(fm[3], body, len(line)-len(strings.TrimLeft(line, " \t")))
+					body = rest
+					serializers[inSer].add(fm[1], fm[2], strings.TrimSuffix(args[1:], ")"))
+				}
 			}
 			if m := reApiView.FindStringSubmatch(trim); m != nil {
 				pendingAPI = parseHTTPList(m[1])
 			}
 			if fn := reFuncName.FindStringSubmatch(trim); fn != nil && pendingAPI != nil {
 				viewHTTP[fn[1]] = pendingAPI
+				viewArgs[fn[1]] = positionalArgs(trim)
 				changedViews[fn[1]] = dirty[f]
 				pendingAPI = nil
 			}
@@ -162,28 +157,39 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 		text := contents[f]
 		root := mounts.Node{File: f}
 		prefixes := graph.Prefixes(root, dirty)
-		forView := func(view string) []string {
-			if changedViews[view] || changedSerializers[viewSerializer[view]] {
-				return graph.Prefixes(root, nil)
-			}
-			return prefixes
-		}
 		for _, m := range rePath.FindAllStringSubmatch(text, -1) {
-			view := strings.TrimSuffix(m[2], ".as_view")
-			view = view[strings.LastIndexByte(view, '.')+1:]
-			if view == "include" || len(viewHTTP[view]) == 0 {
+			ref, asView := strings.CutSuffix(m[2], ".as_view")
+			view := ref[strings.LastIndexByte(ref, '.')+1:]
+			if view == "include" {
 				continue
 			}
-			for _, prefix := range forView(view) {
+			methods, changed := viewHTTP[view], changedViews[view]
+			var ser *serializer
+			var list bool
+			if asView {
+				v := views.inherited(f, ref, dirty)
+				methods, list = v.handlers(), v.list
+				name := v.attrs["serializer_class"]
+				ser = serializers[name]
+				changed = v.changed || changedSerializers[name]
+			}
+			if len(methods) == 0 {
+				continue
+			}
+			mounted := prefixes
+			if changed {
+				mounted = graph.Prefixes(root, nil)
+			}
+			for _, prefix := range mounted {
 				raw := ir.JoinPaths(prefix, stripAnchors(m[1]))
-				for _, method := range viewHTTP[view] {
-					ep := ir.Endpoint{Method: method, Path: normPath(raw), SourceFile: f, Line: lineNumberAt(text, m[0])}
-					ep.MethodName = view
-					if strings.HasSuffix(m[2], ".as_view") {
+				if strings.HasPrefix(m[0], "re_path") || strings.Contains(prefix, "(") {
+					raw = nameCaptures(raw, viewArgs[view])
+				}
+				for _, method := range methods {
+					ep := ir.Endpoint{Method: method, Path: normPath(raw), SourceFile: f, Line: lineNumberAt(text, m[0]), MethodName: view}
+					if asView {
 						ep.Controller, ep.MethodName = view, strings.ToLower(method)
-					}
-					if methodAllowsBody(method) {
-						ep.RequestBody = cloneSch(serializers[viewSerializer[view]])
+						ser.bind(&ep, list && method == "GET")
 					}
 					attachDjangoPathParams(&ep, raw)
 					routes = append(routes, ep)
@@ -221,34 +227,11 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 	return &ir.Contract{Endpoints: dedupe(routes)}, nil
 }
 
-func collectAPIViewMethods(text string) map[string][]string {
-	out := map[string][]string{}
-	lines := strings.Split(text, "\n")
-	inView := ""
-	for _, line := range lines {
-		trim := strings.TrimSpace(line)
-		if m := reClassView.FindStringSubmatch(trim); m != nil {
-			inView = m[1]
-			continue
-		}
-		if inView != "" && strings.HasPrefix(trim, "class ") {
-			inView = ""
-			continue
-		}
-		if m := reDefHTTPInClass.FindStringSubmatch(trim); m != nil && inView != "" {
-			out[inView] = append(out[inView], strings.ToUpper(m[1]))
-		}
-	}
-	return out
-}
-
-func addViewSet(routes *[]ir.Endpoint, prefix, file string, line int, view string, serializer *ir.Schema, actions []viewAction) {
+func addViewSet(routes *[]ir.Endpoint, prefix, file string, line int, view string, ser *serializer, actions []viewAction) {
 	for _, st := range actions {
 		raw := ir.JoinPaths(prefix, st.suffix)
 		ep := ir.Endpoint{Method: st.method, Path: normPath(raw), SourceFile: file, Line: line, Controller: view, MethodName: st.action}
-		if methodAllowsBody(st.method) {
-			ep.RequestBody = cloneSch(serializer)
-		}
+		ser.bind(&ep, st.action == "list")
 		attachDjangoPathParams(&ep, raw)
 		*routes = append(*routes, ep)
 	}

@@ -1,6 +1,7 @@
 package springboot
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
@@ -237,11 +238,15 @@ func splitPathArray(v string) []string {
 func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, file string, imports map[string]string, star []string) []ir.Endpoint {
 	var methods []string
 	var subPaths []string
+	var consumes string
 	for _, ann := range expandAnnotations(m.Anns, td, resolver, 0) {
 		if !isMappingAnn(ann.Name) {
 			continue
 		}
 		methods = append(methods, mappingHTTPMethods(ann.Name, ann.Args)...)
+		if v := ann.Args["consumes"]; v != "" {
+			consumes = v
+		}
 		subPaths = append(subPaths, resolveMappingPaths([]Annotation{ann}, td, resolver)...)
 	}
 	if len(methods) == 0 {
@@ -261,6 +266,7 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 				SourceFile: file, Line: m.Line,
 			}
 			var multipartProps map[string]*ir.Schema
+			var modelFields map[string]*ir.Schema
 			for _, p := range m.Params {
 				if skipParam(p) {
 					continue
@@ -274,9 +280,20 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 				}
 				if par := paramToIR(p, td.Package, resolver, imports, star); par != nil {
 					ep.Parameters = append(ep.Parameters, *par)
+					continue
 				}
 				if body, required := bodySchema(p, td.Package, resolver, imports, star); body != nil {
 					ep.RequestBody, ep.RequestBodyRequired = body, &required
+					continue
+				}
+				if bindsModel(p, method) {
+					schema := resolver.JavaTypeToSchema(p.Type, td.Package, imports, star, nil, 0)
+					if schema != nil && len(schema.Properties) > 0 {
+						if modelFields == nil {
+							modelFields = map[string]*ir.Schema{}
+						}
+						maps.Copy(modelFields, schema.Properties)
+					}
 				}
 			}
 			if strings.Contains(ep.Path, "{*") {
@@ -285,13 +302,15 @@ func extractMethod(td *TypeDecl, m MethodDecl, base string, resolver *Resolver, 
 			if len(patterns) > 0 || path != ep.Path {
 				pathnorm.BindPathParams(&ep, patterns)
 			}
-			if len(multipartProps) > 0 && ep.RequestBody == nil {
-				ep.RequestContentType = "multipart/form-data"
-				ep.RequestBody = &ir.Schema{
-					Type:       "object",
-					Properties: multipartProps,
+			if len(modelFields) > 0 && consumes == "" {
+				for _, ann := range classMappings(td, resolver) {
+					if v := ann.Args["consumes"]; v != "" {
+						consumes = v
+						break
+					}
 				}
 			}
+			bindFormOrQuery(&ep, modelFields, multipartProps, consumes)
 			rt := m.ReturnType
 			if !isVoid(rt) {
 				sch := resolver.JavaTypeToSchema(rt, td.Package, imports, star, nil, 0)

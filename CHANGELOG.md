@@ -2,6 +2,20 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.7.5] - 2026-12-26
+
+### Fixed
+- **FastAPI** generates URL-encoded form bodies for `Form()` and multipart bodies with binary file schemas for `File()` and `UploadFile`, including arrays and mixed form fields.
+- **FastAPI** binds cookies and headers to the correct locations. Header names honor explicit aliases and `convert_underscores=False`. Parameter defaults determine requiredness independently of nullability.
+- **Django REST Framework** resolves the HTTP handlers of concrete generic views, including inherited handlers, overrides and literal `http_method_names` filters. Mixins alone do not create endpoints.
+- **Django REST Framework** separates serializer input and output fields. Explicit `read_only` fields stay out of requests and `write_only` fields stay out of responses.
+- **Django** maps unnamed `re_path` captures to positional view arguments where available and uses stable `arg1`, `arg2` names otherwise.
+- **Flask** normalizes parameterized URL converters including `string(length=2)`, `any(a, b)` and `int(min=1)`.
+- **Spring MVC** expands GET model attributes and implicit POJOs into query fields and distinguishes form, multipart and JSON bindings.
+- **NestJS** resolves `PartialType`, `PickType` and `OmitType`, including nested calls with literal field lists and incremental scans of base DTOs.
+- **NestJS** collects named `@Body('field')` selectors into an object and emits `@Query()` DTO fields in deterministic order.
+- **ASP.NET Core** substitutes `[action]` and resolves action routes beginning with `~/` or `/` independently of controller prefixes.
+
 ## [v0.7.4] - 2026-12-26
 
 ### Fixed

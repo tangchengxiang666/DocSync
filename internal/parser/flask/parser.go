@@ -29,7 +29,7 @@ var (
 	reFirstStrArg   = regexp.MustCompile(`^\s*['"]([^'"]*)['"]`)
 	reMethodsArg    = regexp.MustCompile(`methods\s*=\s*[\[\(]([^\]\)]+)[\]\)]`)
 	reStringLit     = regexp.MustCompile(`['"]([A-Za-z]+)['"]`)
-	reFlaskParam    = regexp.MustCompile(`<((?:[A-Za-z_]+:)?[A-Za-z_][A-Za-z0-9_]*)>`)
+	reFlaskParam    = regexp.MustCompile(`<(?:[A-Za-z_]\w*(?:\([^<>]*\))?:)?[A-Za-z_]\w*>`)
 	reArgsGet       = regexp.MustCompile(`request\.args(?:\.get\s*\(\s*['"]([^'"]+)['"]|\[\s*['"]([^'"]+)['"]\s*\])`)
 	reJSONGet       = regexp.MustCompile(`(?:request\.(?:get_json\(\)|json)|data)(?:\.get\s*\(\s*['"]([^'"]+)['"]|\[\s*['"]([^'"]+)['"]\s*\])`)
 	reJsonifyCall   = regexp.MustCompile(`jsonify\s*\(([^)]+)\)`)
@@ -252,8 +252,8 @@ func convertFlaskPath(raw string) (string, []ir.Parameter) {
 		inner := match[1 : len(match)-1]
 		conv := ""
 		name := inner
-		if colon := strings.IndexByte(inner, ':'); colon > 0 {
-			conv = strings.ToLower(strings.TrimSpace(inner[:colon]))
+		if colon := strings.LastIndexByte(inner, ':'); colon > 0 {
+			conv, _, _ = strings.Cut(strings.ToLower(inner[:colon]), "(")
 			name = strings.TrimSpace(inner[colon+1:])
 		}
 		sch := &ir.Schema{Type: "string"}

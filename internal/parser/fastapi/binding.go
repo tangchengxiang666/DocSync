@@ -2,14 +2,13 @@ package fastapi
 
 import (
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
 
 type bodyField struct {
-	name            string
+	name, source    string
 	schema          *ir.Schema
 	required, embed bool
 }
@@ -20,6 +19,14 @@ func bindParameters(idx map[string]*pyClass, params []string, ep *ir.Endpoint) {
 	for _, sig := range params {
 		if field := bindParameter(idx, sig, ep); field != nil {
 			fields = append(fields, *field)
+			switch field.source {
+			case "File":
+				ep.RequestContentType = "multipart/form-data"
+			case "Form":
+				if ep.RequestContentType == "" {
+					ep.RequestContentType = "application/x-www-form-urlencoded"
+				}
+			}
 		}
 	}
 	if len(fields) == 0 {
@@ -41,7 +48,7 @@ func bindParameters(idx map[string]*pyClass, params []string, ep *ir.Endpoint) {
 	ep.RequestBodyRequired = &required
 }
 
-var bindingCall = regexp.MustCompile(`\b(Body|Query|Path|Header|Depends)\s*\(`)
+var bindingCall = regexp.MustCompile(`\b(Body|Query|Path|Header|Cookie|Form|File|Depends)\s*\(`)
 
 func keywordValue(args, key string) string {
 	for _, part := range splitParamsAware(args) {
@@ -75,9 +82,14 @@ func bindParameter(idx map[string]*pyClass, sig string, ep *ir.Endpoint) *bodyFi
 		}
 		if alias := keywordValue(args, "alias"); alias != "" {
 			name = alias
+		} else if source == "Header" && keywordValue(args, "convert_underscores") != "False" {
+			name = strings.ReplaceAll(name, "_", "-")
 		}
 	}
 	model := isPydanticModel(idx, typ)
+	if source == "" && isUpload(typ) {
+		source = "File"
+	}
 	for _, skip := range []string{"Request", "Response", "BackgroundTasks", "WebSocket", "Session"} {
 		if !model && strings.Contains(typ, skip) {
 			return nil
@@ -94,26 +106,33 @@ func bindParameter(idx map[string]*pyClass, sig string, ep *ir.Endpoint) *bodyFi
 		required = isPydanticFieldRequired(args)
 	}
 	switch {
-	case source == "Header":
-		ep.Parameters = append(ep.Parameters, ir.Parameter{Name: name, In: "header", Schema: sch})
+	case source == "Header" || source == "Cookie":
+		ep.Parameters = append(ep.Parameters, ir.Parameter{Name: name, In: strings.ToLower(source), Required: required, Schema: sch})
+	case source == "Form" || source == "File":
+		if source == "File" {
+			leaf := sch
+			for leaf.Items != nil {
+				leaf = leaf.Items
+			}
+			leaf.Type, leaf.Format = "string", "binary"
+		}
+		// FastAPI flattens a single form model, but wraps scalar form fields and files.
+		return &bodyField{name: name, source: source, schema: sch, required: required, embed: !model || sch.Type != "object" || keywordValue(args, "embed") == "True"}
 	case source == "Path" || (source == "" && strings.Contains(ep.Path, "{"+name+"}")):
 		ep.Parameters = append(ep.Parameters, ir.Parameter{Name: name, In: "path", Required: true, Schema: sch})
 	case source == "Query" && model && sch.Type == "object":
 		// Model binding uses each field's alias and default, independent of
 		// whether Query() was written as metadata or as a parameter default.
-		names := make([]string, 0, len(sch.Properties))
-		for key := range sch.Properties {
-			names = append(names, key)
-		}
-		sort.Strings(names)
-		for _, key := range names {
-			prop := sch.Properties[key]
-			ep.Parameters = append(ep.Parameters, ir.Parameter{Name: key, In: "query", Required: prop.Required, Schema: prop})
-		}
+		ep.AppendQueryFields(sch.Properties)
 	case source == "Body" || (source == "" && model):
-		return &bodyField{name, sch, required, keywordValue(args, "embed") == "True"}
+		return &bodyField{name: name, schema: sch, required: required, embed: keywordValue(args, "embed") == "True"}
 	default:
 		ep.Parameters = append(ep.Parameters, ir.Parameter{Name: name, In: "query", Required: required, Schema: sch})
 	}
 	return nil
+}
+
+func isUpload(typ string) bool {
+	name := baseModelName(strings.ReplaceAll(typ, "typing.", ""))
+	return name == "UploadFile" || strings.HasSuffix(name, ".UploadFile")
 }
