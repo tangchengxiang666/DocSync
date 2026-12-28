@@ -562,6 +562,9 @@ func schemaToOAS(s *ir.Schema, visited map[*ir.Schema]bool, components map[strin
 			parts = append(parts, schemaToOAS(part, visited, components))
 		}
 		m := map[string]any{"anyOf": parts}
+		if s.Default != nil {
+			m["default"] = s.Default
+		}
 		if s.Description != "" {
 			m["description"] = s.Description
 		}
@@ -578,6 +581,9 @@ func schemaToOAS(s *ir.Schema, visited map[*ir.Schema]bool, components map[strin
 	}
 
 	m := map[string]any{}
+	if s.Default != nil {
+		m["default"] = s.Default
+	}
 	if components == nil && s.Name != "" {
 		m["x-schema-name"] = s.Name
 	}

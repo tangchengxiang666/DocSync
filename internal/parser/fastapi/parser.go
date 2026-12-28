@@ -21,17 +21,21 @@ type Parser struct{}
 func New() *Parser { return &Parser{} }
 
 type pyField struct {
-	name     string
-	alias    string
-	typ      string
-	required bool
+	name                             string
+	alias, validation, serialization string
+	preferGenerator                  bool
+	defaultValue                     any
+	typ                              string
+	required                         bool
 }
 
 type pyClass struct {
-	name   string
-	bases  []string
-	fields []pyField
-	file   string
+	name      string
+	bases     []string
+	fields    []pyField
+	file      string
+	generator *aliasGenerator
+	split     bool
 }
 
 type routeInfo struct {
@@ -42,6 +46,7 @@ type routeInfo struct {
 	responseModel string
 	statusCode    string
 	dependencies  []string
+	modelDeps     []string
 	keys          []ir.SecurityRequirement
 	file          string
 	line          int
@@ -87,6 +92,7 @@ func parse(srcDir string, changed []string) (*ir.Contract, error) {
 		}
 	}
 	idx := resolveModelClasses(raw)
+	prepareModels(idx)
 	graph := pymounts.FastAPI(paths, sources)
 	deps := indexDependencies(sources)
 	var mounted []routeInfo
@@ -96,7 +102,7 @@ func parse(srcDir string, changed []string) (*ir.Contract, error) {
 	}
 	for _, r := range routes {
 		filter := dirty
-		depChanged := deps.expand(&r, dirty)
+		depChanged := deps.expand(&r, dirty, idx)
 		if dirty != nil && !dirty[r.file] && (depChanged || routeUsesDirtyModels(r, affectedNames)) {
 			filter = nil
 		}
@@ -121,21 +127,27 @@ var classRe = regexp.MustCompile(`(?m)^class\s+(\w+)\s*\(([^)]*)\)\s*:`)
 
 func parseFields(body string) []pyField {
 	var fields []pyField
+	level := -1
 	for body != "" {
 		line, restOfBody, _ := strings.Cut(body, "\n")
 		body = restOfBody
+		indent := indentOf(line)
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		parts := strings.SplitN(line, ":", 2)
-		if len(parts) != 2 {
+		if level < 0 {
+			level = indent
+		}
+		key, decl, ok := strings.Cut(line, ":")
+		name := strings.TrimSpace(key)
+		if !ok || indent != level || !validKeyword.MatchString(name) || name == "model_config" {
 			continue
 		}
-		name := strings.TrimSpace(parts[0])
-		typ, rhs, assigned := cutTopLevel(parts[1], '=')
+		typ, rhs, assigned := cutTopLevel(decl, '=')
 		rhs = strings.TrimSpace(rhs)
-		pf := pyField{name: name, typ: strings.TrimSpace(strings.SplitN(typ, "#", 2)[0]), required: !assigned || rhs == "..."}
+		pf := pyField{name: name, typ: strings.TrimSpace(typ), required: !assigned || rhs == "...", defaultValue: literalDefault(rhs)}
+		pf.readMetadata(!assigned)
 		if loc := fieldCall.FindStringIndex(rhs); loc != nil {
 			open := loc[1] - 1
 			args, _ := readBalanced(rhs, open)
@@ -147,8 +159,7 @@ func parseFields(body string) []pyField {
 				}
 			}
 			if len(args) >= 2 && strings.HasSuffix(args, ")") {
-				pf.required = isPydanticFieldRequired(args[1 : len(args)-1])
-				pf.alias = keywordValue(args[1:len(args)-1], "alias")
+				pf.readField(args[1:len(args)-1], true)
 			}
 		}
 		fields = append(fields, pf)
@@ -179,7 +190,7 @@ func buildEndpoints(idx map[string]*pyClass, routes []routeInfo) []ir.Endpoint {
 		}
 		response := &ir.Schema{Type: "object"}
 		if r.responseModel != "" {
-			if sch := modelSchema(idx, strings.TrimSpace(r.responseModel), map[string]bool{}, 0); sch != nil {
+			if sch := modelSchema(idx, strings.TrimSpace(r.responseModel), map[string]bool{}, 0, outputModel); sch != nil {
 				response = sch
 			} else {
 				switch r.responseModel {
@@ -189,7 +200,7 @@ func buildEndpoints(idx map[string]*pyClass, routes []routeInfo) []ir.Endpoint {
 			}
 		}
 		httpstatus.Set(&ep, r.statusCode, response)
-		bindParameters(idx, r.params, &ep)
+		bindParameters(idx, r.params, r.modelDeps, &ep)
 		ep.EnsurePathParams()
 		eps = append(eps, ep)
 	}
@@ -202,13 +213,13 @@ func buildEndpoints(idx map[string]*pyClass, routes []routeInfo) []ir.Endpoint {
 	return eps
 }
 
-func modelSchema(idx map[string]*pyClass, name string, visited map[string]bool, depth int) *ir.Schema {
+func modelSchema(idx map[string]*pyClass, name string, visited map[string]bool, depth int, mode modelMode) *ir.Schema {
 	if depth > maxDepth || name == "" {
 		return nil
 	}
 	name = strings.TrimPrefix(annotationType(name), "typing.")
 	resolve := func(typ string) *ir.Schema {
-		if s := modelSchema(idx, typ, visited, depth+1); s != nil {
+		if s := modelSchema(idx, typ, visited, depth+1, mode); s != nil {
 			return s
 		}
 		return primitive(typ)
@@ -260,22 +271,22 @@ func modelSchema(idx map[string]*pyClass, name string, visited map[string]bool, 
 	visited[canon] = true
 	defer delete(visited, canon)
 	sch := &ir.Schema{Name: pc.name, Type: "object", Properties: map[string]*ir.Schema{}}
-	for _, b := range pc.bases {
-		if p := idx[b]; p != nil {
-			mergeProps(sch, modelSchema(idx, b, visited, depth+1))
+	if pc.split {
+		if mode == outputModel {
+			sch.Name += "-Output"
+		} else {
+			sch.Name += "-Input"
 		}
 	}
 	for _, f := range pc.fields {
-		key := f.name
-		if f.alias != "" {
-			key = f.alias
+		key := f.validation
+		if mode == outputModel {
+			key = f.serialization
 		}
-		prop := modelSchema(idx, f.typ, visited, depth+1)
-		if prop == nil {
-			prop = primitive(f.typ)
-		}
+		prop := resolve(f.typ)
 		// Pydantic v2 treats nullability and the presence of a default independently.
 		prop.Required = f.required
+		prop.Default = f.defaultValue
 		sch.Properties[key] = prop
 	}
 	return sch
@@ -297,18 +308,6 @@ func pythonUnion(types []string, resolve func(string) *ir.Schema) *ir.Schema {
 		s.Name = ""
 	}
 	return s
-}
-
-func mergeProps(dst *ir.Schema, src *ir.Schema) {
-	if dst.Properties == nil {
-		dst.Properties = map[string]*ir.Schema{}
-	}
-	if src == nil || src.Properties == nil {
-		return
-	}
-	for k, v := range src.Properties {
-		dst.Properties[k] = v
-	}
 }
 
 func primitive(t string) *ir.Schema {
@@ -418,7 +417,7 @@ func baseModelName(t string) string {
 
 var modelIdent = regexp.MustCompile(`\b[a-zA-Z_]\w*\b`)
 
-func dirtyModels(idx map[string]*pyClass, dset map[string]bool) map[string]bool {
+func modelDependents(idx map[string]*pyClass) map[string][]string {
 	forward := map[string][]string{}
 	for name, pc := range idx {
 		for _, b := range pc.bases {
@@ -430,17 +429,22 @@ func dirtyModels(idx map[string]*pyClass, dset map[string]bool) map[string]bool 
 			forward[name] = append(forward[name], modelIdent.FindAllString(annotationType(f.typ), -1)...)
 		}
 	}
+	return affected.Reverse(forward)
+}
+
+func dirtyModels(idx map[string]*pyClass, dset map[string]bool) map[string]bool {
 	seeds := map[string]bool{}
 	for n, pc := range idx {
 		if dset[pc.file] {
 			seeds[n] = true
 		}
 	}
-	return affected.Propagate(seeds, affected.Reverse(forward))
+	return affected.Propagate(seeds, modelDependents(idx))
 }
 
 func routeUsesDirtyModels(r routeInfo, affectedNames map[string]bool) bool {
 	names := modelIdent.FindAllString(r.responseModel, -1)
+	names = append(names, r.modelDeps...)
 	for _, ps := range r.params {
 		if _, typ, ok := strings.Cut(ps, ":"); ok {
 			names = append(names, modelIdent.FindAllString(annotationType(typ), -1)...)

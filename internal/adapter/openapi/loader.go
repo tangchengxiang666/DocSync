@@ -405,7 +405,7 @@ func (l *Loader) schemaFrom(v any, visited map[string]bool) *ir.Schema {
 			}
 		}
 	}
-	s := &ir.Schema{Properties: map[string]*ir.Schema{}}
+	s := &ir.Schema{Properties: map[string]*ir.Schema{}, Default: m["default"]}
 	switch t := m["type"].(type) {
 	case string:
 		if t == "file" {
@@ -545,6 +545,9 @@ func (l *Loader) unwrapNullableUnion(parent map[string]any, parts []any, visited
 		}
 	}
 	s := ir.Union(alternatives)
+	if v, ok := parent["default"]; ok {
+		s.Default = v
+	}
 	s.Nullable = s.Nullable || hasNull || parent["nullable"] == true
 	if d, ok := parent["description"].(string); ok && s.Description == "" {
 		s.Description = d

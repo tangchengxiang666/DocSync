@@ -23,9 +23,9 @@ var skipDirs = map[string]bool{
 
 var (
 	reNamedHandler = regexp.MustCompile(`(?:^|,)\s*(?:([a-zA-Z_$][\w$]*)\.)?([a-zA-Z_$][\w$]*)\s*$`)
-	reRouteCall    = codePattern(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(get|post|put|delete|patch|head|options|trace|all)\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]`)
-	reChainRoute   = codePattern(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*route\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*\)`)
-	reUseMount     = codePattern(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*use\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*,`)
+	reRouteCall    = codePattern(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(get|post|put|delete|patch|head|options|trace|all)\s*\(`)
+	reChainRoute   = codePattern(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*route\s*\(`)
+	reUseMount     = codePattern(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*use\s*\(`)
 	reImportDef    = codePattern(`import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+['"]([^'"]+)['"]`)
 	reRequireDef   = codePattern(`(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)`)
 	reQueryDot     = codePattern(`\breq\.query` + propertyRead)
@@ -158,8 +158,8 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 			}
 			// A route registration needs a handler after the path. A single
 			// argument is a getter, including req.get(header) and app.get(setting).
-			comma := skipJSWhitespaceAndComments(content, loc[1])
-			if comma >= len(content) || content[comma] != ',' {
+			paths, comma := routePaths(content, loc[1])
+			if len(paths) == 0 || comma >= len(content) || content[comma] != ',' {
 				continue
 			}
 			handler := skipJSWhitespaceAndComments(content, comma+1)
@@ -168,17 +168,13 @@ func (p *Parser) parseFiles(files []string, filter map[string]bool) (*ir.Contrac
 			}
 			lineIdx += strings.Count(content[last:loc[0]], "\n")
 			last = loc[0]
-			open := loc[0] + strings.IndexByte(content[loc[0]:loc[1]], '(')
-			end := findMatchingParen(content, open)
+			end := scanJSList(content, handler, nil)
 			if end < 0 {
 				continue
 			}
 			method := strings.ToUpper(content[loc[4]:loc[5]])
-			rawPath := content[loc[6]:loc[7]]
-			for _, prefix := range prefixes(recv) {
-				full := ir.JoinPaths(prefix, rawPath)
-				endpoints = append(endpoints, buildExpressEndpoint(f, method, full, content[loc[1]:end], lines, lineIdx))
-			}
+			ep := buildExpressEndpoint(f, method, content[handler:end], lines, lineIdx)
+			endpoints = appendRoutes(endpoints, ep, prefixes(recv), paths)
 		}
 		endpoints = append(endpoints, extractChainedRoutes(f, content, lines, prefixes)...)
 	}
@@ -323,25 +319,10 @@ func bindRequestFields(ep *ir.Endpoint, block string) {
 			if key == "" {
 				continue
 			}
-			if dst[key] == nil {
+			if binding[1] == "body" {
+				bindBodyField(dst, key, sep, value, 0)
+			} else {
 				dst[key] = &ir.Schema{Type: "string"}
-			}
-			// Query strings remain text. For JSON bodies only literal defaults
-			// carry type information, including defaults on renamed bindings.
-			if binding[1] != "body" {
-				continue
-			}
-			if sep == ":" {
-				alias, rhs, ok := strings.Cut(value, "=")
-				if !ok || !jsIdent.MatchString(strings.TrimSpace(alias)) {
-					continue
-				}
-				value = rhs
-			} else if sep != "=" {
-				continue
-			}
-			if schema := jsLiteral(value, 0); schema.Type != "any" {
-				dst[key] = schema
 			}
 		}
 	}
@@ -350,6 +331,46 @@ func bindRequestFields(ep *ir.Endpoint, block string) {
 	}
 	if len(body) > 0 {
 		ep.RequestBody = &ir.Schema{Type: "object", Properties: body}
+	}
+}
+
+// Destructuring binds the original JSON key, even when its local identifier
+// is renamed. Reuse the same object when separate reads select sibling fields.
+func bindBodyField(dst map[string]*ir.Schema, key, sep, value string, depth int) {
+	if key == "" || depth > 48 {
+		return
+	}
+	if dst[key] == nil {
+		dst[key] = &ir.Schema{Type: "string"}
+	}
+	switch sep {
+	case ":":
+		value = value[skipJSWhitespaceAndComments(value, 0):]
+		if strings.HasPrefix(value, "{") {
+			if dst[key].Type != "object" {
+				dst[key] = &ir.Schema{Type: "object", Properties: map[string]*ir.Schema{}}
+			}
+			scanJSList(value, 1, func(part string) {
+				child, op, rhs := jsProperty(part)
+				bindBodyField(dst[key].Properties, child, op, rhs, depth+1)
+			})
+			return
+		}
+		alias, rhs, ok := strings.Cut(value, "=")
+		if !ok || !jsIdent.MatchString(strings.TrimSpace(alias)) {
+			return
+		}
+		value = rhs
+	case "=":
+	default:
+		return
+	}
+	if schema := jsLiteral(value, depth); schema.Type != "any" {
+		if schema.Type == "object" && dst[key].Type == "object" {
+			maps.Copy(dst[key].Properties, schema.Properties)
+		} else {
+			dst[key] = schema
+		}
 	}
 }
 
@@ -383,7 +404,7 @@ func jsLiteral(raw string, depth int) *ir.Schema {
 				props[key] = jsLiteral(value, depth+1)
 			}
 		})
-		if end == len(s)-1 && len(props) > 0 {
+		if end == len(s)-1 && (len(props) > 0 || skipJSWhitespaceAndComments(s, 1) == end) {
 			return &ir.Schema{Type: "object", Properties: props, RequiredFieldsUnknown: true}
 		}
 	case '[':
@@ -474,9 +495,9 @@ func bindHeaders(ep *ir.Endpoint, block string) {
 	}
 }
 
-func buildExpressEndpoint(file, method, rawPath, bodyBlock string, lines []string, lineIdx int) ir.Endpoint {
+func buildExpressEndpoint(file, method, bodyBlock string, lines []string, lineIdx int) ir.Endpoint {
 	ep := ir.Endpoint{
-		Method: method, Path: rawPath,
+		Method:     method,
 		Summary:    extractPrecedingComment(lines, lineIdx),
 		SourceFile: file, Line: lineIdx + 1,
 	}
@@ -532,8 +553,11 @@ func extractChainedRoutes(file, content string, lines []string, prefixes func(st
 		if ignoreReceiver(recv) {
 			continue
 		}
-		rawPath := content[loc[4]:loc[5]]
-		pos := loc[1]
+		paths, pos := routePaths(content, loc[1])
+		if len(paths) == 0 || pos >= len(content) || content[pos] != ')' {
+			continue
+		}
+		pos++
 		for pos < len(content) {
 			pos = skipJSWhitespaceAndComments(content, pos)
 			if pos >= len(content) || content[pos] != '.' {
@@ -557,9 +581,8 @@ func extractChainedRoutes(file, content string, lines []string, prefixes func(st
 			if httpMethod, ok := validExpressChainMethods[methodWord]; ok {
 				bodyBlock := content[pos+1 : argEnd]
 				lineIdx := strings.Count(content[:mStart], "\n")
-				for _, prefix := range prefixes(recv) {
-					out = append(out, buildExpressEndpoint(file, httpMethod, ir.JoinPaths(prefix, rawPath), bodyBlock, lines, lineIdx))
-				}
+				ep := buildExpressEndpoint(file, httpMethod, bodyBlock, lines, lineIdx)
+				out = appendRoutes(out, ep, prefixes(recv), paths)
 			}
 			pos = argEnd + 1
 		}
@@ -596,7 +619,11 @@ type routerMount struct{ receiver, prefix, child string }
 func routerMounts(src string) []routerMount {
 	var out []routerMount
 	for _, m := range reUseMount.indices(src) {
-		parent, prefix := src[m[2]:m[3]], src[m[4]:m[5]]
+		parent := src[m[2]:m[3]]
+		paths, comma := routePaths(src, m[1])
+		if len(paths) == 0 || comma >= len(src) || src[comma] != ',' {
+			continue
+		}
 		// Scan the arguments after the literal mount prefix. Ignore inline
 		// middleware, including identifiers inside nested calls and callbacks.
 		var collect func(string)
@@ -605,11 +632,13 @@ func routerMounts(src string) []routerMount {
 			if strings.HasPrefix(arg, "[") && strings.HasSuffix(arg, "]") {
 				scanJSList(arg, 1, collect)
 			} else if jsIdent.MatchString(arg) {
-				out = append(out, routerMount{parent, prefix, arg})
+				for _, prefix := range paths {
+					out = append(out, routerMount{parent, prefix, arg})
+				}
 			}
 		}
 		start := len(out)
-		if scanJSList(src, m[1], collect) < 0 {
+		if scanJSList(src, comma+1, collect) < 0 {
 			out = out[:start]
 		}
 	}

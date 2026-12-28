@@ -27,6 +27,8 @@ type methodRoute struct {
 	result                                  *typeExpr
 	statusCode, uploadField                 string
 	multiple                                bool
+	versions                                []string
+	configChanged                           bool
 }
 
 type binding struct {
@@ -211,14 +213,14 @@ func buildEndpoints(idx *typeIndex, routes []methodRoute) []ir.Endpoint {
 	}
 	var eps []ir.Endpoint
 	seen := map[string]bool{}
-	for _, r := range expandRouteTemplates(routes) {
+	for _, r := range expandRouteTemplates(idx.applyAppRoutes(routes)) {
 		key := r.method + " " + r.path
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
 		ep := ir.Endpoint{Method: r.method, Path: ir.NormalizeHTTPPath(r.path), Controller: r.controller, MethodName: r.handler, SourceFile: r.file, Line: r.line}
-		res := resolver{index: idx, visiting: map[*typeExpr]bool{}, changed: idx.dirty == nil || idx.dirty[r.file]}
+		res := resolver{index: idx, visiting: map[*typeExpr]bool{}, changed: idx.dirty == nil || idx.dirty[r.file] || r.configChanged}
 		res.bind(r, &ep)
 		var response *ir.Schema
 		if r.result == nil {

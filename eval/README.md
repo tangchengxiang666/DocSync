@@ -30,10 +30,15 @@ go test -v ./eval/...
 go test -count=1 -run 'TestRuntimeContracts|TestDRFPartialUpdate' ./internal/runner
 ```
 
-## 类型解析回归
+## 路由与类型解析回归
 
 下面的用例单独运行，不计入上表的 82 个路由。
 
+- [Express 路由和请求体](../internal/parser/express/arrays_test.go) 检查字符串路径数组、路由挂载和链式注册。嵌套解构按原始 JSON 字段名合并，空对象默认值保留为对象。计算表达式和正则路径不展开。
+- [NestJS 启动配置](../internal/parser/nestjs/bootstrap_test.go) 检查全局前缀、排除项和 URI 版本。解析器按最近的应用入口目录关联控制器，依次拼接全局前缀、版本段和路由。方法版本优先于控制器版本，未指定版本时使用应用默认值。`VERSION_NEUTRAL` 不添加版本段。
+- [NestJS 模块路由](../internal/parser/nestjs/modules_test.go) 检查 `RouterModule.register`、跨文件路由表、嵌套 `children` 和共享控制器。模块路径放在 URI 版本段之后、控制器路径之前。只导入其他模块不会给它的控制器附加前缀。
+- [FastAPI 模型绑定](../internal/parser/fastapi/aliases_test.go) 检查 Pydantic 内置别名生成器、字段别名和继承。输入与输出字段名不同时，分别生成组件和对应的父级引用。`Depends()` 使用模型构造参数，保留可静态确定的标量默认值与必填性。解析器不会执行自定义生成器或默认值工厂。
+- [ASP.NET Core 的 JSON 命名](../internal/parser/aspnet/json_test.go) 检查 MVC 默认的 camelCase、`JsonPropertyName` 别名和显式关闭命名策略的配置。查询参数、表单字段和字典键不套用 JSON 属性命名规则。
 - [NestJS 类型用例](../internal/parser/nestjs/type_resolution_test.go) 对内联对象、别名、泛型、字典和联合类型执行源码解析、OpenAPI 导出与回读，并检查跨文件增量扫描。TypeScript 对象联合允许一个值同时匹配多个分支，因此使用 `anyOf`。查询参数展开时，只有每个分支都要求的字段才标记为必填。
 - [跨框架类型用例](type_shapes_test.go) 检查 FastAPI、Gin 和 Spring 的字典值类型，以及 Express 嵌套响应和解构参数。字典值漂移在报告中用 `.*` 表示，例如 `requestBody.counts.*`。
 - NestJS 枚举用例覆盖字符串值、整数自增、负数、别名和跨文件引用。映射类型覆盖字面量键、`keyof`、`T[K]` 和可选性修饰符。OpenAPI 3.0 的数组只能使用一个 `items` 模式，元组用 `minItems`、`maxItems` 和元素类型的 `anyOf` 表达长度及取值范围，无法约束各位置的类型顺序。
@@ -42,7 +47,7 @@ go test -count=1 -run 'TestRuntimeContracts|TestDRFPartialUpdate' ./internal/run
 - 静态解析支持常见的相对路径导入和具名转导出，无法完整执行 TypeScript 编译器的条件类型推导或运行期计算表达式。
 
 ```bash
-go test -count=1 ./internal/parser/nestjs ./internal/parser/springboot ./internal/parser/express ./internal/diff ./internal/patch ./eval
+go test -count=1 ./internal/parser/nestjs ./internal/parser/fastapi ./internal/parser/springboot ./internal/parser/express ./internal/parser/aspnet ./internal/diff ./internal/patch ./eval
 go test -run '^$' -fuzz '^FuzzTypeExpression$' -fuzztime=15s ./internal/parser/nestjs
 ```
 

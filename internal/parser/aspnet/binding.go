@@ -13,9 +13,10 @@ type queryModel struct {
 }
 
 type bindingIndex struct {
-	models      map[string]*queryModel
-	enums       map[string]enumInfo
-	stringEnums bool
+	models        map[string]*queryModel
+	enums         map[string]enumInfo
+	stringEnums   bool
+	keepJSONNames bool
 }
 
 func newBindingIndex() *bindingIndex {
@@ -28,25 +29,6 @@ var (
 	reBinding   = regexp.MustCompile(`\bFrom(Query|Body|Route|Header|Form|Services|KeyedServices)\b(?:\s*\(\s*Name\s*=\s*"([^"]+)")?`)
 	reRequired  = regexp.MustCompile(`\b(?:Required|BindRequired)\b`)
 )
-
-func (q *bindingIndex) collectProperties(text string) {
-	decls := reModelDecl.FindAllStringSubmatchIndex(text, -1)
-	for i, d := range decls {
-		n := 2
-		if d[n] < 0 {
-			n = 4
-		}
-		name := text[d[n]:d[n+1]]
-		end := len(text)
-		if i+1 < len(decls) {
-			end = decls[i+1][0]
-		}
-		q.models[name] = &queryModel{}
-		for _, m := range reQueryProp.FindAllStringSubmatch(text[d[1]:end], -1) {
-			q.add(name, m[1], m[2], m[3])
-		}
-	}
-}
 
 func (q *bindingIndex) add(model, attrs, typ, name string) {
 	if strings.Contains(attrs, "BindNever") {
@@ -113,7 +95,11 @@ func parameterParts(raw string) (attrs, typ, name string, hasDefault bool) {
 	raw, _, hasDefault = strings.Cut(raw, "=")
 	parts := strings.Fields(raw)
 	if len(parts) >= 2 {
-		typ, name = parts[len(parts)-2], parts[len(parts)-1]
+		name = parts[len(parts)-1]
+		typ = parts[len(parts)-2]
+		if strings.Contains(raw, "<") {
+			typ = strings.Join(parts[:len(parts)-1], "")
+		}
 	}
 	return
 }

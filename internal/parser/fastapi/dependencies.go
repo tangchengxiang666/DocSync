@@ -102,7 +102,7 @@ func dependencyCall(param string) []int {
 
 // Expand statically referenced callables once per route. Skip factories and
 // unresolved dependencies rather than treating the injected value as input.
-func (d dependencyIndex) expand(r *routeInfo, dirty map[string]bool) bool {
+func (d dependencyIndex) expand(r *routeInfo, dirty map[string]bool, models map[string]*pyClass) bool {
 	seen := map[mounts.Node]bool{{File: r.file, Name: r.handler}: true}
 	var expanded []string
 	changed := false
@@ -122,6 +122,9 @@ func (d dependencyIndex) expand(r *routeInfo, dirty map[string]bool) bool {
 			ref := keywordValue(args, "dependency")
 			if ref == "" {
 				ref, _, _ = cutTopLevel(args, ',')
+				if _, _, keyword := cutTopLevel(ref, '='); keyword {
+					ref = ""
+				}
 			}
 			ref = strings.TrimSpace(ref)
 			if ref == "" {
@@ -168,6 +171,9 @@ func (d dependencyIndex) expand(r *routeInfo, dirty map[string]bool) bool {
 					changed = changed || dirty[cls.File]
 					visit(cls.File, d.calls[cls])
 				}
+			} else if model := models[node.Name]; model != nil && model.file == node.File && d.params[node] == nil {
+				// Pydantic synthesizes its constructor from the model's fields.
+				r.modelDeps = append(r.modelDeps, node.Name)
 			} else {
 				visit(node.File, d.params[node])
 			}

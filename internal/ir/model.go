@@ -106,6 +106,7 @@ type Schema struct {
 	Required             bool
 	Description          string
 	Example              string
+	Default              any `json:",omitempty"` // Known JSON literal. Zero, false and "" are valid defaults.
 	Enum                 []string
 	IntegerEnum          []int64
 	MinItems             *int
