@@ -14,7 +14,7 @@ type bodyField struct {
 }
 
 // Only the whole signature tells us whether FastAPI wraps the request body.
-func bindParameters(idx map[string]*pyClass, params []string, ep *ir.Endpoint) {
+func bindParameters(idx map[string]*pyClass, params, modelDeps []string, ep *ir.Endpoint) {
 	var fields []bodyField
 	for _, sig := range params {
 		if field := bindParameter(idx, sig, ep); field != nil {
@@ -28,6 +28,9 @@ func bindParameters(idx map[string]*pyClass, params []string, ep *ir.Endpoint) {
 				}
 			}
 		}
+	}
+	for _, name := range modelDeps {
+		fields = append(fields, bindModelDependency(idx, name, ep)...)
 	}
 	// Multiple dependencies can expose the same external parameter.
 	if len(ep.Parameters) > 1 {
@@ -107,7 +110,7 @@ func bindParameter(idx map[string]*pyClass, sig string, ep *ir.Endpoint) *bodyFi
 			return nil
 		}
 	}
-	sch := modelSchema(idx, typ, map[string]bool{}, 0)
+	sch := modelSchema(idx, typ, map[string]bool{}, 0, inputModel)
 	if sch == nil {
 		sch = primitive(typ)
 	}
@@ -154,6 +157,34 @@ func complexBody(s *ir.Schema) bool {
 		}
 	}
 	return false
+}
+
+// Depends(Model) exposes the generated Python constructor. Unlike Query(Model),
+// it uses a valid constructor alias first and binds non-scalar arguments as bodies.
+func bindModelDependency(idx map[string]*pyClass, name string, ep *ir.Endpoint) []bodyField {
+	var fields []bodyField
+	for _, f := range idx[name].fields {
+		key := f.alias
+		if !validKeyword.MatchString(key) {
+			key = f.validation
+		}
+		if !validKeyword.MatchString(key) {
+			key = f.name
+		}
+		s := modelSchema(idx, f.typ, map[string]bool{}, 0, inputModel)
+		if s == nil {
+			s = primitive(f.typ)
+		}
+		s.Default = f.defaultValue
+		if strings.Contains(ep.Path, "{"+key+"}") {
+			ep.Parameters = append(ep.Parameters, ir.Parameter{Name: key, In: "path", Required: true, Schema: s})
+		} else if complexBody(s) {
+			fields = append(fields, bodyField{name: key, schema: s, required: f.required})
+		} else {
+			ep.Parameters = append(ep.Parameters, ir.Parameter{Name: key, In: "query", Required: f.required, Schema: s})
+		}
+	}
+	return fields
 }
 
 func isUpload(typ string) bool {

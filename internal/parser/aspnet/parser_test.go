@@ -132,7 +132,7 @@ public class BooksController : ControllerBase {
 		if resp == nil || resp.Properties["page_count"] == nil || resp.Properties["book_title"] == nil {
 			t.Fatalf("expected JsonPropertyName fields page_count & book_title, got %+v", resp)
 		}
-		if resp.Properties["Pages"] != nil {
+		if resp.Properties["pages"] != nil {
 			t.Fatalf("unexpected original C# property name Pages when JsonPropertyName is set")
 		}
 	}
@@ -158,14 +158,14 @@ public class ProductsController : ControllerBase {
 		t.Fatalf("unexpected endpoints: %+v", c.Endpoints)
 	}
 	props := c.Endpoints[0].RequestBody.Properties
-	if props["Name"] == nil || props["Name"].Type != "string" || !props["Name"].Required {
-		t.Fatalf("expected required string Name, got %+v", props["Name"])
+	if props["name"] == nil || props["name"].Type != "string" || !props["name"].Required {
+		t.Fatalf("expected required string Name, got %+v", props["name"])
 	}
-	if props["Price"] == nil || props["Price"].Type != "number" || !props["Price"].Required {
-		t.Fatalf("expected required number Price, got %+v", props["Price"])
+	if props["price"] == nil || props["price"].Type != "number" || !props["price"].Required {
+		t.Fatalf("expected required number Price, got %+v", props["price"])
 	}
-	if props["Description"] == nil || props["Description"].Type != "string" || props["Description"].Required || !props["Description"].Nullable {
-		t.Fatalf("expected optional nullable string Description, got %+v", props["Description"])
+	if props["description"] == nil || props["description"].Type != "string" || props["description"].Required || !props["description"].Nullable {
+		t.Fatalf("expected optional nullable string Description, got %+v", props["description"])
 	}
 }
 
@@ -233,7 +233,7 @@ public class SearchController : ControllerBase {
 				t.Errorf("record %v", got)
 			}
 		case "Bare":
-			if len(got) != 0 || ep.RequestBody == nil || ep.RequestBody.Properties["Text"] == nil {
+			if len(got) != 0 || ep.RequestBody == nil || ep.RequestBody.Properties["text"] == nil {
 				t.Errorf("unexpected implicit binding %+v", ep)
 			}
 		case "Simple":

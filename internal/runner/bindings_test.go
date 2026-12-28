@@ -141,7 +141,8 @@ func TestBindingASPNET(t *testing.T) {
 		}
 	}
 	body := operation(t, c, "POST", "/api/N/body").RequestBody
-	if body == nil || body.Properties["Paint"].Type != "integer" || !body.Properties["Other"].Nullable {
+	if body == nil || body.Properties["paint"] == nil || body.Properties["paint"].Type != "integer" ||
+		body.Properties["other"] == nil || !body.Properties["other"].Nullable {
 		t.Error("incorrect JSON enum")
 	}
 	assertStatus(t, operation(t, c, "POST", "/api/N/created"), "201")
@@ -379,7 +380,8 @@ public class ApiController : ControllerBase {
  public void Add([FromBody] Input x) {}
 }`})
 	body := operation(t, c, "POST", "/test").RequestBody
-	if body == nil || body.Properties["Display"].Type != "string" || body.Properties["Raw"].Type != "integer" {
+	if body == nil || body.Properties["display"] == nil || body.Properties["display"].Type != "string" ||
+		body.Properties["raw"] == nil || body.Properties["raw"].Type != "integer" {
 		t.Fatalf("converter leaked: %+v", body)
 	}
 }

@@ -9,8 +9,11 @@ import (
 )
 
 type typeIndex struct {
-	dirty map[string]bool
-	files map[string]*tsFile
+	dirty         map[string]bool
+	files         map[string]*tsFile
+	apps          map[string]*appRoutes
+	registrations []moduleRegistration
+	controllers   map[*tsType]reader
 	// Only fall back to unqualified lookups if the name is unambiguous.
 	unique map[string]*tsType
 }
@@ -18,6 +21,7 @@ type typeIndex struct {
 type tsFile struct {
 	types   map[string]*tsType
 	imports map[string]importRef
+	arrays  map[string]reader
 }
 
 type importRef struct{ module, name string }
@@ -31,6 +35,9 @@ func (idx *typeIndex) parseFile(src, file string) []methodRoute {
 	idx.files[file] = f
 	var routes []methodRoute
 	p := lex(src)
+	if strings.Contains(src, "setGlobalPrefix") || strings.Contains(src, "enableVersioning") || strings.Contains(src, "NestFactory") {
+		idx.readAppRoutes(file, p)
+	}
 	for p.peek() != "" {
 		ds := p.decorators()
 		exported := p.take("export")
@@ -42,6 +49,9 @@ func (idx *typeIndex) parseFile(src, file string) []methodRoute {
 		isDefault := p.take("default")
 		p.take("abstract")
 		switch p.peek() {
+		case "const":
+			p.next()
+			f.readArray(p)
 		case "import":
 			p.next()
 			f.readImport(&p)
@@ -86,10 +96,24 @@ func (idx *typeIndex) parseFile(src, file string) []methodRoute {
 					continue
 				}
 				body := p.group()
+				if mod, ok := ds.find("Module"); ok {
+					if idx.controllers == nil {
+						idx.controllers = make(map[*tsType]reader)
+					}
+					idx.controllers[t] = mod.option("controllers")
+				}
 				args, _ := ds.find("Controller")
 				prefixes := decoratorPaths(args)
+				var versions []string
+				if args.peek() == "{" {
+					versions = versionList(args.option("version"))
+				}
 				t.body = body.members(0, func(handler string, md decorators, params reader, result *typeExpr) {
 					r, paths := methodInfo(t.name, handler, file, md, params, result)
+					r.versions = versions
+					if v, ok := md.find("Version"); ok {
+						r.versions = versionList(v)
+					}
 					for _, prefix := range prefixes {
 						for _, path := range paths {
 							r.path = ir.JoinPaths(prefix, path)
@@ -116,6 +140,9 @@ func (idx *typeIndex) parseFile(src, file string) []methodRoute {
 		default:
 			p.group()
 		}
+	}
+	if strings.Contains(src, "register") {
+		idx.readRegistrations(file, p.tokens)
 	}
 	return routes
 }
@@ -156,21 +183,30 @@ func (f *tsFile) readImport(p *reader) {
 }
 
 func (res *resolver) lookup(file, name string) *tsType {
+	file, name = res.symbol(file, name)
+	if file == "" {
+		return nil
+	}
+	if t := res.index.files[file].types[name]; t != nil {
+		return t
+	}
+	return res.index.unique[name]
+}
+
+// Route tables and class references follow the same import and re-export chain.
+func (res *resolver) symbol(file, name string) (string, string) {
 	idx := res.index
 	// Bound re-export chains, including cycles between index files.
 	for depth := 0; depth < maxDepth; depth++ {
 		f := idx.files[file]
 		if f == nil {
-			return nil
+			break
 		}
 		res.changed = res.changed || idx.dirty[file]
-		if t := f.types[name]; t != nil {
-			return t
-		}
 		local, member, _ := strings.Cut(name, ".")
 		ref, ok := f.imports[local]
 		if !ok {
-			return idx.unique[name]
+			return file, name
 		}
 		name = ref.name
 		if name == "*" {
@@ -180,7 +216,7 @@ func (res *resolver) lookup(file, name string) *tsType {
 			if name == "default" {
 				name = local
 			}
-			return idx.unique[name]
+			return file, name
 		}
 		path := filepath.Join(filepath.Dir(file), strings.TrimSuffix(ref.module, ".js"))
 		file = ""
@@ -192,5 +228,5 @@ func (res *resolver) lookup(file, name string) *tsType {
 			}
 		}
 	}
-	return nil
+	return "", ""
 }

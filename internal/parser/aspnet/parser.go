@@ -38,12 +38,7 @@ var (
 	reHttpVerb      = regexp.MustCompile(`\[(HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch|HttpHead|HttpOptions)(?:\(\s*@?"([^"]*)"\s*\))?\]`)
 	reClassDecl     = regexp.MustCompile(`(?:public|internal)\s+(?:(?:static|abstract|partial|sealed)\s+)*class\s+([A-Za-z_][A-Za-z0-9_]*)`)
 	reRecordDecl    = regexp.MustCompile(`(?:public|internal)\s+(?:(?:partial|sealed|abstract)\s+)*record\s+(?:class\s+)?([A-Za-z_][A-Za-z0-9_]*)`)
-	reActionResult  = regexp.MustCompile(`ActionResult\s*<\s*([A-Za-z_][A-Za-z0-9_?<>\[\]]+)\s*>`)
-	reTaskResult    = regexp.MustCompile(`Task\s*<\s*([A-Za-z_][A-Za-z0-9_?<>\[\]]+)\s*>`)
-	reValueTask     = regexp.MustCompile(`ValueTask\s*<\s*([A-Za-z_][A-Za-z0-9_?<>\[\]]+)\s*>`)
-	reProp          = regexp.MustCompile(`(?:\[Required\]\s*)?(?:public\s+)?([A-Za-z_][A-Za-z0-9_?<>\[\]]+)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{\s*get`)
-	reListType      = regexp.MustCompile(`(?:List|IEnumerable)<\s*([A-Za-z_][A-Za-z0-9_]+)\s*>`)
-	reJsonPropName  = regexp.MustCompile(`\[(?:JsonPropertyName|JsonProperty)\s*\(\s*"([^"]+)"\s*\)\]`)
+	reJSONResult    = regexp.MustCompile(`\b(?:ActionResult|Task|ValueTask)\s*<`)
 )
 
 type Parser struct{}
@@ -107,6 +102,9 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 		}
 		sources[f] = source.CSharp(string(b))
 		queries.collectEnums(sources[f])
+		if queries.collectJSONOptions(sources[f]) && dirty[pathnorm.FileKey(f)] {
+			dirty = nil
+		}
 	}
 	for _, f := range files {
 		parseModels(sources[f], models, queries)
@@ -123,61 +121,31 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 }
 
 func parseModels(text string, models map[string]*ir.Schema, queries *bindingIndex) {
-	// JSON aliases and query binding names are independent in ASP.NET Core.
-	queries.collectProperties(text)
-	lines := strings.Split(text, "\n")
-	cur := ""
-	pendingJSONName := ""
-	var pendingConverter string
-	for i, line := range lines {
-		trim := strings.TrimSpace(line)
-		if m := reClassDecl.FindStringSubmatch(trim); m != nil {
-			cur = cleanType(m[1])
-			pendingJSONName = ""
-			models[cur] = &ir.Schema{Type: "object", Name: cur, Properties: map[string]*ir.Schema{}}
-			for _, pm := range reProp.FindAllStringSubmatch(trim, -1) {
-				models[cur].Properties[pm[2]] = queries.wireType(pm[1], true, trim)
-			}
-			continue
+	decls := reModelDecl.FindAllStringSubmatchIndex(text, -1)
+	for i, d := range decls {
+		n := 2
+		if d[n] < 0 {
+			n = 4
 		}
-		if m := reRecordDecl.FindStringSubmatch(trim); m != nil {
-			cur = cleanType(m[1])
-			pendingJSONName = ""
-			models[cur] = &ir.Schema{Type: "object", Name: cur, Properties: map[string]*ir.Schema{}}
-			parseRecordPrimaryCtor(lines, i, models[cur], queries)
-			for _, pm := range reProp.FindAllStringSubmatch(trim, -1) {
-				models[cur].Properties[pm[2]] = queries.wireType(pm[1], true, trim)
-			}
-			continue
+		name := text[d[n]:d[n+1]]
+		end := len(text)
+		if i+1 < len(decls) {
+			end = decls[i+1][0]
 		}
-		if cur != "" {
-			inlineJSONName := ""
-			if jm := reJsonPropName.FindStringSubmatch(trim); jm != nil {
-				inlineJSONName = jm[1]
-			}
-			pms := reProp.FindAllStringSubmatch(trim, -1)
-			if len(pms) == 0 {
-				if enumConverter.MatchString(trim) {
-					pendingConverter = trim
-				}
-				if inlineJSONName != "" {
-					pendingJSONName = inlineJSONName
-				}
-				continue
-			}
-			for idx, pm := range pms {
-				propName := pm[2]
-				if idx == 0 {
-					if inlineJSONName != "" {
-						propName = inlineJSONName
-					} else if pendingJSONName != "" {
-						propName = pendingJSONName
-					}
-					pendingJSONName = ""
-				}
-				models[cur].Properties[propName] = queries.wireType(pm[1], true, pendingConverter+trim)
-				pendingConverter = ""
-			}
+		body := text[d[1]:end]
+		model := &ir.Schema{Type: "object", Name: name, Properties: map[string]*ir.Schema{}}
+		models[name] = model
+		queries.models[name] = &queryModel{}
+		if n == 4 {
+			parseRecordPrimaryCtor(strings.TrimSpace(body), model, queries)
+		}
+		// Query and form binding use CLR names and their own attributes.
+		for _, m := range reQueryProp.FindAllStringSubmatch(body, -1) {
+			queries.add(name, m[1], m[2], m[3])
+		}
+		for _, m := range jsonProperty.FindAllStringSubmatch(body, -1) {
+			attrs, typ, field := m[1], m[2], m[3]
+			model.Properties[queries.jsonName(field, attrs)] = queries.wireType(typ, true, attrs)
 		}
 	}
 }
@@ -217,8 +185,7 @@ func parseControllerFile(file, text string, models map[string]*ir.Schema, querie
 			if args != "" {
 				bindParameters(&ep, args, apiController, models, queries)
 			}
-			resp := responseSchema(sigLine, models)
-			queries.resolveEnums(resp, true, "")
+			resp := responseSchema(sigLine, models, queries)
 			codes := actionStatusCodes(lines, i)
 			if len(codes) == 0 {
 				httpstatus.Set(&ep, "", resp)
@@ -241,23 +208,13 @@ func parseControllerFile(file, text string, models map[string]*ir.Schema, querie
 	return append(routes, optional...)
 }
 
-func responseSchema(sig string, models map[string]*ir.Schema) *ir.Schema {
-	for _, re := range []*regexp.Regexp{reActionResult, reTaskResult, reValueTask} {
-		if m := re.FindStringSubmatch(sig); m != nil {
-			return typeToSchema(unwrapTypeGenerics(m[1]), models)
+func responseSchema(sig string, models map[string]*ir.Schema, queries *bindingIndex) *ir.Schema {
+	if loc := reJSONResult.FindStringIndex(sig); loc != nil {
+		if inner, ok := genericInner(sig, loc[1]); ok {
+			return queries.bodySchema(unwrapTypeGenerics(inner), models)
 		}
 	}
 	return nil
-}
-
-func typeToSchema(name string, models map[string]*ir.Schema) *ir.Schema {
-	if m := reListType.FindStringSubmatch(name); m != nil {
-		return &ir.Schema{Type: "array", Items: typeToSchema(m[1], models)}
-	}
-	if sch := models[name]; sch != nil {
-		return cloneSch(sch)
-	}
-	return csTypeSchema(name)
 }
 
 func mergePathParam(params []ir.Parameter, name string, sch *ir.Schema) []ir.Parameter {
@@ -301,8 +258,21 @@ func csTypeSchema(raw string) *ir.Schema {
 	if elem, ok := strings.CutSuffix(raw, "[]"); ok {
 		return &ir.Schema{Type: "array", Items: csTypeSchema(elem), Nullable: nullable}
 	}
-	if m := reListType.FindStringSubmatch(raw); m != nil {
-		return &ir.Schema{Type: "array", Items: csTypeSchema(m[1]), Nullable: nullable}
+	if open := strings.IndexByte(raw, '<'); open >= 0 {
+		if inner, ok := genericInner(raw, open+1); ok {
+			container := strings.TrimSpace(raw[:open])
+			if i := strings.LastIndexByte(container, '.'); i >= 0 {
+				container = container[i+1:]
+			}
+			switch container {
+			case "List", "IEnumerable", "IList", "ICollection", "IReadOnlyList", "IReadOnlyCollection", "HashSet":
+				return &ir.Schema{Type: "array", Items: csTypeSchema(inner), Nullable: nullable}
+			case "Dictionary", "IDictionary", "IReadOnlyDictionary":
+				if args := splitTopLevelCommas(inner); len(args) == 2 {
+					return &ir.Schema{Type: "object", AdditionalProperties: csTypeSchema(args[1]), Nullable: nullable}
+				}
+			}
+		}
 	}
 	switch raw {
 	case "IFormFile", "Microsoft.AspNetCore.Http.IFormFile":
@@ -368,7 +338,7 @@ func unwrapTypeGenerics(t string) string {
 			break
 		}
 	}
-	if i := strings.LastIndex(t, "."); i >= 0 {
+	if i := strings.LastIndex(t, "."); i >= 0 && !strings.Contains(t, "<") {
 		t = t[i+1:]
 	}
 	return strings.TrimSpace(t)
@@ -394,24 +364,6 @@ func cleanType(t string) string {
 	return unwrapTypeGenerics(t)
 }
 
-func cloneSch(s *ir.Schema) *ir.Schema {
-	if s == nil {
-		return nil
-	}
-	cp := *s
-	if len(s.Properties) > 0 {
-		cp.Properties = map[string]*ir.Schema{}
-		for k, v := range s.Properties {
-			if v == nil {
-				continue
-			}
-			c := *v
-			cp.Properties[k] = &c
-		}
-	}
-	return &cp
-}
-
 func dedupe(eps []ir.Endpoint) []ir.Endpoint {
 	seen := map[string]bool{}
 	var out []ir.Endpoint
@@ -432,22 +384,13 @@ func dedupe(eps []ir.Endpoint) []ir.Endpoint {
 	return out
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // parseRecordPrimaryCtor extracts positional record parameters, e.g.:
 // public record CreateProductDto(string Name, decimal Price, string? Description);
-func parseRecordPrimaryCtor(lines []string, startIdx int, model *ir.Schema, queries *bindingIndex) {
-	decl := strings.Join(lines[startIdx:min(startIdx+16, len(lines))], " ")
-	open := strings.IndexAny(decl, "({;")
-	if open < 0 || decl[open] != '(' {
+func parseRecordPrimaryCtor(decl string, model *ir.Schema, queries *bindingIndex) {
+	if !strings.HasPrefix(decl, "(") {
 		return
 	}
-	raw, ok := parameterList(decl[open:])
+	raw, ok := parameterList(decl)
 	if !ok {
 		return
 	}
@@ -457,9 +400,7 @@ func parseRecordPrimaryCtor(lines []string, startIdx int, model *ir.Schema, quer
 			continue
 		}
 		queries.add(model.Name, attrs, typ, name)
-		if jm := reJsonPropName.FindStringSubmatch(attrs); jm != nil {
-			name = jm[1]
-		}
+		name = queries.jsonName(name, attrs)
 		sch := queries.wireType(typ, true, attrs)
 		sch.Nullable = strings.HasSuffix(typ, "?")
 		sch.Required = !sch.Nullable && !hasDefault

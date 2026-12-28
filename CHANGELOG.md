@@ -2,6 +2,17 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.8.1] - 2026-12-28
+
+### Fixed
+- Express expands literal path arrays in route registrations, chained routes and router mounts. Empty object defaults, renamed bindings and nested `req.body` destructuring retain their object shapes.
+- NestJS combines global prefixes, URI versions, `RouterModule.register` paths and controller routes. Module trees, shared controllers, route exclusions and changes to imported route tables are covered by regression tests.
+- FastAPI respects Pydantic's built-in alias generators and separate validation and serialization aliases, including nested models. Pydantic dependencies declared with `Depends()` or `Annotated` expose their constructor parameters with required flags and known scalar defaults.
+- ASP.NET Core MVC uses web-default camelCase for JSON properties and respects `JsonPropertyName` and explicit MVC naming settings. Query and form bindings keep their own field names.
+
+### Compatibility
+- An existing spec using CLR property names may now show differences against the default MVC JSON contract. Dynamic route expressions, custom alias generators and default factories are not executed during static analysis.
+
 ## [v0.8.0] - 2026-12-26
 
 ### Added

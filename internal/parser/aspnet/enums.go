@@ -43,6 +43,10 @@ func (q *bindingIndex) resolveEnums(s *ir.Schema, jsonBody bool, attrs string) {
 	if s == nil {
 		return
 	}
+	if s.AdditionalProperties != nil {
+		q.resolveEnums(s.AdditionalProperties, jsonBody, attrs)
+		return
+	}
 	if s.Type == "array" {
 		q.resolveEnums(s.Items, jsonBody, attrs)
 		return
@@ -66,15 +70,5 @@ func (q *bindingIndex) wireType(typ string, jsonBody bool, attrs string) *ir.Sch
 }
 
 func (q *bindingIndex) bodySchema(typ string, models map[string]*ir.Schema) *ir.Schema {
-	s := q.wireType(typ, true, "")
-	inner := s
-	for inner != nil && inner.Type == "array" {
-		inner = inner.Items
-	}
-	if inner != nil && inner.Name != "" && models[inner.Name] != nil {
-		nullable := inner.Nullable
-		*inner = *cloneSch(models[inner.Name])
-		inner.Nullable = nullable
-	}
-	return s
+	return expandJSON(q.wireType(typ, true, ""), models)
 }

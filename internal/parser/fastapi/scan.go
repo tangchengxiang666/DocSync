@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/tangchengxiang666/DocSync/internal/parser/pymounts"
 	"github.com/tangchengxiang666/DocSync/internal/parser/source"
 )
 
@@ -42,6 +43,7 @@ func pathnormFile(path string) string {
 }
 
 func parseAllClasses(src, file string, raw map[string]*pyClass) {
+	imports := pymounts.ParseImports(src)
 	for _, m := range classRe.FindAllStringSubmatchIndex(src, -1) {
 		name := src[m[2]:m[3]]
 		basesRaw := src[m[4]:m[5]]
@@ -53,6 +55,7 @@ func parseAllClasses(src, file string, raw map[string]*pyClass) {
 			}
 		}
 		body := extractIndentedBlock(src, m[1])
+		pc.generator = readGenerator(body, basesRaw, imports)
 		pc.fields = parseFields(body)
 		raw[name] = pc
 	}

@@ -1003,9 +1003,9 @@ public class CreateOrderDto {
                   "items": {
                     "type": "object",
                     "properties": {
-                      "Id": {"type": "integer"},
-                      "Sku": {"type": "string"},
-                      "Qty": {"type": "integer"}
+                      "id": {"type": "integer"},
+                      "sku": {"type": "string"},
+                      "qty": {"type": "integer"}
                     }
                   }
                 }
@@ -1021,8 +1021,8 @@ public class CreateOrderDto {
               "schema": {
                 "type": "object",
                 "properties": {
-                  "Sku": {"type": "string"},
-                  "Qty": {"type": "string"}
+                  "sku": {"type": "string"},
+                  "qty": {"type": "string"}
                 }
               }
             }
@@ -1036,9 +1036,9 @@ public class CreateOrderDto {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "Id": {"type": "integer"},
-                    "Sku": {"type": "string"},
-                    "Qty": {"type": "integer"}
+                    "id": {"type": "integer"},
+                    "sku": {"type": "string"},
+                    "qty": {"type": "integer"}
                   }
                 }
               }
@@ -1058,9 +1058,9 @@ public class CreateOrderDto {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "Id": {"type": "integer"},
-                    "Sku": {"type": "string"},
-                    "Qty": {"type": "integer"}
+                    "id": {"type": "integer"},
+                    "sku": {"type": "string"},
+                    "qty": {"type": "integer"}
                   }
                 }
               }
@@ -1075,7 +1075,7 @@ public class CreateOrderDto {
             "application/json": {
               "schema": {
                 "type": "object",
-                "properties": {"Sku": {"type": "string"}, "Qty": {"type": "integer"}}
+                "properties": {"sku": {"type": "string"}, "qty": {"type": "integer"}}
               }
             }
           }
@@ -1088,9 +1088,9 @@ public class CreateOrderDto {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "Id": {"type": "integer"},
-                    "Sku": {"type": "string"},
-                    "Qty": {"type": "integer"}
+                    "id": {"type": "integer"},
+                    "sku": {"type": "string"},
+                    "qty": {"type": "integer"}
                   }
                 }
               }
@@ -1114,9 +1114,9 @@ public class CreateOrderDto {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "Id": {"type": "integer"},
-                    "Sku": {"type": "string"},
-                    "Qty": {"type": "integer"}
+                    "id": {"type": "integer"},
+                    "sku": {"type": "string"},
+                    "qty": {"type": "integer"}
                   }
                 }
               }
@@ -1137,7 +1137,7 @@ public class CreateOrderDto {
 			"POST /api/Orders/{id}/refund",
 		},
 		expectedDrifts: []string{
-			"POST /api/Orders:type_changed:requestBody.Qty",
+			"POST /api/Orders:type_changed:requestBody.qty",
 			"POST /api/Orders/{id}/refund:missing_in_doc:endpoint",
 		},
 	}
