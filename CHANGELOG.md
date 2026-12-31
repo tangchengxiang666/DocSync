@@ -2,6 +2,13 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.8.3] - 2026-12-31
+
+### Fixed
+- FastAPI routes declaring `PlainTextResponse` or `HTMLResponse` now export string responses under `text/plain` or `text/html`. OpenAPI import, export and patch generation retain the selected media type per status code. Bodyless responses stay bodyless.
+- Flask now separates request inputs, response fields and status codes for views that branch on `request.method`. Literal comparisons, membership tests and early returns keep fields from leaking between methods. Dynamic conditions retain potentially reachable branches.
+- ASP.NET Core now omits unconditional `[JsonIgnore]` properties from JSON requests and responses, including nested DTOs and positional records. Conditional fields stay visible when they can appear on the wire. Query and form binding remain independent.
+
 ## [v0.8.2] - 2026-12-31
 
 ### Fixed

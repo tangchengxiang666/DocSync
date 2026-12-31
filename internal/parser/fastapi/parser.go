@@ -1,6 +1,7 @@
 package fastapi
 
 import (
+	"cmp"
 	"regexp"
 	"sort"
 	"strings"
@@ -45,6 +46,7 @@ type routeInfo struct {
 	path          string
 	routerVar     string
 	responseModel string
+	responseMedia string
 	statusCode    string
 	dependencies  []string
 	modelDeps     []string
@@ -234,7 +236,11 @@ func buildEndpoints(idx map[string]*pyClass, routes []routeInfo) []ir.Endpoint {
 			Line:       r.line,
 		}
 		response := &ir.Schema{Type: "object"}
-		if r.responseModel != "" {
+		if r.responseMedia != "" {
+			// A text response class determines the wire type even when the
+			// handler has an object annotation or no annotation at all.
+			response = &ir.Schema{Type: "string"}
+		} else if r.responseModel != "" {
 			if sch := modelSchema(idx, strings.TrimSpace(r.responseModel), map[string]bool{}, 0, outputModel); sch != nil {
 				response = sch
 			} else {
@@ -244,7 +250,9 @@ func buildEndpoints(idx map[string]*pyClass, routes []routeInfo) []ir.Endpoint {
 				}
 			}
 		}
-		httpstatus.Set(&ep, r.statusCode, response)
+		code := cmp.Or(r.statusCode, "200")
+		httpstatus.Set(&ep, code, response)
+		ep.SetResponseContentType(code, r.responseMedia)
 		bindParameters(idx, r.params, r.modelDeps, &ep)
 		ep.EnsurePathParams()
 		eps = append(eps, ep)
