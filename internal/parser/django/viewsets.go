@@ -11,7 +11,10 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/parser/pymounts"
 )
 
-type viewAction struct{ method, suffix, action string }
+type viewAction struct {
+	method, suffix, action string
+	custom                 *actionSource
+}
 type viewClass struct {
 	bases      []string
 	methods    map[string][]viewAction
@@ -35,9 +38,9 @@ var (
 	actionMethods   = regexp.MustCompile(`\bmethods\s*=\s*[\[(]([^\])]+)[\])]`)
 	actionPath      = regexp.MustCompile(`\burl_path\s*=\s*r?['"]([^'"]+)['"]`)
 	standardActions = []viewAction{
-		{"GET", "", "list"}, {"GET", "{pk}", "retrieve"},
-		{"POST", "", "create"}, {"PUT", "{pk}", "update"},
-		{"PATCH", "{pk}", "partial_update"}, {"DELETE", "{pk}", "destroy"},
+		{"GET", "", "list", nil}, {"GET", "{pk}", "retrieve", nil},
+		{"POST", "", "create", nil}, {"PUT", "{pk}", "update", nil},
+		{"PATCH", "{pk}", "partial_update", nil}, {"DELETE", "{pk}", "destroy", nil},
 	}
 )
 
@@ -103,7 +106,9 @@ func readViewClass(body string) viewClass {
 			// An undecorated override also hides an inherited @action.
 			cls.methods[d[1]] = nil
 			if pending != "" {
-				cls.methods[d[1]] = extraActions(d[1], pending)
+				var custom *actionSource
+				custom, body = readAction(pending, trim, body, indent)
+				cls.methods[d[1]] = extraActions(d[1], pending, custom)
 			}
 		}
 		if ser := reSerClass.FindStringSubmatch(trim); ser != nil {
@@ -175,6 +180,7 @@ func (idx viewIndex) resolve(file, ref string) mounts.Node {
 
 type viewSet struct {
 	actions    []viewAction
+	defaults   map[string]bool
 	serializer string
 	changed    bool
 }
@@ -193,12 +199,13 @@ var genericHTTP = map[string][]string{
 
 type resolvedView struct {
 	methods                     map[string][]viewAction
+	defaults                    map[string]bool // handlers supplied by DRF, not overridden by the application
 	attrs                       map[string]string
 	changed, api, list, partial bool
 }
 
 func (idx viewIndex) inherited(file, ref string, dirty map[string]bool) resolvedView {
-	var v resolvedView
+	v := resolvedView{defaults: map[string]bool{}}
 	seen := map[mounts.Node]bool{}
 	methods := map[string][]viewAction{}
 	attrs := map[string]string{}
@@ -212,6 +219,7 @@ func (idx viewIndex) inherited(file, ref string, dirty map[string]bool) resolved
 		for _, method := range handlers {
 			if _, set := methods[method]; !set {
 				methods[method] = nil
+				v.defaults[method] = true
 				if method == "patch" {
 					v.partial = true
 				}
@@ -247,6 +255,7 @@ func (idx viewIndex) inherited(file, ref string, dirty map[string]bool) resolved
 				for _, method := range standard {
 					if _, set := methods[method]; !set {
 						methods[method] = nil
+						v.defaults[method] = true
 					}
 				}
 			} else if name != "ViewSet" && name != "GenericViewSet" {
@@ -282,7 +291,7 @@ func (v resolvedView) handlers() []string {
 func (idx viewIndex) routes(file, ref string, dirty map[string]bool) viewSet {
 	v := idx.inherited(file, ref, dirty)
 	methods, attrs := v.methods, v.attrs
-	vs := viewSet{serializer: attrs["serializer_class"], changed: v.changed}
+	vs := viewSet{serializer: attrs["serializer_class"], changed: v.changed, defaults: v.defaults}
 	lookup := cmp.Or(attrs["lookup_url_kwarg"], attrs["lookup_field"], "pk")
 	for _, action := range standardActions {
 		if _, ok := methods[action.action]; ok {
@@ -334,7 +343,7 @@ func allowedMethods(value string) map[string]bool {
 	return methods
 }
 
-func extraActions(name, decorator string) []viewAction {
+func extraActions(name, decorator string, custom *actionSource) []viewAction {
 	path := name
 	if m := actionPath.FindStringSubmatch(decorator); m != nil {
 		path = m[1]
@@ -348,7 +357,7 @@ func extraActions(name, decorator string) []viewAction {
 	}
 	var actions []viewAction
 	for _, method := range methods {
-		actions = append(actions, viewAction{method, path, name})
+		actions = append(actions, viewAction{method, path, name, custom})
 	}
 	return actions
 }

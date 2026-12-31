@@ -950,6 +950,13 @@ class OrderSerializer(serializers.Serializer):
 			"POST /drf/orders:required_changed:requestBody.qty",
 			"PUT /drf/orders/{pk}:required_changed:requestBody.qty",
 			"PATCH /drf/orders/{pk}:required_changed:requestBody.sku",
+			// The fixture documents descriptions only. The standard DRF
+			// mixins return serialized orders for all operations but destroy.
+			"GET /drf/orders:missing_in_doc:response.200",
+			"POST /drf/orders:missing_in_doc:response.201",
+			"GET /drf/orders/{pk}:missing_in_doc:response.200",
+			"PUT /drf/orders/{pk}:missing_in_doc:response.200",
+			"PATCH /drf/orders/{pk}:missing_in_doc:response.200",
 		},
 	}
 }

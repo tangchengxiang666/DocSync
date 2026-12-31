@@ -1,6 +1,6 @@
 # DocSync Accuracy Benchmark (`eval/`)
 
-本目录的准确度评测集包含 **9 个套件、82 个路由、25 条预期漂移**，用于验证各解析器与 Diff 引擎的精确率、召回率和 F1。一个路由可以同时存在类型和必填性等多条漂移。Express 套件中的 `GET /catalog/products` 返回数组，Swagger 2.0 声明为对象，计为一条响应类型漂移。
+本目录的准确度评测集包含 **9 个套件、82 个路由、30 条预期漂移**，用于验证各解析器与 Diff 引擎的精确率、召回率和 F1。一个路由可以同时存在类型和必填性等多条漂移。Express 套件中的 `GET /catalog/products` 返回数组，Swagger 2.0 声明为对象，计为一条响应类型漂移。DRF 订单示例的文档只写了响应描述，缺少列表、创建、详情、完整更新和局部更新这 5 个操作的响应结构。删除操作返回 204，无需响应体。
 
 ## 评测覆盖范围
 
@@ -24,7 +24,7 @@
 go test -v ./eval/...
 ```
 
-另有一组[框架行为回归测试](../internal/runner/runtime_contract_test.go)，覆盖 8 个框架的 37 个操作。测试分别用全量扫描、源码相对路径和绝对路径进行导出，并核对接口集合、参数、关键字段和响应码。这些期望来自框架路由表、请求实测或原生 API 描述，CI 使用固定样例，无需启动框架。更新期望时应重新验证框架行为，避免直接复制 DocSync 的导出结果。
+另有一组[框架行为回归测试](../internal/runner/runtime_contract_test.go)，覆盖 8 个框架的 50 个操作，包括 DRF 普通序列化器、自定义动作和 Gin 重定向。测试分别用全量扫描、源码相对路径和绝对路径进行导出，并核对接口集合、参数、关键字段和响应码。这些期望来自框架路由表、请求实测或原生 API 描述，CI 使用固定样例，无需启动框架。更新期望时应重新验证框架行为，避免直接复制 DocSync 的导出结果。
 
 ```bash
 go test -count=1 -run 'TestRuntimeContracts|TestDRFPartialUpdate' ./internal/runner

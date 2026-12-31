@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/ir"
+	"github.com/tangchengxiang666/DocSync/internal/parser/httpstatus"
 	"github.com/tangchengxiang666/DocSync/internal/parser/pathnorm"
 )
 
@@ -174,29 +175,42 @@ func partialInput(s *ir.Schema) *ir.Schema {
 	return &out
 }
 
-func (s *serializer) bind(ep *ir.Endpoint, list, partial bool) {
+type serializerUse struct {
+	standard, list, partial bool
+}
+
+func (s *serializer) bind(ep *ir.Endpoint, use serializerUse) {
+	if ep.Method == "DELETE" {
+		if use.standard {
+			httpstatus.Set(ep, "204", nil)
+		}
+		return
+	}
 	if s == nil {
 		return
 	}
 	if methodAllowsBody(ep.Method) {
-		if partial {
+		if use.partial {
 			ep.RequestBody = partialInput(s.input)
 		} else {
 			ep.RequestBody = cloneSch(s.input)
 		}
 	}
-	// An undirected serializer alone is not evidence of a response body.
-	// Keep request-only contracts unchanged when no output intent is declared.
-	if (!s.directional && !s.nested) || ep.Method == "DELETE" || len(s.output.Properties) == 0 {
+	// DRF's standard mixins return serializer.data even when input and
+	// output fields are identical. Do not assume that for a custom handler.
+	if !use.standard && !s.directional && !s.nested {
+		return
+	}
+	if len(s.output.Properties) == 0 && !s.directional {
 		return
 	}
 	out := cloneSch(s.output)
-	if list {
+	if use.list {
 		out = &ir.Schema{Type: "array", Items: out}
 	}
 	code := "200"
 	if ep.Method == "POST" {
 		code = "201"
 	}
-	ep.Responses = map[string]*ir.Schema{code: out}
+	httpstatus.Set(ep, code, out)
 }

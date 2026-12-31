@@ -164,6 +164,9 @@ func complexBody(s *ir.Schema) bool {
 func bindModelDependency(idx map[string]*pyClass, name string, ep *ir.Endpoint) []bodyField {
 	var fields []bodyField
 	for _, f := range idx[name].fields {
+		if f.computed {
+			continue
+		}
 		key := f.alias
 		if !validKeyword.MatchString(key) {
 			key = f.validation

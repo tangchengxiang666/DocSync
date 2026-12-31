@@ -32,9 +32,10 @@ type methodRoute struct {
 }
 
 type binding struct {
-	kind, key string
-	typ       *typeExpr
-	optional  bool
+	kind, key    string
+	typ          *typeExpr
+	optional     bool
+	defaultValue any
 }
 
 func (p *Parser) Parse(srcDir string) (*ir.Contract, error) { return scan(srcDir, nil) }
@@ -175,8 +176,10 @@ func parseBindings(p reader) []binding {
 		if p.take(":") {
 			t = p.readType(0)
 		}
+		var initial any
 		if p.take("=") {
 			optional = true
+			initial = scalarDefault(p)
 			if t == nil {
 				switch {
 				case numericDefault.MatchString(p.peek()), p.peek() == "-":
@@ -196,7 +199,12 @@ func parseBindings(p reader) []binding {
 					key = unquote(s)
 				}
 				if t != nil || key != "" {
-					out = append(out, binding{d.name, key, t, optional})
+					b := binding{kind: d.name, key: key, typ: t, optional: optional}
+					if b.kind == "Query" && key != "" {
+						b.defaultValue = initial
+						b.applyQueryPipes(d.args)
+					}
+					out = append(out, b)
 				}
 			}
 		}
@@ -273,7 +281,13 @@ func (res *resolver) bind(r methodRoute, ep *ir.Endpoint) {
 			}
 		case "Query":
 			if b.key != "" {
-				ep.Parameters = append(ep.Parameters, ir.Parameter{Name: b.key, In: "query", Required: !b.optional && !res.optional[sch], Schema: sch})
+				required := !b.optional && !res.optional[sch]
+				if b.defaultValue != nil {
+					copy := *sch
+					copy.Default = b.defaultValue
+					sch = &copy
+				}
+				ep.Parameters = append(ep.Parameters, ir.Parameter{Name: b.key, In: "query", Required: required, Schema: sch})
 			} else {
 				for key, prop := range sch.Properties {
 					if named[key] {

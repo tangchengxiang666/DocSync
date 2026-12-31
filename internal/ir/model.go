@@ -104,6 +104,7 @@ type Schema struct {
 	Type                 string // string, integer, number, boolean, array, object, any
 	Format               string
 	Required             bool
+	ReadOnly             bool `json:",omitempty"`
 	Description          string
 	Example              string
 	Default              any `json:",omitempty"` // Known JSON literal. Zero, false and "" are valid defaults.

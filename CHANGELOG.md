@@ -2,6 +2,18 @@
 
 All notable changes to **DocSync** will be documented in this file.
 
+## [v0.8.2] - 2026-12-31
+
+### Fixed
+- FastAPI exports Pydantic `@computed_field` properties as read-only response fields and keeps `Field(exclude=True)` out of responses. Input and output schemas stay separate through inheritance and nested models, including when applying patches.
+- NestJS recognizes `DefaultValuePipe` and literal query defaults, including zero, false and empty strings. A required parser placed before the default still rejects missing input.
+- Gin infers string values from context accessors and error messages in `gin.H`, including local assignments. Redirects preserve the declared 3xx response without adding a JSON body or a spurious 200.
+- Django REST Framework exports ordinary serializers on standard CRUD handlers, including array responses for lists, 201 for creates and 204 for deletes. Custom `@action` handlers use their own request access, serializers, literal responses and status codes.
+- OpenAPI resolves local Path Item references, including chained `#/components/pathItems/…` references. JSON and YAML patches isolate the edited path from other users of a shared component. Missing or cyclic local Path Item references stop the operation before writing.
+
+### Compatibility
+- Specs documenting only a response description may now report missing DRF response schemas. External Path Item references and dynamic expressions are not evaluated. The accuracy benchmark covers 82 routes and 30 expected drifts, with 50 additional framework operations tested separately.
+
 ## [v0.8.1] - 2026-12-28
 
 ### Fixed

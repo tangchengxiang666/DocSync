@@ -24,6 +24,7 @@ type pyField struct {
 	name                             string
 	alias, validation, serialization string
 	preferGenerator                  bool
+	computed, excluded               bool
 	defaultValue                     any
 	typ                              string
 	required                         bool
@@ -125,9 +126,10 @@ func skipPyDir(name string) bool {
 
 var classRe = regexp.MustCompile(`(?m)^class\s+(\w+)\s*\(([^)]*)\)\s*:`)
 
-func parseFields(body string) []pyField {
+func parseFields(body string, imports pymounts.Imports) []pyField {
 	var fields []pyField
 	level := -1
+	var computed *pyField
 	for body != "" {
 		line, restOfBody, _ := strings.Cut(body, "\n")
 		body = restOfBody
@@ -139,9 +141,48 @@ func parseFields(body string) []pyField {
 		if level < 0 {
 			level = indent
 		}
+		if indent != level {
+			continue
+		}
+		if strings.HasPrefix(line, "@") {
+			name, _, _ := strings.Cut(line[1:], "(")
+			switch imports.Expand(strings.TrimSpace(name)) {
+			case "computed_field", "pydantic.computed_field", "pydantic.fields.computed_field":
+				computed = &pyField{computed: true, required: true}
+				if open := strings.IndexByte(line, '('); open >= 0 {
+					args := fieldArguments(line, open, &body)
+					computed.readField(args, false)
+					computed.typ = keywordValue(args, "return_type")
+				}
+			}
+			continue
+		}
+		if computed != nil {
+			if strings.HasPrefix(line, "def ") && strings.Contains(line, "(") && !strings.Contains(line, ")") {
+				for body != "" && !strings.Contains(line, ")") {
+					next, rest, _ := strings.Cut(body, "\n")
+					if strings.TrimSpace(next) != "" && indentOf(next) < level {
+						break
+					}
+					line += " " + strings.TrimSpace(next)
+					body = rest
+				}
+			}
+			if m := computedMethod.FindStringSubmatch(line); m != nil {
+				computed.name = m[1]
+				if computed.typ == "" {
+					computed.typ = strings.Trim(strings.TrimSpace(m[2]), `"'`)
+				}
+				if computed.typ == "" {
+					computed.typ = "Any"
+				}
+				fields = append(fields, *computed)
+			}
+			computed = nil
+		}
 		key, decl, ok := strings.Cut(line, ":")
 		name := strings.TrimSpace(key)
-		if !ok || indent != level || !validKeyword.MatchString(name) || name == "model_config" {
+		if !ok || !validKeyword.MatchString(name) || name == "model_config" {
 			continue
 		}
 		typ, rhs, assigned := cutTopLevel(decl, '=')
@@ -149,22 +190,26 @@ func parseFields(body string) []pyField {
 		pf := pyField{name: name, typ: strings.TrimSpace(typ), required: !assigned || rhs == "...", defaultValue: literalDefault(rhs)}
 		pf.readMetadata(!assigned)
 		if loc := fieldCall.FindStringIndex(rhs); loc != nil {
-			open := loc[1] - 1
-			args, _ := readBalanced(rhs, open)
-			if !strings.HasSuffix(args, ")") && body != "" {
-				joined := rhs + "\n" + body
-				if multi, end := readBalanced(joined, open); strings.HasSuffix(multi, ")") {
-					args = multi
-					_, body, _ = strings.Cut(joined[end:], "\n")
-				}
-			}
-			if len(args) >= 2 && strings.HasSuffix(args, ")") {
-				pf.readField(args[1:len(args)-1], true)
-			}
+			pf.readField(fieldArguments(rhs, loc[1]-1, &body), true)
 		}
 		fields = append(fields, pf)
 	}
 	return fields
+}
+
+var computedMethod = regexp.MustCompile(`^def\s+(\w+)\s*\([^)]*\)\s*(?:->\s*([^:]+))?\s*:`)
+
+// Consume only the lines belonging to this Field or computed_field call.
+func fieldArguments(line string, open int, rest *string) string {
+	if args, _, ok := cutTopLevel(line[open+1:], ')'); ok {
+		return args
+	}
+	args, tail, ok := cutTopLevel(line[open+1:]+"\n"+*rest, ')')
+	if !ok {
+		return ""
+	}
+	_, *rest, _ = strings.Cut(tail, "\n")
+	return args
 }
 
 // Starlette converters affect matching, not the OpenAPI parameter name.
@@ -279,6 +324,9 @@ func modelSchema(idx map[string]*pyClass, name string, visited map[string]bool, 
 		}
 	}
 	for _, f := range pc.fields {
+		if mode == inputModel && f.computed || mode == outputModel && f.excluded {
+			continue
+		}
 		key := f.validation
 		if mode == outputModel {
 			key = f.serialization
@@ -286,6 +334,7 @@ func modelSchema(idx map[string]*pyClass, name string, visited map[string]bool, 
 		prop := resolve(f.typ)
 		// Pydantic v2 treats nullability and the presence of a default independently.
 		prop.Required = f.required
+		prop.ReadOnly = f.computed
 		prop.Default = f.defaultValue
 		sch.Properties[key] = prop
 	}

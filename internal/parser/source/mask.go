@@ -7,8 +7,9 @@ import "regexp"
 const quoted = `"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'`
 
 var (
-	pythonTokens = regexp.MustCompile(quotedTriple + `|` + quoted)
-	csharpTokens = regexp.MustCompile(`(//[^\n]*|(?s:/\*.*?\*/))|@"(?:""|[^"])*"|` + quoted)
+	pythonTokens   = regexp.MustCompile(quotedTriple + `|` + quoted)
+	pythonLiterals = regexp.MustCompile(`(` + quoted + `)`)
+	csharpTokens   = regexp.MustCompile(`(//[^\n]*|(?s:/\*.*?\*/))|@"(?:""|[^"])*"|` + quoted)
 )
 
 const quotedTriple = `(#[^\n]*|(?s:""".*?"""|'''.*?'''))`
@@ -16,6 +17,9 @@ const quotedTriple = `(#[^\n]*|(?s:""".*?"""|'''.*?'''))`
 // Python masks comments and triple-quoted examples. Ordinary quoted literals
 // remain available for paths, field names and regular expressions.
 func Python(src string) string { return mask(src, pythonTokens) }
+
+// PythonCode also hides ordinary literals after Python has removed comments.
+func PythonCode(src string) string { return mask(src, pythonLiterals) }
 
 func CSharp(src string) string { return mask(src, csharpTokens) }
 

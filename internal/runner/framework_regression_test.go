@@ -356,6 +356,47 @@ class Cats {
 	assertStatus(t, operation(t, c, "GET", "/cats/b"), "200")
 }
 
+func TestGinRedirectDoesNotInventOrHideJSON(t *testing.T) {
+	c := scanFixture(t, "gin", map[string]string{"routes.go": `package example
+import "github.com/gin-gonic/gin"
+import "net/http"
+func routes(r *gin.Engine) {
+    r.GET("/moved", func(c *gin.Context) {
+        c.Redirect(http.StatusMovedPermanently, "/search")
+    })
+    r.GET("/mixed", func(c *gin.Context) {
+        if c.Query("next") != "" {
+            c.Redirect(http.StatusSeeOther, "/other")
+            return
+        }
+        c.JSON(200, gin.H{"ok":true})
+    })
+}`})
+	raw, _, err := patch.Export(c, patch.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Description string
+				Content     json.RawMessage
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	redirect := doc.Paths["/moved"]["get"].Responses
+	if len(redirect) != 1 || redirect["301"].Description != "Moved Permanently" || redirect["301"].Content != nil {
+		t.Fatalf("wrong redirect contract: %s", raw)
+	}
+	mixed := doc.Paths["/mixed"]["get"].Responses
+	if len(mixed) != 2 || mixed["303"].Description != "See Other" || mixed["303"].Content != nil || mixed["200"].Content == nil {
+		t.Fatalf("wrong mixed response: %s", raw)
+	}
+}
+
 func TestGinInputs(t *testing.T) {
 	c := scanFixture(t, "gin", map[string]string{"main.go": `package main
 import (
