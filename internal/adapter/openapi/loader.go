@@ -178,7 +178,7 @@ func LoadBytes(data []byte, isJSON bool) (*ir.Contract, error) {
 				ep.RequestBody = swBody
 				ep.RequestContentType = swContentType
 			}
-			ep.Responses = l.resolveResponses(op["responses"], copyRefVisited(visited))
+			l.resolveResponses(&ep, op["responses"], copyRefVisited(visited))
 			endpoints = append(endpoints, ep)
 		}
 	}
@@ -365,45 +365,41 @@ func (l *Loader) pickMediaSchema(content map[string]any, visited map[string]bool
 	return nil, ""
 }
 
-func (l *Loader) pickJSONSchema(content map[string]any, visited map[string]bool) *ir.Schema {
-	s, _ := l.pickMediaSchema(content, visited)
-	return s
-}
-
-func (l *Loader) resolveResponses(responses any, visited map[string]bool) map[string]*ir.Schema {
+func (l *Loader) resolveResponses(ep *ir.Endpoint, responses any, visited map[string]bool) {
 	rm, ok := responses.(map[string]any)
 	if !ok {
-		return nil
+		return
 	}
-	out := map[string]*ir.Schema{}
+	ep.Responses = map[string]*ir.Schema{}
 	// Preserve redirects on import and re-export. The diff engine still
 	// selects only 2xx schemas for success-body comparisons.
 	for code, r := range rm {
 		if strings.HasPrefix(code, "2") || strings.HasPrefix(code, "3") {
-			out[code] = l.responseSchema(r, copyRefVisited(visited))
+			schema, media := l.responseSchema(r, copyRefVisited(visited))
+			ep.Responses[code] = schema
+			ep.SetResponseContentType(code, media)
 		}
 	}
-	return out
 }
 
-func (l *Loader) responseSchema(r any, visited map[string]bool) *ir.Schema {
+func (l *Loader) responseSchema(r any, visited map[string]bool) (*ir.Schema, string) {
 	m, ok := r.(map[string]any)
 	if !ok {
-		return nil
+		return nil, ""
 	}
 	m = l.derefMap(m, visited)
 	if m == nil {
-		return nil
+		return nil, ""
 	}
 	content, _ := m["content"].(map[string]any)
 	if content != nil {
-		return l.pickJSONSchema(content, visited)
+		return l.pickMediaSchema(content, visited)
 	}
 	// Swagger 2.0 response.schema
 	if swSchema, ok := m["schema"]; ok {
-		return l.schemaFrom(swSchema, visited)
+		return l.schemaFrom(swSchema, visited), ""
 	}
-	return nil
+	return nil, ""
 }
 
 func (l *Loader) schemaFrom(v any, visited map[string]bool) *ir.Schema {

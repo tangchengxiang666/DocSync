@@ -1,6 +1,7 @@
 package patch
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -426,10 +427,7 @@ func writeEndpointOperation(paths map[string]any, ep ir.Endpoint, componentsSche
 		op["parameters"] = paramsToOAS(ep.Parameters, componentsSchemas)
 	}
 	if ep.RequestBody != nil {
-		ct := ep.RequestContentType
-		if ct == "" {
-			ct = "application/json"
-		}
+		ct := cmp.Or(ep.RequestContentType, "application/json")
 		op["requestBody"] = map[string]any{
 			"required": ep.RequestBodyRequired == nil || *ep.RequestBodyRequired,
 			"content": map[string]any{
@@ -446,8 +444,9 @@ func writeEndpointOperation(paths map[string]any, ep ir.Endpoint, componentsSche
 		}
 		response := map[string]any{"description": description}
 		if sch != nil {
+			ct := cmp.Or(ep.ResponseContentTypes[code], "application/json")
 			response["content"] = map[string]any{
-				"application/json": map[string]any{"schema": schemaToOAS(sch, nil, componentsSchemas)},
+				ct: map[string]any{"schema": schemaToOAS(sch, nil, componentsSchemas)},
 			}
 		}
 		resp[code] = response

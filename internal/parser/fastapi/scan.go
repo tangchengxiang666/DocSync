@@ -112,6 +112,7 @@ var statusLiteral = regexp.MustCompile(`^(?:(?:\w+\.)*HTTP_)?([1-5][0-9]{2})(?:_
 func parseRoutesAdvanced(src, file string) []routeInfo {
 	var out []routeInfo
 	src = strings.ReplaceAll(src, "\r\n", "\n")
+	imports := pymounts.ParseImports(src)
 	// Each decorator registers a route. Several decorators may share the
 	// same handler, so consuming its signature must not skip its siblings.
 	for _, loc := range decoStart.FindAllStringSubmatchIndex(src, -1) {
@@ -142,6 +143,12 @@ func parseRoutesAdvanced(src, file string) []routeInfo {
 		}
 		args := decoText[1 : len(decoText)-1]
 		r.responseModel = keywordValue(args, "response_model")
+		switch imports.Expand(keywordValue(args, "response_class")) {
+		case "PlainTextResponse", "responses.PlainTextResponse", "fastapi.responses.PlainTextResponse", "starlette.responses.PlainTextResponse":
+			r.responseMedia = "text/plain"
+		case "HTMLResponse", "responses.HTMLResponse", "fastapi.responses.HTMLResponse", "starlette.responses.HTMLResponse":
+			r.responseMedia = "text/html"
+		}
 		if m := statusLiteral.FindStringSubmatch(keywordValue(args, "status_code")); m != nil {
 			r.statusCode = m[1]
 		}

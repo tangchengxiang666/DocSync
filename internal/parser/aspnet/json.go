@@ -10,15 +10,25 @@ import (
 	"github.com/tangchengxiang666/DocSync/internal/ir"
 )
 
+const jsonNamespace = `(?:(?:global::)?System\.Text\.Json\.Serialization\.)?`
+
 var (
 	// Attribute groups belong to the property they immediately precede, even
 	// when several properties share the same line.
 	jsonProperty = regexp.MustCompile(`((?:\[[^\]]+\]\s*)*)\bpublic\s+(?:(?:required|virtual|override|new|sealed)\s+)*([\w.?\[\]]+(?:\s*<[\w.?\[\]<>,\s]+>\??)?)\s+(\w+)\s*\{\s*get\b`)
 	jsonAlias    = regexp.MustCompile(`\b(?:JsonPropertyName|JsonProperty)(?:Attribute)?\s*\(\s*(?:PropertyName\s*=\s*)?"([^"]+)"`)
+	jsonIgnore   = regexp.MustCompile(`(?:\[\s*(?:property\s*:)?|,)\s*` + jsonNamespace + `JsonIgnore(?:Attribute)?\s*` +
+		`(?:\(\s*(?:Condition\s*=\s*` + jsonNamespace + `JsonIgnoreCondition\.Always\s*)?\)\s*)?[,\]]`)
 	quotedCS     = regexp.MustCompile(`@"(?:""|[^"])*"|"(?:\\.|[^"\\])*"`)
 	mvcOptions   = regexp.MustCompile(`\.\s*(?:AddJsonOptions|Configure\s*<\s*(?:Microsoft\.AspNetCore\.Mvc\.)?JsonOptions\s*>)\s*\(`)
 	namingPolicy = regexp.MustCompile(`\bJsonSerializerOptions\s*\.\s*PropertyNamingPolicy\s*=\s*(null|(?:System\.Text\.Json\.)?JsonNamingPolicy\s*\.\s*CamelCase)\s*(?:;|}|$)`)
 )
+
+// Conditional ignores (WhenWritingNull/Default) still allow the field on
+// the wire. Only unconditional ignores remove it from both JSON schemas.
+func ignoredJSONProperty(attrs string) bool {
+	return strings.Contains(attrs, "JsonIgnore") && jsonIgnore.MatchString(quotedCS.ReplaceAllString(attrs, `""`))
+}
 
 // The web default belongs to MVC's JSON formatter. A serializer created for
 // an unrelated operation must not change the contract of every controller.

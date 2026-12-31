@@ -145,6 +145,9 @@ func parseModels(text string, models map[string]*ir.Schema, queries *bindingInde
 		}
 		for _, m := range jsonProperty.FindAllStringSubmatch(body, -1) {
 			attrs, typ, field := m[1], m[2], m[3]
+			if ignoredJSONProperty(attrs) {
+				continue
+			}
 			model.Properties[queries.jsonName(field, attrs)] = queries.wireType(typ, true, attrs)
 		}
 	}
@@ -400,6 +403,9 @@ func parseRecordPrimaryCtor(decl string, model *ir.Schema, queries *bindingIndex
 			continue
 		}
 		queries.add(model.Name, attrs, typ, name)
+		if ignoredJSONProperty(attrs) {
+			continue
+		}
 		name = queries.jsonName(name, attrs)
 		sch := queries.wireType(typ, true, attrs)
 		sch.Nullable = strings.HasSuffix(typ, "?")

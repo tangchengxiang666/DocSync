@@ -381,11 +381,12 @@ type flaskBlock struct {
 }
 
 func (b flaskBlock) endpoint(file string, line int, method, handler string) ir.Endpoint {
+	body := methodBody(b.body, method)
 	ep := ir.Endpoint{
 		SourceFile: file, Line: line, Method: method, MethodName: handler,
-		Summary: b.summary, Responses: responseSchemas(b.body),
+		Summary: b.summary, Responses: responseSchemas(body),
 	}
-	bindRequest(&ep, b.body)
+	bindRequest(&ep, body)
 	return ep
 }
 

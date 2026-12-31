@@ -25,12 +25,26 @@ type Endpoint struct {
 	Parameters          []Parameter
 	Security            []SecurityRequirement
 	// FormQueryNames records Spring fields that also accept query input.
-	FormQueryNames     []string
-	RequestBody        *Schema
-	RequestContentType string // defaults to application/json when empty
-	Responses          map[string]*Schema
-	SourceFile         string
-	Line               int
+	FormQueryNames       []string
+	RequestBody          *Schema
+	RequestContentType   string // defaults to application/json when empty
+	Responses            map[string]*Schema
+	ResponseContentTypes map[string]string `json:",omitempty"` // non-JSON media types by status code
+	SourceFile           string
+	Line                 int
+}
+
+// SetResponseContentType records the selected representation for a response
+// without allocating a second map for ordinary JSON or bodyless responses.
+func (ep *Endpoint) SetResponseContentType(code, media string) {
+	if media == "" || media == "application/json" || ep.Responses[code] == nil {
+		delete(ep.ResponseContentTypes, code)
+		return
+	}
+	if ep.ResponseContentTypes == nil {
+		ep.ResponseContentTypes = make(map[string]string)
+	}
+	ep.ResponseContentTypes[code] = media
 }
 
 // SecurityRequirement keeps the scheme definition separate from the scopes
