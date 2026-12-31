@@ -3,9 +3,11 @@ package patch
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/tangchengxiang666/DocSync/internal/diff"
@@ -437,16 +439,18 @@ func writeEndpointOperation(paths map[string]any, ep ir.Endpoint, componentsSche
 	}
 	resp := map[string]any{}
 	for code, sch := range ep.Responses {
-		if sch == nil {
-			resp[code] = map[string]any{"description": "OK"}
-			continue
+		status, _ := strconv.Atoi(code)
+		description := http.StatusText(status)
+		if description == "" {
+			description = "Response"
 		}
-		resp[code] = map[string]any{
-			"description": "OK",
-			"content": map[string]any{
+		response := map[string]any{"description": description}
+		if sch != nil {
+			response["content"] = map[string]any{
 				"application/json": map[string]any{"schema": schemaToOAS(sch, nil, componentsSchemas)},
-			},
+			}
 		}
+		resp[code] = response
 	}
 	if len(resp) == 0 {
 		resp["200"] = map[string]any{"description": "OK"}
@@ -705,7 +709,15 @@ func buildObjectSchema(s *ir.Schema, visited map[*ir.Schema]bool, components map
 	props := map[string]any{}
 	var required []string
 	for name, child := range s.Properties {
-		props[name] = schemaToOAS(child, visited, components)
+		field := schemaToOAS(child, visited, components)
+		if child != nil && child.ReadOnly {
+			// OpenAPI 3.0 ignores siblings of a reference.
+			if _, ref := field["$ref"]; ref {
+				field = map[string]any{"allOf": []any{field}}
+			}
+			field["readOnly"] = true
+		}
+		props[name] = field
 		if child != nil && child.Required {
 			required = append(required, name)
 		}

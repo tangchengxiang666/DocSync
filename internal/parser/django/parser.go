@@ -167,10 +167,10 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 			}
 			methods, changed := viewHTTP[view], changedViews[view]
 			var ser *serializer
-			var list, partial bool
+			var v resolvedView
 			if asView {
-				v := views.inherited(f, ref, dirty)
-				methods, list, partial = v.handlers(), v.list, v.partial
+				v = views.inherited(f, ref, dirty)
+				methods = v.handlers()
 				name := v.attrs["serializer_class"]
 				ser = serializers[name]
 				changed = v.changed || changedSerializers[name]
@@ -189,7 +189,11 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 						ep := ir.Endpoint{RouteApproximate: expansion.approximate, SyntheticPathNames: expansion.synthetic, Method: method, Path: normPath(raw), SourceFile: f, Line: lineNumberAt(text, m[0]), MethodName: view}
 						if asView {
 							ep.Controller, ep.MethodName = view, strings.ToLower(method)
-							ser.bind(&ep, list && method == "GET", partial && method == "PATCH")
+							ser.bind(&ep, serializerUse{
+								standard: v.defaults[ep.MethodName],
+								list:     v.list && method == "GET",
+								partial:  v.partial && method == "PATCH",
+							})
 						}
 						attachDjangoPathParams(&ep, raw)
 						routes = append(routes, ep)
@@ -214,7 +218,7 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 			vs := views.routes(f, ref, dirty)
 			view := ref[strings.LastIndexByte(ref, '.')+1:]
 			mounted := prefixes
-			if vs.changed || changedSerializers[vs.serializer] {
+			if vs.changed || vs.serializerChanged(changedSerializers) {
 				mounted = graph.Prefixes(root, nil)
 			}
 			for _, prefix := range mounted {
@@ -222,7 +226,7 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 					raw := ir.JoinPaths(ir.JoinPaths(prefix, path), stripAnchors(m[2]))
 					expandedPaths, expansion := expandRoute(raw, strings.ContainsAny(raw, `(\[?`), nil)
 					for _, expanded := range expandedPaths {
-						addViewSet(&routes, expanded, f, lineNumberAt(text, m[0]), view, serializers[vs.serializer], vs.actions, expansion)
+						addViewSet(&routes, expanded, f, lineNumberAt(text, m[0]), view, serializers, vs, expansion)
 					}
 				}
 			}
@@ -231,11 +235,19 @@ func (p *Parser) build(files []string, dirty map[string]bool) (*ir.Contract, err
 	return &ir.Contract{Endpoints: dedupe(routes)}, nil
 }
 
-func addViewSet(routes *[]ir.Endpoint, prefix, file string, line int, view string, ser *serializer, actions []viewAction, expansion pathExpansion) {
-	for _, st := range actions {
+func addViewSet(routes *[]ir.Endpoint, prefix, file string, line int, view string, serializers map[string]*serializer, vs viewSet, expansion pathExpansion) {
+	for _, st := range vs.actions {
 		raw := ir.JoinPaths(prefix, st.suffix)
 		ep := ir.Endpoint{RouteApproximate: expansion.approximate, SyntheticPathNames: expansion.synthetic, Method: st.method, Path: normPath(raw), SourceFile: file, Line: line, Controller: view, MethodName: st.action}
-		ser.bind(&ep, st.action == "list", st.action == "partial_update")
+		if st.custom != nil {
+			st.custom.bind(&ep, vs.serializer, serializers)
+		} else {
+			serializers[vs.serializer].bind(&ep, serializerUse{
+				standard: vs.defaults[st.action],
+				list:     st.action == "list",
+				partial:  st.action == "partial_update",
+			})
+		}
 		attachDjangoPathParams(&ep, raw)
 		*routes = append(*routes, ep)
 	}

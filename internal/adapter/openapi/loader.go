@@ -141,6 +141,12 @@ func LoadBytes(data []byte, isJSON bool) (*ir.Contract, error) {
 		if pItem == nil {
 			continue
 		}
+		if ref, ok := pItem["$ref"].(string); ok && strings.HasPrefix(ref, "#/") {
+			pItem, err = ResolvePathItem(doc, pItem)
+			if err != nil {
+				return nil, fmt.Errorf("resolve path %q: %w", path, err)
+			}
+		}
 		fullPath := path
 		if basePath != "" {
 			fullPath = strings.TrimSuffix(basePath, "/") + "/" + strings.TrimPrefix(path, "/")
@@ -279,13 +285,45 @@ func (l *Loader) resolveParameters(params []any, visited map[string]bool) ([]ir.
 	return out, nil, ""
 }
 
-func (l *Loader) derefMap(pm map[string]any, visited map[string]bool) map[string]any {
-	if ref, ok := pm["$ref"].(string); ok {
-		resolved := l.resolveRefValue(ref, visited)
-		m, _ := resolved.(map[string]any)
-		return m
+// ResolvePathItem follows document-local references only. Keep the closest
+// sibling fields and never modify a component shared by several paths.
+func ResolvePathItem(doc, item map[string]any) (map[string]any, error) {
+	return (&Loader{raw: doc}).resolveObject(item, map[string]bool{})
+}
+
+func (l *Loader) resolveObject(item map[string]any, visited map[string]bool) (map[string]any, error) {
+	if _, ok := item["$ref"]; !ok {
+		return item, nil
 	}
-	return pm
+	out := map[string]any{}
+	for {
+		for key, v := range item {
+			if _, exists := out[key]; key != "$ref" && !exists {
+				out[key] = v
+			}
+		}
+		raw, exists := item["$ref"]
+		if !exists {
+			return out, nil
+		}
+		ref, ok := raw.(string)
+		if !ok || !strings.HasPrefix(ref, "#/") {
+			return nil, fmt.Errorf("expected a local JSON pointer")
+		}
+		if visited[ref] {
+			return nil, fmt.Errorf("cyclic reference %q", ref)
+		}
+		visited[ref] = true
+		item, _ = l.resolveRefValue(ref).(map[string]any)
+		if item == nil {
+			return nil, fmt.Errorf("unresolved reference %q", ref)
+		}
+	}
+}
+
+func (l *Loader) derefMap(pm map[string]any, visited map[string]bool) map[string]any {
+	item, _ := l.resolveObject(pm, visited)
+	return item
 }
 
 func (l *Loader) resolveRequestBody(rb any, visited map[string]bool) (*ir.Schema, string, *bool) {
@@ -338,10 +376,10 @@ func (l *Loader) resolveResponses(responses any, visited map[string]bool) map[st
 		return nil
 	}
 	out := map[string]*ir.Schema{}
-	// Selection of a preferred success response belongs to the diff engine.
-	// Preserve each actual code, including bodyless responses such as 204.
+	// Preserve redirects on import and re-export. The diff engine still
+	// selects only 2xx schemas for success-body comparisons.
 	for code, r := range rm {
-		if strings.HasPrefix(code, "2") {
+		if strings.HasPrefix(code, "2") || strings.HasPrefix(code, "3") {
 			out[code] = l.responseSchema(r, copyRefVisited(visited))
 		}
 	}
@@ -382,7 +420,7 @@ func (l *Loader) schemaFrom(v any, visited map[string]bool) *ir.Schema {
 		}
 		visited[ref] = true
 		defer delete(visited, ref)
-		resolved := l.resolveRefValue(ref, visited)
+		resolved := l.resolveRefValue(ref)
 		sch := l.schemaFrom(resolved, visited)
 		// OpenAPI 3.1 allows sibling description alongside $ref
 		if sch != nil {
@@ -467,11 +505,7 @@ func (l *Loader) schemaFrom(v any, visited map[string]bool) *ir.Schema {
 	if props, ok := m["properties"].(map[string]any); ok {
 		s.Type = "object"
 		for name, pv := range props {
-			child := l.schemaFrom(pv, copyRefVisited(visited))
-			if child == nil {
-				child = &ir.Schema{Type: "any"}
-			}
-			s.Properties[name] = child
+			s.Properties[name] = l.propertySchema(pv, visited)
 		}
 	}
 	// A dictionary can require named keys even without a properties block.
@@ -555,12 +589,23 @@ func (l *Loader) unwrapNullableUnion(parent map[string]any, parts []any, visited
 	return s
 }
 
+func (l *Loader) propertySchema(raw any, visited map[string]bool) *ir.Schema {
+	child := l.schemaFrom(raw, copyRefVisited(visited))
+	if child == nil {
+		child = &ir.Schema{Type: "any"}
+	}
+	if field, ok := raw.(map[string]any); ok && field["readOnly"] == true {
+		child.ReadOnly = true
+	}
+	return child
+}
+
 func (l *Loader) mergeAllOf(parent map[string]any, parts []any, visited map[string]bool) *ir.Schema {
 	merged := &ir.Schema{Type: "object", Properties: map[string]*ir.Schema{}}
 	requiredSet := map[string]bool{}
 	var scalar *ir.Schema
 	for _, p := range parts {
-		l.collectRequiredFromPart(p, visited, requiredSet)
+		l.collectRequiredFromPart(p, requiredSet)
 		sch := l.schemaFrom(p, copyRefVisited(visited))
 		if sch == nil {
 			continue
@@ -585,11 +630,7 @@ func (l *Loader) mergeAllOf(parent map[string]any, parts []any, visited map[stri
 			}
 		}
 		for name, pv := range props {
-			child := l.schemaFrom(pv, copyRefVisited(visited))
-			if child == nil {
-				child = &ir.Schema{Type: "any"}
-			}
-			merged.Properties[name] = child
+			merged.Properties[name] = l.propertySchema(pv, visited)
 		}
 	}
 	if len(merged.Properties) == 0 && scalar != nil {
@@ -603,13 +644,13 @@ func (l *Loader) mergeAllOf(parent map[string]any, parts []any, visited map[stri
 	return merged
 }
 
-func (l *Loader) collectRequiredFromPart(p any, visited map[string]bool, requiredSet map[string]bool) {
+func (l *Loader) collectRequiredFromPart(p any, requiredSet map[string]bool) {
 	partMap, ok := p.(map[string]any)
 	if !ok {
 		return
 	}
 	if ref, ok := partMap["$ref"].(string); ok {
-		resolved := l.resolveRefValue(ref, copyRefVisited(visited))
+		resolved := l.resolveRefValue(ref)
 		partMap, _ = resolved.(map[string]any)
 		if partMap == nil {
 			return
@@ -624,7 +665,7 @@ func (l *Loader) collectRequiredFromPart(p any, visited map[string]bool, require
 	}
 }
 
-func (l *Loader) resolveRefValue(ref string, visited map[string]bool) any {
+func (l *Loader) resolveRefValue(ref string) any {
 	if !strings.HasPrefix(ref, "#/") {
 		return nil
 	}

@@ -138,6 +138,8 @@ func (f *pyField) readField(args string, useDefault bool) {
 			f.serialization = quotedLiteral(value)
 		case "alias_priority":
 			f.preferGenerator = strings.TrimSpace(value) == "1"
+		case "exclude":
+			f.excluded = strings.TrimSpace(value) == "True"
 		case "default":
 			if useDefault {
 				f.defaultValue = literalDefault(value)
@@ -226,7 +228,7 @@ func prepareModels(idx map[string]*pyClass) {
 		for i := range pc.fields {
 			f := &pc.fields[i]
 			f.resolveNames(pc.generator)
-			if f.validation != f.serialization {
+			if f.computed || f.excluded || f.validation != f.serialization {
 				split[pc.name] = true
 			}
 		}

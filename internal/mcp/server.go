@@ -31,7 +31,7 @@ func NewServer() *Server {
 func NewServerWithVersion(ver string) *Server {
 	v := strings.TrimSpace(strings.TrimPrefix(ver, "v"))
 	if v == "" || v == "dev" {
-		v = "0.8.1"
+		v = "0.8.2"
 	}
 	return &Server{version: v}
 }

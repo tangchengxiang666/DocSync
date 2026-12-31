@@ -360,7 +360,7 @@ func (p *Parser) materialize(idx *fileIndex, routes []rawRoute) []ir.Endpoint {
 			ep.Controller, ep.MethodName = r.handler[:i], r.handler[i+1:]
 		}
 		if r.fnLit != nil {
-			extractHandlerContract(idx, &ast.FuncDecl{Body: r.fnLit.Body}, &ep)
+			extractHandlerContract(idx, &ast.FuncDecl{Body: r.fnLit.Body, Type: r.fnLit.Type}, &ep)
 		} else if fn := findHandler(idx, r.handler); fn != nil && fn.Body != nil {
 			extractHandlerContract(idx, fn, &ep)
 		}
@@ -433,15 +433,15 @@ func findHandler(idx *fileIndex, name string) *ast.FuncDecl {
 
 func extractHandlerContract(idx *fileIndex, fn *ast.FuncDecl, ep *ir.Endpoint) {
 	forms := formInputs{vars: map[string]bool{}, fields: map[string]*ir.Schema{}}
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
+	inspectHandler(idx, fn, func(n ast.Node, values handlerValues) {
 		forms.observe(n)
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
-			return true
+			return
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
+		if !ok || !values[typeString(sel.X)].context {
+			return
 		}
 		switch sel.Sel.Name {
 		case "ShouldBindJSON", "BindJSON", "ShouldBind", "Bind", "ShouldBindWith", "MustBindWith", "ShouldBindQuery", "BindQuery", "BindHeader", "ShouldBindHeader":
@@ -475,30 +475,20 @@ func extractHandlerContract(idx *fileIndex, fn *ast.FuncDecl, ep *ir.Endpoint) {
 			if len(call.Args) == 1 {
 				httpstatus.Set(ep, statusCode(call.Args[0]), nil)
 			}
+		case "Redirect":
+			if len(call.Args) == 2 {
+				// A redirect carries a Location header, not a JSON response model.
+				httpstatus.Set(ep, statusCode(call.Args[0]), nil)
+			}
 		case "JSON", "PureJSON", "IndentedJSON", "SecureJSON", "AsciiJSON", "AbortWithStatusJSON":
 			if len(call.Args) >= 2 {
 				code := statusCode(call.Args[0])
-				sch := jsonResponseSchema(idx, fn, call.Args[1])
+				sch := literalSchema(idx, fn, call.Args[1], values)
 				httpstatus.Set(ep, code, sch)
 			}
 		}
-		return true
 	})
 	forms.apply(ep)
-}
-
-func jsonResponseSchema(idx *fileIndex, fn *ast.FuncDecl, arg ast.Expr) *ir.Schema {
-	if id, ok := arg.(*ast.Ident); ok {
-		if tn := inferVarType(fn, id.Name); tn != "" {
-			if sch := schemaFromTypeName(idx, tn, map[string]bool{}, 0); sch != nil {
-				return sch
-			}
-		}
-	}
-	if cl, ok := arg.(*ast.CompositeLit); ok && isGinH(cl) {
-		return mapLiteralSchema(idx, cl, fn)
-	}
-	return schemaFromExpr(idx, arg, map[string]bool{}, 0)
 }
 
 func isGinH(cl *ast.CompositeLit) bool {
@@ -714,7 +704,7 @@ func schemaFromExpr(idx *fileIndex, ex ast.Expr, visited map[string]bool, depth 
 		return schemaFromTypeName(idx, e.Name, visited, depth)
 	case *ast.CompositeLit:
 		if isGinH(e) {
-			return mapLiteralSchema(idx, e, nil)
+			return mapLiteralSchema(idx, e, nil, nil)
 		}
 		if index, ok := e.Type.(*ast.IndexExpr); ok {
 			return schemaFromExpr(idx, index, visited, depth)
@@ -735,7 +725,7 @@ func schemaFromExpr(idx *fileIndex, ex ast.Expr, visited map[string]bool, depth 
 	return nil
 }
 
-func mapLiteralSchema(idx *fileIndex, cl *ast.CompositeLit, fn *ast.FuncDecl) *ir.Schema {
+func mapLiteralSchema(idx *fileIndex, cl *ast.CompositeLit, fn *ast.FuncDecl, values handlerValues) *ir.Schema {
 	sch := &ir.Schema{Type: "object", Properties: map[string]*ir.Schema{}}
 	for _, elt := range cl.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
@@ -743,12 +733,17 @@ func mapLiteralSchema(idx *fileIndex, cl *ast.CompositeLit, fn *ast.FuncDecl) *i
 			continue
 		}
 		key := stringLit(kv.Key)
-		sch.Properties[key] = literalSchema(idx, fn, kv.Value)
+		sch.Properties[key] = literalSchema(idx, fn, kv.Value, values)
 	}
 	return sch
 }
 
-func literalSchema(idx *fileIndex, fn *ast.FuncDecl, e ast.Expr) *ir.Schema {
+func literalSchema(idx *fileIndex, fn *ast.FuncDecl, e ast.Expr, values handlerValues) *ir.Schema {
+	if call, ok := e.(*ast.CallExpr); ok {
+		if s := values.call(call); s != nil {
+			return s
+		}
+	}
 	if lit, ok := e.(*ast.BasicLit); ok {
 		switch lit.Kind {
 		case token.STRING:
@@ -760,6 +755,9 @@ func literalSchema(idx *fileIndex, fn *ast.FuncDecl, e ast.Expr) *ir.Schema {
 		}
 	}
 	if id, ok := e.(*ast.Ident); ok {
+		if s := values[id.Name].schema; s != nil {
+			return s
+		}
 		switch id.Name {
 		case "true", "false":
 			return &ir.Schema{Type: "boolean"}
@@ -774,6 +772,9 @@ func literalSchema(idx *fileIndex, fn *ast.FuncDecl, e ast.Expr) *ir.Schema {
 		}
 	}
 	if cl, ok := e.(*ast.CompositeLit); ok {
+		if isGinH(cl) {
+			return mapLiteralSchema(idx, cl, fn, values)
+		}
 		if tn := typeString(cl.Type); tn != "" {
 			if sch := schemaFromTypeName(idx, tn, map[string]bool{}, 0); sch != nil {
 				return sch

@@ -26,10 +26,19 @@ func TestRuntimeContracts(t *testing.T) {
 			"POST /events 202 query.tag", "PUT /events 202 query.tag", "GET /ping 200",
 			"HEAD /meta 200", "OPTIONS /meta 200", "TRACE /trace 200", "GET /items 200",
 		}},
-		{"django", "django/urls.py", []string{"POST /create 201", "HEAD /info 200", "OPTIONS /info 200"}},
+		{"django", "django/urls.py", []string{
+			"POST /create 201", "HEAD /info 200", "OPTIONS /info 200",
+			"GET /list 200", "POST /list 201", "GET /api/books 200", "POST /api/books 201",
+			"GET /api/books/{pk} 200 path.pk", "PUT /api/books/{pk} 200 path.pk",
+			"PATCH /api/books/{pk} 200 path.pk", "DELETE /api/books/{pk} 204 path.pk",
+			"GET /api/books/recent 200", "POST /api/books/{pk}/archive 200 path.pk",
+		}},
 		{"flask", "flask/app.py", []string{"POST /json 201", "PATCH /edit 202", "HEAD /ping 204", "OPTIONS /ping 204"}},
 		{"express", "express/app.js", []string{"POST /create 201", "DELETE /empty 204", "PUT /events 202", "GET /ok 200"}},
-		{"gin", "gin/server.go", []string{"POST /accepted 202", "DELETE /empty 204", "POST /literal 201", "GET /items/{id} 200 path.id query.q"}},
+		{"gin", "gin/server.go", []string{
+			"POST /accepted 202", "DELETE /empty 204", "POST /literal 201", "GET /items/{id} 200 path.id query.q",
+			"GET /found 302", "GET /temp 307", "GET /permanent 308",
+		}},
 		{"nestjs", "nest/api.controller.ts", []string{"HEAD /audit/info 200", "OPTIONS /audit/info 200", "POST /audit/accepted 202", "GET /audit/end 200"}},
 		{"aspnet", "asp/ItemsController.cs", []string{
 			"GET /api/Items/detail/{id} 200 path.id", "POST /api/Items/change 202", "GET /api/Items/other 200",
@@ -80,8 +89,8 @@ func TestRuntimeContracts(t *testing.T) {
 						op := operation(t, doc, parts[0], parts[1])
 						assertStatus(t, op, parts[2])
 						assertParams(t, op, parts[3:]...)
-						if parts[2] == "204" && op.Responses["204"] != nil {
-							t.Errorf("%s has a body for 204", op.Path)
+						if (parts[2] == "204" || strings.HasPrefix(parts[2], "3")) && op.Responses[parts[2]] != nil {
+							t.Errorf("%s has an unexpected schema for %s", op.Path, parts[2])
 						}
 					}
 					checkRuntimeFields(t, tc.lang, doc)
@@ -108,6 +117,33 @@ func checkRuntimeFields(t *testing.T, lang string, doc *ir.Contract) {
 			}
 		}
 	case "django":
+		for _, path := range []string{"/list", "/api/books"} {
+			list := operation(t, doc, "GET", path).Responses["200"]
+			if list == nil || list.Type != "array" {
+				t.Fatalf("%s: expected an array, got %+v", path, list)
+			}
+			fields(list.Items, "name", "qty")
+			create := operation(t, doc, "POST", path)
+			fields(create.RequestBody, "name", "qty")
+			fields(create.Responses["201"], "name", "qty")
+		}
+		for _, method := range []string{"GET", "PUT", "PATCH"} {
+			detail := operation(t, doc, method, "/api/books/{pk}")
+			fields(detail.Responses["200"], "name", "qty")
+			if method != "GET" {
+				fields(detail.RequestBody, "name", "qty")
+				if detail.RequestBody.Properties["qty"].Required != (method == "PUT") {
+					t.Errorf("%s: wrong qty requiredness", method)
+				}
+			}
+		}
+		if recent := operation(t, doc, "GET", "/api/books/recent").Responses["200"]; recent == nil || recent.Type != "array" || recent.Items == nil || len(recent.Items.Properties) != 0 {
+			t.Errorf("custom list unexpectedly used the book serializer: %+v", recent)
+		}
+		archive := operation(t, doc, "POST", "/api/books/{pk}/archive")
+		if archive.RequestBody != nil || archive.Responses["200"] == nil || archive.Responses["200"].Type != "object" || len(archive.Responses["200"].Properties) != 0 {
+			t.Errorf("custom action inherited CRUD defaults: %+v", archive)
+		}
 		ep := operation(t, doc, "POST", "/create")
 		fields(ep.RequestBody, "count", "secret", "title")
 		fields(ep.Responses["201"], "count", "label", "slug", "title")
@@ -128,6 +164,13 @@ func checkRuntimeFields(t *testing.T, lang string, doc *ir.Contract) {
 	case "gin":
 		fields(operation(t, doc, "POST", "/accepted").Responses["202"], "id")
 		fields(operation(t, doc, "POST", "/literal").Responses["201"], "ok")
+		item := operation(t, doc, "GET", "/items/{id}").Responses["200"]
+		fields(item, "again", "id", "item", "name")
+		for name, field := range item.Properties {
+			if field.Type != "string" {
+				t.Errorf("Gin response %s: got %s, want string", name, field.Type)
+			}
+		}
 	}
 }
 

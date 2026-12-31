@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/tangchengxiang666/DocSync/internal/adapter/openapi"
 	"github.com/tangchengxiang666/DocSync/internal/fileutil"
 	"gopkg.in/yaml.v3"
 )
@@ -54,14 +55,48 @@ func MergeSpecBytes(orig []byte, isJSON bool, patchJSON []byte) ([]byte, error) 
 	if err := validateSecuritySchemes(origDoc, patchDoc); err != nil {
 		return nil, err
 	}
+	resolved, err := referencedPaths(origDoc, patchDoc)
+	if err != nil {
+		return nil, err
+	}
 	if isJSON {
+		for path, item := range resolved {
+			origDoc["paths"].(map[string]any)[path] = item
+		}
 		mergePaths(origDoc, patchDoc)
 		for _, key := range []string{"schemas", "securitySchemes"} {
 			mergeComponentSection(origDoc, patchDoc, key)
 		}
 		return json.MarshalIndent(origDoc, "", "  ")
 	}
-	return mergeSpecYAML(orig, patchJSON)
+	return mergeSpecYAML(orig, patchJSON, resolved)
+}
+
+// Materialize only affected paths. Editing a shared Path Item in place would
+// change every mount, while writing beside $ref leaves conflicting operations.
+func referencedPaths(doc, patch map[string]any) (map[string]map[string]any, error) {
+	paths, _ := doc["paths"].(map[string]any)
+	changes, _ := patch["paths"].(map[string]any)
+	resolved := map[string]map[string]any{}
+	for path, change := range changes {
+		item, _ := paths[path].(map[string]any)
+		if _, ok := item["$ref"]; !ok {
+			continue
+		}
+		ops, _ := change.(map[string]any)
+		for method := range ops {
+			if !isHTTPMethod(strings.ToLower(method)) {
+				continue
+			}
+			local, err := openapi.ResolvePathItem(doc, item)
+			if err != nil {
+				return nil, fmt.Errorf("cannot patch path %q: %w", path, err)
+			}
+			resolved[path] = local
+			break
+		}
+	}
+	return resolved, nil
 }
 
 // Security schemes can be referenced by operations outside the patch.
@@ -89,7 +124,7 @@ func validateSecuritySchemes(orig, patch map[string]any) error {
 	return nil
 }
 
-func mergeSpecYAML(orig, patchJSON []byte) ([]byte, error) {
+func mergeSpecYAML(orig, patchJSON []byte, resolved map[string]map[string]any) ([]byte, error) {
 	var origNode yaml.Node
 	if err := yaml.Unmarshal(orig, &origNode); err != nil {
 		return nil, fmt.Errorf("parse original yaml: %w", err)
@@ -112,6 +147,15 @@ func mergeSpecYAML(orig, patchJSON []byte) ([]byte, error) {
 		return nil, fmt.Errorf("patch must be a mapping")
 	}
 	clearFlowStyle(patchRoot)
+	for path, item := range resolved {
+		target := ensureMappingKey(ensureMappingKey(origRoot, "paths"), path)
+		var node yaml.Node
+		if err := node.Encode(item); err != nil {
+			return nil, err
+		}
+		clearFlowStyle(&node)
+		target.Content = node.Content
+	}
 	mergeYAMLPaths(origRoot, patchRoot)
 	for _, key := range []string{"schemas", "securitySchemes"} {
 		mergeYAMLComponentSection(origRoot, patchRoot, key)
